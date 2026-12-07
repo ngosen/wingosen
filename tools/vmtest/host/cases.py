@@ -11,6 +11,17 @@ SENTENCES = [
     ('hoaf binhf, khoong sao ', 'hòa bình, không sao '),
 ]
 
+# Words with two marks, typed in the orders people use (tone or mark last, w
+# after the vowels). An app that reports its text late gets these wrong first.
+WORDS = [
+    ('nguoiwf ', 'người '), ('nguowif ', 'người '), ('nguwowif ', 'người '), ('nguoifw ', 'người '),
+    ('duongwf ', 'dường '), ('dduowngf ', 'đường '), ('dduocwj ', 'được '),
+    ('aas ', 'ấ '), ('asa ', 'ấ '), ('laaus ', 'lấu '), ('lauas ', 'lấu '), ('ddaauf ', 'đầu '),
+    ('ddauaf ', 'đầu '), ('tieengs ', 'tiếng '), ('tiengse ', 'tiếng '), ('vieejt ', 'việt '),
+    ('vietje ', 'việt '), ('nuwowcs ', 'nước '), ('nuocws ', 'nước '), ('thuowngf ', 'thường '),
+    ('thuongwf ', 'thường '), ('hoiwr ', 'hởi '), ('khoongr ', 'khổng '), ('khongor ', 'khổng '),
+]
+
 # Single keys for latency: (name, typed before, measured key, text after it
 # under wingosen). Under a plain keyboard the text is just prefix + key.
 KEYS = [

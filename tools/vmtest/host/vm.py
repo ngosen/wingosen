@@ -66,6 +66,49 @@ def press(keys, gap=0.06):
             type_(k, gap)
 
 
+def roll_events(keys, flight, dwell):
+    """Key events (ms, code, down) for typing that overlaps: a key goes down
+    every `flight` ms and stays down `dwell` ms, so with dwell > flight the
+    next key goes down before the last one comes up, as in fast typing. A key
+    comes up before it goes down again; Shift is held around a capital."""
+    if isinstance(keys, str):
+        keys = [keys]
+    names = [k for part in keys for k in ([part] if len(part) > 1 and part in K else part)]
+    downs = []
+    for i, name in enumerate(names):
+        code = K[name.lower()] if len(name) == 1 else K[name]
+        # QEMU's key numbers match Linux key codes only below the extended keys.
+        if code > 83:
+            raise ValueError(f'roll cannot send {name!r}')
+        downs.append((i * flight, code, len(name) == 1 and name.isupper()))
+    events = []
+    for i, (t, code, shift) in enumerate(downs):
+        up = t + dwell
+        for t2, code2, _ in downs[i + 1:]:
+            if code2 == code:
+                up = min(up, t2 - min(3, flight / 2))
+                break
+        if shift:
+            events += [(t - 0.5, K['SHIFT'], True), (t + 0.5, K['SHIFT'], False)]
+        events += [(t, code, True), (up, code, False)]
+    return sorted(events, key=lambda e: e[0])
+
+
+def roll(keys, flight, dwell):
+    """Type like `press`, with overlapping keys (see `roll_events`). Events go
+    straight to QEMU's keyboard at their times, the path a VM window's keys
+    take; a burst (flight of a few ms) is what that window sends after a
+    stall."""
+    start = time.perf_counter()
+    for t, code, down in roll_events(keys, flight, dwell):
+        wait = start + t / 1000 - time.perf_counter()
+        if wait > 0:
+            time.sleep(wait)
+        event = {'type': 'key', 'data': {'down': down, 'key': {'type': 'number', 'data': code}}}
+        libvirt_qemu.qemuMonitorCommand(
+            dom, json.dumps({'execute': 'input-send-event', 'arguments': {'events': [event]}}), 0)
+
+
 def sysps(script, timeout=300):
     """PowerShell as SYSTEM through the guest agent. Output goes through a
     file: the agent's captured output sometimes comes back empty (about one

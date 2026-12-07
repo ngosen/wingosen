@@ -37,7 +37,15 @@ python3 tools/vmtest/host/controls.py       # must pass before trusting numbers
 python3 tools/vmtest/host/latency.py --apps notepad,npp --state plain --label floor
 python3 tools/vmtest/host/latency.py --apps notepad,npp --label <variant>
 python3 tools/vmtest/host/correct.py --apps notepad,npp --gap 0.03 --label <variant>
+python3 tools/vmtest/host/correct.py --apps chrome --roll 3,8 --cases words --label <variant>
 ```
+
+`--gap` presses one key at a time. People overlap keys, and a VM window that
+stalls delivers several at once; an app that reports its text late gets words
+wrong only then. `--roll FLIGHT,DWELL` sends overlapping keys straight to
+QEMU's keyboard (a key down every FLIGHT ms, held DWELL ms): `3,8` is a burst,
+`60,100` fast typing. `--cases words` types 24 words with two marks in the
+orders people use.
 
 `DOMAIN` and `VM_USER` select the VM (default `win11`, `pibi`). The probe stops
 at reboot: deploy it again after one.

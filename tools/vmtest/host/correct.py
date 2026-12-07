@@ -1,6 +1,11 @@
 """Type whole sentences and check the text the field ends up with.
 
   python3 tools/vmtest/host/correct.py --apps notepad,npp --gap 0.08 --label inplace
+  python3 tools/vmtest/host/correct.py --apps chrome --roll 3,8 --cases words
+
+--roll FLIGHT,DWELL types with overlapping keys instead of one at a time: a key
+goes down every FLIGHT ms and stays down DWELL ms. 3,8 is a burst, as a VM
+window sends after a stall; 60,100 is fast typing.
 
 A wrong result gets a screenshot. The probe records injected keys during each
 sentence, so a variant that sends fake keys shows up here too.
@@ -14,8 +19,8 @@ import apps
 import ime
 import probe
 import runlog
-from cases import SENTENCES
-from vm import caret_blink, press, read_all, shot
+from cases import SENTENCES, WORDS
+from vm import caret_blink, press, read_all, roll, shot
 
 
 def same_text(got, want):
@@ -49,6 +54,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
+    ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
+    ap.add_argument('--cases', choices=['sentences', 'words'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
@@ -58,8 +65,16 @@ def main():
     settings = ime.parse_settings(a.set)
     if settings:
         ime.settings(**settings)
-    run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{int(a.gap * 1000)}ms',
-                         {'gap': a.gap, 'label': a.label, 'set': settings})
+    if a.roll:
+        flight, dwell = (float(v) for v in a.roll.split(','))
+        pace = f'roll {flight:g}/{dwell:g} ms'
+        type_keys = lambda keys: roll(keys, flight, dwell)  # noqa: E731
+    else:
+        pace = f'{int(a.gap * 1000)} ms/key'
+        type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
+    cases = WORDS if a.cases == 'words' else SENTENCES
+    run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
+                         {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
     caret_blink(False)
     lines = []
@@ -73,10 +88,10 @@ def main():
             print(name, 'probe typed', repr(probe_text), flush=True)
             probe.cmd('band 0 0 1 1')
             good = 0
-            for i, (keys, want) in enumerate(SENTENCES):
+            for i, (keys, want) in enumerate(cases):
                 apps.clear(app)
                 probe.cmd('start')
-                press(keys, a.gap)
+                type_keys(keys)
                 time.sleep(0.5)
                 events = probe.fetch(f'{name}-s{i}', run / 'keys', images=False)
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')
@@ -90,7 +105,7 @@ def main():
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
                 print(name, i, 'OK ' if ok else 'BAD', repr(got), f'inj={injected}', flush=True)
-            lines.append(f'{name:9} {good}/{len(SENTENCES)} at {int(a.gap * 1000)} ms/key')
+            lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}')
             apps.kill_all()
     finally:
         out.close()
