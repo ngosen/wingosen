@@ -24,8 +24,7 @@ pub fn keep_after(value: Option<u32>) -> u8 {
     }
 }
 
-/// Editors where people type identifiers and commands: they guess but do
-/// not learn, and their integrated terminal is told apart
+/// Editors with an integrated terminal, told apart from their other fields
 /// (`TerminalCheck`). Names as the executable is called, compared without
 /// case; other editors built from VS Code are known by their files
 /// (`vscode_files`).
@@ -331,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn code_editors_do_not_learn() {
+    fn code_editors_are_known_by_name() {
         for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe", "Antigravity IDE.exe"] {
             assert!(is_code_editor(Path::new(exe), false), "{exe}");
         }

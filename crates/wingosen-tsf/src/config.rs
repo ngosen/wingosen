@@ -252,8 +252,10 @@ fn on_local_disk(path: &std::path::Path) -> bool {
 pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
     static APP_LEARNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let app = *APP_LEARNS.get_or_init(|| {
-        // An app not known for sure (its path unread) learns nothing.
-        std::env::current_exe().is_ok() && !code_editor() && !crate::langbar::sandboxed() && !elevated()
+        // An app not known for sure (its path unread) learns nothing. Code
+        // editors learn in their own fields: a field that may be their
+        // terminal gets no store (`web_terminal_here`).
+        std::env::current_exe().is_ok() && !crate::langbar::sandboxed() && !elevated()
     });
     let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
     (learn && app && guess.any(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))
