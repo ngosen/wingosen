@@ -48,7 +48,8 @@ apps such as WPS Office load the x86 one.
   the terminal until it shows a key it was given (a digit, punctuation, a Backspace that
   deletes, or text after the caret), so commands never get chat abbreviations, guesses,
   dropped keys or macros at Enter; the editor's own fields may miss these for their first
-  words. Đoán dấu learns in the editor's own fields, never in the terminal.
+  words. Đoán dấu learns in the editor's own fields, never in the terminal, and
+  not at all there while a screen reader runs.
 
 ## Apps
 

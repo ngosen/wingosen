@@ -252,13 +252,30 @@ fn on_local_disk(path: &std::path::Path) -> bool {
 pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
     static APP_LEARNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let app = *APP_LEARNS.get_or_init(|| {
-        // An app not known for sure (its path unread) learns nothing. Code
-        // editors learn in their own fields: a field that may be their
-        // terminal gets no store (`web_terminal_here`).
+        // An app not known for sure (its path unread) learns nothing.
         std::env::current_exe().is_ok() && !crate::langbar::sandboxed() && !elevated()
     });
     let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
-    (learn && app && guess.any(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))
+    (learn && app && guess.any() && editor_sees_terminal(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))
+}
+
+/// Whether a code editor's terminal is told apart from its other fields,
+/// so the editor may learn: a field that may be the terminal gets no store
+/// (`web_terminal_here`). Not with a screen reader, as the editor then turns
+/// on xterm.js's screen reader mode, which lets every key into the
+/// terminal's hidden field; nor in place, where keys are not watched.
+/// Read again at each focus in a code editor: a screen reader may start
+/// while it runs.
+fn editor_sees_terminal() -> bool {
+    !code_editor() || edit_mode() != EditMode::InPlace && !screen_reader()
+}
+
+fn screen_reader() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut on = windows_core::BOOL(0);
+    // Unread counts as running: learning is the safe side to lose.
+    unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, Some((&mut on as *mut windows_core::BOOL).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }
+        .map_or(true, |()| on.as_bool())
 }
 
 /// Largest macro table read, in UTF-16 units: the most lines the table may

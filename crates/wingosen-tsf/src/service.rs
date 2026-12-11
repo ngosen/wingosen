@@ -3117,6 +3117,11 @@ impl TextService_Impl {
         drop(inner);
         config::log(&line);
         self.attach_edit_sink(ctx);
+        if config::code_editor() {
+            // Whether it may learn changes with a screen reader (`config::learning`).
+            let guess = self.inner.borrow().guess;
+            preload_store_if_used(guess);
+        }
         // No document: the user went to another app (measured on Windows 11
         // Notepad; the key sink's OnSetFocus is not called then). The word
         // was reset above, so the run it ended is learned before the save.
