@@ -22,6 +22,9 @@ thread_local! {
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // First: a hook after this one may swallow the press, and the field then
+    // keeps its caret and its composition.
+    let next = unsafe { CallNextHookEx(None, code, wp, lp) };
     if code >= 0
         && matches!(
             wp.0 as u32,
@@ -34,6 +37,7 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         // Taken from the queue (not peeked) and aimed at the field with the
         // keyboard: the app has not moved its caret yet.
         let into_field = code == HC_ACTION as i32
+            && next.0 == 0
             && !matches!(wp.0 as u32, WM_NCLBUTTONDOWN | WM_XBUTTONDOWN)
             && {
                 let hook = unsafe { &*(lp.0 as *const MOUSEHOOKSTRUCT) };
@@ -55,7 +59,7 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     if code >= 0 && matches!(wp.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
         COUNT.set(COUNT.get().wrapping_add(1));
     }
-    unsafe { CallNextHookEx(None, code, wp, lp) }
+    next
 }
 
 /// How many times the watch has started on this thread: clicks between

@@ -4747,8 +4747,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             let tm = ptim.ok()?.clone();
             // Before the settings are read: a save in between still rings.
             self.watch_settings(&tm);
-            let this = self.to_object();
-            clickwatch::on_press(Some(std::rc::Rc::new(move || this.press_in_field())));
             let activated = (|| -> Result<()> {
                 {
                     let mut inner = self.inner.borrow_mut();
@@ -4809,7 +4807,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             })();
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
-                clickwatch::on_press(None);
                 self.unwatch_settings();
                 crate::logwin::close();
                 let (tm, convert) = {
@@ -4821,6 +4818,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 {
                     unpreserve_convert(&km, key);
                 }
+            }
+            if activated.is_ok() {
+                // Only now: Deactivate, which drops it, follows success alone.
+                let this = self.to_object();
+                clickwatch::on_press(Some(std::rc::Rc::new(move || this.press_in_field())));
             }
             activated
         })
