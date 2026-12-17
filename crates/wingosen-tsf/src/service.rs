@@ -4748,7 +4748,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             // Before the settings are read: a save in between still rings.
             self.watch_settings(&tm);
             let this = self.to_object();
-            clickwatch::on_press(Some(Box::new(move || this.press_in_field())));
+            clickwatch::on_press(Some(std::rc::Rc::new(move || this.press_in_field())));
             let activated = (|| -> Result<()> {
                 {
                     let mut inner = self.inner.borrow_mut();
@@ -4809,6 +4809,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             })();
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
+                clickwatch::on_press(None);
                 self.unwatch_settings();
                 crate::logwin::close();
                 let (tm, convert) = {
@@ -5612,14 +5613,12 @@ impl TextService_Impl {
         let open = self.inner.try_borrow_mut().is_ok_and(|inner| inner.composition.is_some());
         if open {
             config::log("click: composition ended in place");
+            // Ended, or let go when the edit is refused or queued: either
+            // way no key writes into it again.
             self.end_any_composition(None);
             // As when the app ends it (OnCompositionTerminated): the caret
             // is about to move, so the word's keys are not the text's.
-            let mut inner = self.inner.borrow_mut();
-            inner.composition = None;
-            inner.comp_keys = None;
-            inner.prefix.clear();
-            inner.word.reset();
+            self.inner.borrow_mut().word.reset();
         }
     }
 

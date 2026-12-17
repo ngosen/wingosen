@@ -1,6 +1,8 @@
 //! Notices mouse clicks in this thread's windows. A click can move the caret,
 //! so a word kept from the keys alone is then no longer the one before it.
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -16,7 +18,7 @@ thread_local! {
     static COUNT: Cell<u32> = const { Cell::new(0) };
     static PRESSES: Cell<u32> = const { Cell::new(0) };
     static STARTS: Cell<u32> = const { Cell::new(0) };
-    static ON_PRESS: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    static ON_PRESS: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -39,13 +41,14 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 !focus.is_invalid() && hook.hwnd == focus
             };
         if into_field {
-            ON_PRESS.with(|f| {
-                if let Ok(f) = f.try_borrow()
-                    && let Some(f) = f.as_ref()
-                {
-                    f();
-                }
-            });
+            // Cloned out so the callback may replace itself; no panic may
+            // unwind into the host's message loop.
+            let f = ON_PRESS.with(|slot| slot.try_borrow().ok().and_then(|f| f.clone()));
+            if let Some(f) = f
+                && catch_unwind(AssertUnwindSafe(|| f())).is_err()
+            {
+                crate::config::log("panic in the click callback");
+            }
         }
     }
     // Ctrl+Shift+wheel is a shortcut (zoom) but does not move the caret.
@@ -88,7 +91,7 @@ pub fn start() -> bool {
 /// handles it; None stops. The text service ends a composition there, as
 /// some apps (Qt: Telegram) move the composition to where the click puts
 /// the caret instead of ending it.
-pub fn on_press(f: Option<Box<dyn Fn()>>) {
+pub fn on_press(f: Option<Rc<dyn Fn()>>) {
     ON_PRESS.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
             *slot = f;
