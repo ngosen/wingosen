@@ -1,12 +1,13 @@
 //! Notices mouse clicks in this thread's windows. A click can move the caret,
 //! so a word kept from the keys alone is then no longer the one before it.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HHOOK, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
+    CallNextHookEx, HC_ACTION, HHOOK, MOUSEHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
 };
 
 thread_local! {
@@ -15,6 +16,7 @@ thread_local! {
     static COUNT: Cell<u32> = const { Cell::new(0) };
     static PRESSES: Cell<u32> = const { Cell::new(0) };
     static STARTS: Cell<u32> = const { Cell::new(0) };
+    static ON_PRESS: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -27,6 +29,24 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         CLICKED.set(true);
         COUNT.set(COUNT.get().wrapping_add(1));
         PRESSES.set(PRESSES.get().wrapping_add(1));
+        // Taken from the queue (not peeked) and aimed at the field with the
+        // keyboard: the app has not moved its caret yet.
+        let into_field = code == HC_ACTION as i32
+            && !matches!(wp.0 as u32, WM_NCLBUTTONDOWN | WM_XBUTTONDOWN)
+            && {
+                let hook = unsafe { &*(lp.0 as *const MOUSEHOOKSTRUCT) };
+                let focus = unsafe { GetFocus() };
+                !focus.is_invalid() && hook.hwnd == focus
+            };
+        if into_field {
+            ON_PRESS.with(|f| {
+                if let Ok(f) = f.try_borrow()
+                    && let Some(f) = f.as_ref()
+                {
+                    f();
+                }
+            });
+        }
     }
     // Ctrl+Shift+wheel is a shortcut (zoom) but does not move the caret.
     if code >= 0 && matches!(wp.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
@@ -62,6 +82,18 @@ pub fn start() -> bool {
             false
         }
     }
+}
+
+/// Runs `f` at each button press in the focused field, before the app
+/// handles it; None stops. The text service ends a composition there, as
+/// some apps (Qt: Telegram) move the composition to where the click puts
+/// the caret instead of ending it.
+pub fn on_press(f: Option<Box<dyn Fn()>>) {
+    ON_PRESS.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            *slot = f;
+        }
+    });
 }
 
 /// Stops watching; the hook procedure lives in this DLL.
