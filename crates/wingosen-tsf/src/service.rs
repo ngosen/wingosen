@@ -1180,6 +1180,7 @@ impl TextService_Impl {
     }
 
     fn type_in_game(&self, ctx: &ITfContext, vk: WPARAM, info: LPARAM) -> bool {
+        let window = imm::focus();
         if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
             config::log("a game: letters go to it as keys");
         }
@@ -1194,7 +1195,8 @@ impl TextService_Impl {
             this.finish_composition(ec);
             Ok(())
         });
-        ended && imm::send_game_keys(&keys, vk, info)
+        // Ending the composition may let another window take the focus.
+        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, vk, info)
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type

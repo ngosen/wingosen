@@ -619,8 +619,13 @@ pub fn send_game_keys(chars: &str, last: WPARAM, last_info: LPARAM) -> bool {
     let mut inputs = Vec::new();
     for (i, &(vk, scan, extended)) in keys.iter().enumerate() {
         let extended = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        let down = unsafe { GetAsyncKeyState(vk as i32) } < 0;
+        if down {
+            // Windows knows it as down: without this the game gets a repeat.
+            inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
+        }
         inputs.push(key(VIRTUAL_KEY(vk), scan, extended));
-        let held = !keys[i + 1..].iter().any(|k| k.0 == vk) && unsafe { GetAsyncKeyState(vk as i32) } < 0;
+        let held = down && !keys[i + 1..].iter().any(|k| k.0 == vk);
         if !held {
             inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
         }
