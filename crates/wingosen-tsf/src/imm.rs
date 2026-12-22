@@ -7,12 +7,14 @@ use std::mem::size_of;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
-use windows::core::{PCWSTR, w};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::core::{BOOL, PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
+    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumThreadWindows, GUITHREADINFO, GetCursorInfo, GetGUIThreadInfo,
+    IsWindowVisible, GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -91,6 +93,40 @@ impl Feed {
 pub fn focus() -> Option<HWND> {
     let hwnd = unsafe { GetFocus() };
     (!hwnd.is_invalid()).then_some(hwnd)
+}
+
+/// Whether this thread's app has hidden the mouse pointer and has no text
+/// caret, as a game being played.
+pub fn plays() -> bool {
+    let mut pointer = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+    if unsafe { GetCursorInfo(&mut pointer) }.is_err()
+        // Hidden while a finger or a pen is used, by Windows.
+        || pointer.flags == CURSOR_SUPPRESSED
+        || (pointer.flags == CURSOR_SHOWING && !pointer.hCursor.is_invalid())
+    {
+        return false;
+    }
+    let mut thread = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut thread) }.is_ok() && thread.hwndCaret.is_invalid()
+}
+
+/// Whether Windows shows the composition in a box of its own, as it does for
+/// a window that draws none itself.
+pub fn composition_box_shown() -> bool {
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
+        let mut class = [0u16; 32];
+        let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        let shown = matches!(class.as_str(), "CiceroUIWndFrame" | "MSCTFIME Composition")
+            && unsafe { IsWindowVisible(hwnd) }.as_bool();
+        if shown {
+            unsafe { *(found.0 as *mut bool) = true };
+        }
+        (!shown).into()
+    }
+    let mut found = false;
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(look), LPARAM(&raw mut found as isize)) };
+    found
 }
 
 /// Whether the window belongs to Java (AWT and Swing: SunAwtFrame and kin).
@@ -559,6 +595,43 @@ pub fn send_keys(backspaces: usize, letters: &str) -> bool {
         inputs.push(key(vk, 0, KEYEVENTF_KEYUP));
         if shift {
             inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
+        }
+    }
+    send_rewrite(inputs)
+}
+
+/// Queues the keys that typed `chars`, then the key pressed now (`last`, as
+/// its message told it), for a game: with scan codes, which games read, and a
+/// key still held stays down. False when a character is no letter or digit;
+/// nothing is sent then.
+pub fn send_game_keys(chars: &str, last: WPARAM, last_info: LPARAM) -> bool {
+    if !chars.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let mut keys: Vec<(u16, u16, bool)> = chars
+        .bytes()
+        .map(|c| {
+            let vk = c.to_ascii_uppercase() as u16;
+            (vk, unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16, false)
+        })
+        .collect();
+    // The first letter held down: a second press would be a double tap.
+    let repeat = last_info.0 & (1 << 30) != 0 && keys.last().is_some_and(|k| k.0 == last.0 as u16);
+    if !repeat {
+        keys.push((last.0 as u16, (last_info.0 >> 16) as u16 & 0xFF, last_info.0 & (1 << 24) != 0));
+    }
+    let mut inputs = Vec::new();
+    for (i, &(vk, scan, extended)) in keys.iter().enumerate() {
+        let extended = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        let down = unsafe { GetAsyncKeyState(vk as i32) } < 0;
+        if down {
+            // Windows knows it as down: without this the game gets a repeat.
+            inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
+        }
+        inputs.push(key(VIRTUAL_KEY(vk), scan, extended));
+        let held = down && !keys[i + 1..].iter().any(|k| k.0 == vk);
+        if !held {
+            inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
         }
     }
     send_rewrite(inputs)

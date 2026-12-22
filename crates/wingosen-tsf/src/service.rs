@@ -99,6 +99,9 @@ enum Plan {
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
+    /// A key for a game: the letters composed so far and this key go to it as
+    /// keys.
+    Game,
     /// Enter in a code editor's terminal that brings an English word back:
     /// finish the composition with it, then wait before Enter goes on, so
     /// the terminal reads the whole word before it runs the line.
@@ -436,6 +439,8 @@ struct Inner {
     via_window: HashSet<usize>,
     /// Contexts already checked for an IMM32 window that hides its text.
     imm_checked: HashSet<usize>,
+    /// Contexts of games: letters are keys there while one is played.
+    games: HashSet<usize>,
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
@@ -589,6 +594,7 @@ impl TextService {
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
+                games: HashSet::new(),
                 composition: None,
                 key_seen: false,
                 console_del: false,
@@ -1131,6 +1137,9 @@ impl TextService_Impl {
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.inner.borrow_mut().retone_plan = None;
+        if let Some(plan) = self.plan_game(ctx, vk) {
+            return plan;
+        }
         // Only routes that can take a word end back turn these on (in place,
         // Scintilla, multiline Edit controls, Chromium compositions):
         // elsewhere Space drops no keys
@@ -1166,6 +1175,47 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// A game that leaves the input method on gets no key that is composed, so
+    /// W A S D would not move. It looks like an app that draws its own text
+    /// until Windows shows the first letter in a box. With the pointer back,
+    /// for a chat or a menu, letters are composed again.
+    fn plan_game(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
+        let (known, composing, keys) = {
+            let inner = self.inner.borrow();
+            let keys = inner.comp_keys.as_ref();
+            let keys = keys.is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()));
+            (inner.games.contains(&ctx_id(ctx)), inner.composition.is_some(), keys)
+        };
+        if !(known || composing) || self.console_on() || !imm::plays() || !is_imm_emulated(ctx) {
+            return None;
+        }
+        if !composing {
+            return Some(Plan::Pass);
+        }
+        let sendable = keys && !modifier_down() && !is_toggle_or_shift(vk) && vk != VK_PACKET.0 as usize;
+        (sendable && (known || imm::composition_box_shown())).then_some(Plan::Game)
+    }
+
+    fn type_in_game(&self, ctx: &ITfContext, vk: WPARAM, info: LPARAM) -> bool {
+        let window = imm::focus();
+        if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
+            config::log("a game: letters go to it as keys");
+        }
+        let keys = self.inner.borrow().comp_keys.clone().unwrap_or_default();
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let ended = self.edit(ctx, true, move |ec| {
+            let comp = this.inner.borrow().composition.clone();
+            if let Some(comp) = comp {
+                set_composition_text(&ctx2, ec, &comp, "")?;
+            }
+            this.finish_composition(ec);
+            Ok(())
+        });
+        // Ending the composition may let another window take the focus.
+        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, vk, info)
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
@@ -1975,7 +2025,7 @@ impl TextService_Impl {
     /// a game or a page that turned the keyboard off reads the key itself,
     /// unlike a password field, which turns it off too.
     fn replaced_key(&self, ctx: &ITfContext, vk: usize) -> Option<char> {
-        if modifier_down() {
+        if modifier_down() || (self.inner.borrow().games.contains(&ctx_id(ctx)) && imm::plays()) {
             return None;
         }
         let c = replaced_char(vk)?;
@@ -2358,7 +2408,11 @@ impl TextService_Impl {
     /// so the word cannot be read back: it is tracked from the keys alone.
     fn console_on(&self) -> bool {
         let inner = self.inner.borrow();
-        inner.console_del && inner.console
+        // A text box in a dialog of a listed terminal, such as PuTTY's
+        // settings, is no console. `sent_keys` apps edit text in such boxes.
+        inner.console_del
+            && inner.console
+            && !(inner.force_console && !inner.sent_keys && imm::focus().is_some_and(imm::is_edit_class))
     }
 
     /// Updates the console tail for a key the console handles itself.
@@ -5609,6 +5663,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     self.queue_keys(0, &c.to_string())
                 }
+                Plan::Game => self.type_in_game(ctx, wparam, lparam),
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine if self.inner.borrow().sent_keys => {
                     self.end_console_line(ctx);
