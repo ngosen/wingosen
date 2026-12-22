@@ -96,6 +96,10 @@ enum Plan {
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
+    /// A key whose text is in the app already.
+    Taken,
+    /// A key to send again behind text the app has yet to take in.
+    SendAgain,
     /// A key for a game: the letters composed so far and this key go to it as
     /// keys.
     Game,
@@ -1786,6 +1790,11 @@ impl TextService_Impl {
         if letter.is_some() {
             self.check_hidden_text(ctx);
         }
+        if imm::focus().is_some_and(imm::is_edit_class)
+            && let Some(plan) = self.carry_plan(ctx, vk, letter)
+        {
+            return plan;
+        }
         if let Some(ch) = letter
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
@@ -2298,6 +2307,21 @@ impl TextService_Impl {
                     n += 1;
                 }
             });
+        if imm::focus().is_some_and(imm::is_edit_class) {
+            // A WinForms table opened a text box for the letter. Ended there,
+            // the word goes on in the box: one still composed when Enter
+            // closes the box is lost. Already ended, it is read from the box.
+            if comps != Some(1) {
+                return None;
+            }
+            config::detail(&format!("carry: {chars} chars ended in the cell's text box"));
+            // The next letter goes in with it: a key sent again does not
+            // come back through the input method.
+            let plan = if letter.is_some() { Plan::Taken } else { Plan::SendAgain };
+            self.finish_carried(ctx, keys + &letter.map(String::from).unwrap_or_default());
+            self.inner.borrow_mut().recall = None;
+            return Some(plan);
+        }
         let Some(ch) = letter else {
             // A space or punctuation after a one-letter word: the composition
             // Excel moved ends as that word, before the key.
@@ -5577,6 +5601,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     false
                 }
                 Plan::Game => self.type_in_game(ctx, wparam, lparam),
+                Plan::Taken => true,
+                Plan::SendAgain => imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)),
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);

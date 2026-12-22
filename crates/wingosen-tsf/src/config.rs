@@ -177,7 +177,8 @@ const AS_KEYS_PROCS: &str = "zalo.exe";
 /// Chromium browsers, whose address bar is a URL field of the browser's
 /// own (`TextService::compose_in_chromium`); Cốc Cốc's is browser.exe.
 /// Electron and WebView2 apps have none.
-const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe";
+const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe \
+     arc.exe avastbrowser.exe chromium.exe comet.exe epic.exe slimjet.exe thorium.exe whale.exe";
 
 /// Whether this process is a Chromium browser (BrowserProcs overrides the
 /// list). Read once: the process does not change.

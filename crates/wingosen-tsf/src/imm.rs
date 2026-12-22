@@ -340,11 +340,23 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     Some(Feed { text, caret, selected: 0, edit_control: false })
 }
 
-/// Whether the window is a standard Edit control.
-pub fn is_edit_class(hwnd: HWND) -> bool {
-    let mut class = [0u16; 16];
+fn class_name(hwnd: HWND) -> String {
+    let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
-    String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit")
+    String::from_utf16_lossy(&class[..n]).to_ascii_lowercase()
+}
+
+fn is_plain_edit(hwnd: HWND) -> bool {
+    class_name(hwnd) == "edit"
+}
+
+/// Whether the window is a standard Edit control, also under the name a
+/// toolkit gives its text boxes, which are Edit controls all the same.
+pub fn is_edit_class(hwnd: HWND) -> bool {
+    // WinForms ("WindowsForms10.EDIT.app.0.141b42a_r8_ad1"), VB6, Delphi.
+    const NAMES: [&str; 5] = ["edit", "thunderrt6textbox", "thundertextbox", "tedit", "tmemo"];
+    let class = class_name(hwnd);
+    NAMES.contains(&class.as_str()) || class.starts_with("windowsforms10.edit.")
 }
 
 /// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
@@ -472,7 +484,14 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
     wide.push(0);
     unsafe {
         SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM((feed.caret + feed.selected) as isize)));
-        SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+        // A toolkit's box may keep its own copy of the text (a WinForms box
+        // with a mask) and draws that at the next key: typed over the
+        // selection, the change reaches both.
+        if !text.is_empty() && !text.contains(char::is_control) && !is_plain_edit(hwnd) {
+            send_chars(hwnd, text);
+        } else {
+            SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+        }
     }
     true
 }
