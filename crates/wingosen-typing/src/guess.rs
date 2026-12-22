@@ -4,7 +4,7 @@
 //! (the names list, what it learned).
 
 use std::panic::RefUnwindSafe;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -91,10 +91,7 @@ pub fn preload_store(
     }
     let spawned = std::thread::Builder::new().name("wingosen-store".into()).spawn(move || {
         let start = Instant::now();
-        let result = files().and_then(|files| {
-            set_damaged_aside(&files.learned);
-            open(files)
-        });
+        let result = files().and_then(open);
         let ms = start.elapsed().as_secs_f64() * 1e3;
         let result = match result {
             Ok(store) => {
@@ -114,34 +111,6 @@ pub fn preload_store(
     });
     if spawned.is_err() {
         STARTED.store(false, Ordering::Release);
-    }
-}
-
-/// Every learned file starts with this; the format's number follows, so a file
-/// of a later release is no damaged one.
-const LEARNED_START: &[u8] = b"timsen-personal ";
-
-/// Whether the file is there and is no learned file at all, such as the zero
-/// bytes a power cut can leave. One that cannot be opened now is not judged.
-fn damaged(learned: &Path) -> bool {
-    use std::io::Read;
-    let Ok(file) = std::fs::File::open(learned) else { return false };
-    let mut start = Vec::new();
-    file.take(LEARNED_START.len() as u64).read_to_end(&mut start).is_ok() && start != LEARNED_START
-}
-
-/// Moves a damaged learned file to `<name>.broken`: the core never writes over
-/// a file it cannot read, so every app would stop learning for good.
-fn set_damaged_aside(learned: &Path) {
-    if !damaged(learned) {
-        return;
-    }
-    let mut aside = learned.as_os_str().to_owned();
-    aside.push(".broken");
-    let aside = PathBuf::from(aside);
-    if std::fs::rename(learned, &aside).is_ok() && !damaged(&aside) && !learned.exists() {
-        // Another app had put a good file in its place in between.
-        let _ = std::fs::rename(&aside, learned);
     }
 }
 
@@ -177,31 +146,6 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_learned_file_is_set_aside() {
-        let dir = temp("damaged");
-        let (learned, aside) = (dir.join("learned-diacritics"), dir.join("learned-diacritics.broken"));
-        for bytes in [&[0u8; 128][..], b"", b"timsen"] {
-            std::fs::write(&learned, bytes).unwrap();
-            set_damaged_aside(&learned);
-            assert!(!learned.exists(), "{bytes:?}");
-            assert_eq!(std::fs::read(&aside).unwrap(), bytes);
-        }
-        let store = open(StoreFiles { table: Arc::new(TINY.to_vec()), extras: Vec::new(), learned: learned.clone() });
-        assert_eq!(store.unwrap().problem(), None);
-        // A good file, one of a later release, and none at all stay as they are.
-        std::fs::remove_file(&aside).unwrap();
-        for text in ["timsen-personal 1\n1\t4\tgemini\n", "timsen-personal 2\n"] {
-            std::fs::write(&learned, text).unwrap();
-            set_damaged_aside(&learned);
-            assert_eq!(std::fs::read_to_string(&learned).unwrap(), text);
-        }
-        std::fs::remove_file(&learned).unwrap();
-        set_damaged_aside(&learned);
-        assert!(!aside.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_table_that_does_not_load_fails() {
         let table: SharedTable = Arc::new(vec![0u8; 64]);
         let files = StoreFiles { table, extras: Vec::new(), learned: temp("none").join("learned") };
@@ -216,10 +160,9 @@ mod tests {
         assert!(rx.recv().unwrap());
         assert!(store().is_none());
         let learned = temp("retry").join("learned-diacritics");
-        std::fs::write(&learned, [0u8; 128]).unwrap();
         preload_store(
             move || Ok(StoreFiles { table: Arc::new(TINY.to_vec()), extras: Vec::new(), learned }),
-            move |o| tx2.send(o.result != Ok(None)).unwrap(),
+            move |o| tx2.send(o.result.is_err()).unwrap(),
         );
         assert!(!rx.recv().unwrap());
         assert!(store().is_some());
