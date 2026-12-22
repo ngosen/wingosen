@@ -16,6 +16,7 @@ mod overwrite;
 mod capital;
 mod quick;
 mod retone;
+mod sent;
 mod shorthand;
 mod slash;
 mod symbol_run;
@@ -42,6 +43,7 @@ pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, star
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
+pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
 pub use overwrite::{Overwrite, OverwriteKey};

@@ -93,6 +93,9 @@ enum Plan {
     ImmLine,
     /// Rewrite the word in a console by sending DEL characters.
     Console(char),
+    /// `sent_keys`: a key the app would type before a rewrite still on its
+    /// way. Queued behind it as this character.
+    Behind(char),
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
@@ -130,6 +133,9 @@ enum Plan {
     /// Electron): the key is composed over and its text committed.
     ComposedSymbol,
 }
+
+/// A focus change this soon after a letter is the app's doing, not the user's.
+const MOVED_LETTER_MS: u64 = 200;
 
 /// A tone key planned for the word around the caret, see `Inner::retone_plan`.
 struct RetonePlan {
@@ -446,12 +452,21 @@ struct Inner {
     word_document: Option<(isize, isize)>,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
+    /// This process is listed in SentKeysProcs: a console (`force_console`)
+    /// rewritten with queued keys, see `config::listed_sent_keys`.
+    sent_keys: bool,
+    /// Rewrites queued for the app and not there yet.
+    sent: wingosen_typing::SentKeys,
+    /// `sent_keys`: the app calls OnTestKeyDown before OnKeyDown.
+    asks_first: bool,
     /// How this process's console erases a character.
     console_erase: ConsoleErase,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
     console: bool,
     /// What the console typed since its caret last jumped.
     tail: ConsoleTail,
+    /// When `tail` last took a key, see `focus_changed`.
+    tail_at: u64,
     /// The text from the last word break to the caret, to type a word that
     /// starts with `/` as it is: built from the keys, read from the field
     /// when they no longer tell.
@@ -582,9 +597,13 @@ impl TextService {
                 word_watch: 0,
                 word_document: None,
                 force_console: false,
+                sent_keys: false,
+                sent: wingosen_typing::SentKeys::default(),
+                asks_first: false,
                 console_erase: ConsoleErase::Del,
                 console: false,
                 tail: ConsoleTail::default(),
+                tail_at: 0,
                 slash: SlashRun::default(),
                 slash_clicks: (0, 0),
                 tested: None,
@@ -1975,6 +1994,9 @@ impl TextService_Impl {
         }
         // By the route letters take there where it writes at once: a queued
         // character arrives behind a key typed right after this one.
+        if self.inner.borrow().sent_keys {
+            return self.queue_keys(0, &c.to_string());
+        }
         if self.console_on() {
             return self.commit_text(ctx, &c.to_string());
         }
@@ -2342,6 +2364,7 @@ impl TextService_Impl {
     /// Updates the console tail for a key the console handles itself.
     fn console_pass(&self, vk: usize) {
         let mut inner = self.inner.borrow_mut();
+        inner.tail_at = now_ms();
         if modifier_down() {
             inner.tail.reset();
         } else if let Some(ch) = letter_for(vk) {
@@ -2357,6 +2380,47 @@ impl TextService_Impl {
         }
     }
 
+    /// `sent_keys`: queues Backspaces and text for the app.
+    fn queue_keys(&self, backspaces: usize, text: &str) -> bool {
+        let sent = imm::send_in_order(backspaces, text);
+        self.inner.borrow_mut().sent.sent(sent.unwrap_or(0), now_ms());
+        sent.is_some()
+    }
+
+    /// `sent_keys`: a key left to the app that would overtake a rewrite on
+    /// its way is queued behind it instead.
+    fn keep_behind(&self, vk: usize, plan: Plan) -> Plan {
+        {
+            let inner = self.inner.borrow();
+            if plan != Plan::Pass || !inner.sent_keys || !inner.sent.on_the_way(now_ms()) {
+                return plan;
+            }
+        }
+        if modifier_down() {
+            return plan;
+        }
+        let c = match vk {
+            0x08 => Some('\u{8}'),
+            0x0D => Some('\n'),
+            _ => letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()),
+        };
+        c.map_or(plan, Plan::Behind)
+    }
+
+    /// `sent_keys`: a queued key coming back is the app's. Counted once,
+    /// also in an app that asks about a key before it hands it over.
+    fn sent_key_back(&self, lparam: LPARAM, asks: bool) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if !inner.sent_keys || !imm::no_scan_code(lparam) {
+            return false;
+        }
+        inner.asks_first |= asks;
+        if asks || !inner.asks_first {
+            inner.sent.arrived();
+        }
+        true
+    }
+
     /// Rewrites the word Enter ends in a console; Enter itself goes on.
     fn end_console_line(&self, ctx: &ITfContext) {
         let old = self.inner.borrow().tail.word().to_owned();
@@ -2367,6 +2431,13 @@ impl TextService_Impl {
             inner.word.set_line_macros(true);
             new
         };
+        if self.inner.borrow().sent_keys {
+            let (backspaces, tail) = suffix_edit(&old, &new);
+            let done = self.queue_keys(backspaces, &format!("{tail}\n"));
+            self.inner.borrow_mut().tail.reset();
+            config::detail(&format!("sent keys: line end, delete {backspaces}, {}", yes_no(done)));
+            return;
+        }
         let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
         let done = self.commit_text(ctx, &text);
         // A new line starts, rewritten or not, and may start a program.
@@ -2390,10 +2461,16 @@ impl TextService_Impl {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
         let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
-        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
-        let done = self.commit_text(ctx, &text);
+        let (units, done) = if self.inner.borrow().sent_keys {
+            let (backspaces, tail) = suffix_edit(&old, &new);
+            (backspaces + tail.encode_utf16().count(), self.queue_keys(backspaces, tail))
+        } else {
+            let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
+            (text.encode_utf16().count(), self.commit_text(ctx, &text))
+        };
         {
             let mut inner = self.inner.borrow_mut();
+            inner.tail_at = now_ms();
             if done {
                 inner.tail.replace_word(&new);
             } else {
@@ -2403,8 +2480,7 @@ impl TextService_Impl {
         }
         // Counts and times only: never the text.
         config::detail(&format!(
-            "console: send {} units, {}, {} us",
-            text.encode_utf16().count(),
+            "console: send {units} units, {}, {} us",
             if done { "done" } else { "FAILED" },
             start.elapsed().as_micros()
         ));
@@ -4890,7 +4966,11 @@ impl TextService_Impl {
             inner.composition = None;
             inner.adopt = None;
             inner.key_seen = false;
-            inner.tail.reset();
+            // An app may open its command line on the first letter and move
+            // the letter there: the word goes on.
+            if !inner.sent_keys || now_ms().saturating_sub(inner.tail_at) > MOVED_LETTER_MS {
+                inner.tail.reset();
+            }
             inner.slash.moved();
             inner.queued = None;
             inner.terminal.focus();
@@ -5354,8 +5434,9 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();
                     inner.after_caret = config::suggests_after_caret().then(Default::default);
-                    inner.console_del = config::console_del();
-                    inner.force_console = config::listed_console();
+                    inner.sent_keys = config::listed_sent_keys();
+                    inner.console_del = inner.sent_keys || config::console_del();
+                    inner.force_console = inner.sent_keys || config::listed_console();
                     inner.console_erase = config::console_erase();
                     config::console_may_change();
                     inner.lock_key = config::lock_word_key();
@@ -5452,9 +5533,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
-            if imm::is_ours(wparam.0) {
+            if imm::is_ours(wparam.0) || self.sent_key_back(lparam, true) {
                 return Ok(false.into());
             }
             self.watch_overwrite(wparam.0);
@@ -5475,11 +5556,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
                 return Ok(true.into());
             }
-            let plan = self.plan(ctx, wparam.0);
+            let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
             self.watch_letter(ctx, wparam.0, plan);
             self.note_caret_key(wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
-            if plan == Plan::Pass && self.console_on() {
+            if matches!(plan, Plan::Pass | Plan::Behind(_)) && self.console_on() {
                 self.console_pass(wparam.0);
             }
             Ok((plan != Plan::Pass || self.replaced_key(ctx, wparam.0).is_some()).into())
@@ -5488,7 +5569,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
-            if imm::is_ours(wparam.0) {
+            if imm::is_ours(wparam.0) || self.sent_key_back(lparam, false) {
                 return Ok(false.into());
             }
             // Not every app tests a key first; seen twice, a key counts once.
@@ -5509,7 +5590,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     if self.confirm_vanished(ctx, wparam.0) {
                         return Ok(true.into());
                     }
-                    let plan = self.plan(ctx, wparam.0);
+                    let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
                     self.watch_letter(ctx, wparam.0, plan);
                     self.note_caret_key(wparam.0, plan);
                     (false, plan)
@@ -5522,7 +5603,18 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     false
                 }
+                Plan::Behind(c) => {
+                    if !tested {
+                        self.console_pass(wparam.0);
+                    }
+                    self.queue_keys(0, &c.to_string())
+                }
                 Plan::Console(ch) => self.type_console(ctx, ch),
+                Plan::ConsoleLine if self.inner.borrow().sent_keys => {
+                    self.end_console_line(ctx);
+                    // Enter went with the word.
+                    true
+                }
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);
                     // Sent again where an IMM32 app drops a key claimed and

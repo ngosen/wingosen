@@ -234,6 +234,17 @@ pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "alacritty.exe")
 }
 
+/// Apps listed in SentKeysProcs (default acad.exe acadlt.exe) show neither
+/// their text nor a composition: AutoCAD crashed on one in its command line
+/// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
+/// The word is kept from the keys, as in a console, and rewritten with
+/// Backspaces and characters queued with SendInput.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe";
+
+pub fn listed_sent_keys() -> bool {
+    listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
+}
+
 /// The classic console window is conhost.exe itself, and the input method
 /// runs in it; Windows Terminal and other terminals run it in their own
 /// process.

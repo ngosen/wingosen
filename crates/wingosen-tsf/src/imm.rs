@@ -8,7 +8,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RIGHT, VK_SHIFT,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
 use windows::core::{PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -605,6 +605,38 @@ fn send_rewrite(mut inputs: Vec<INPUT>) -> bool {
 /// Whether the key being handled is one this input method sent.
 pub fn from_us() -> bool {
     matches!(unsafe { GetMessageExtraInfo() }.0 as usize, OURS | REWRITE)
+}
+
+/// Queues Backspaces, then `text`; how many key presses went. Space, Enter
+/// and Backspace go as keys: an app may act on the key rather than on the
+/// character (AutoCAD's command line).
+pub fn send_in_order(backspaces: usize, text: &str) -> Option<usize> {
+    let mut inputs = Vec::new();
+    // No scan code: `no_scan_code` tells them from a keyboard's by it.
+    let mut press = |vk: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS| {
+        inputs.push(key(vk, unit, flags));
+        inputs.push(key(vk, unit, flags | KEYEVENTF_KEYUP));
+    };
+    for _ in 0..backspaces {
+        press(VK_BACK, 0, KEYBD_EVENT_FLAGS(0));
+    }
+    for unit in text.encode_utf16() {
+        match unit {
+            0x08 => press(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)),
+            0x0A => press(VK_RETURN, 0, KEYBD_EVENT_FLAGS(0)),
+            0x20 => press(VK_SPACE, 0, KEYBD_EVENT_FLAGS(0)),
+            _ => press(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE),
+        }
+    }
+    let presses = inputs.len() / 2;
+    (inputs.is_empty() || send_rewrite(inputs)).then_some(presses)
+}
+
+/// Whether a key message comes from a program, not a keyboard. In an IMM32
+/// app `from_us` cannot tell in OnTestKeyDown: Windows asks while the app is
+/// still fetching the message, and the mark read is the previous one's.
+pub fn no_scan_code(lparam: LPARAM) -> bool {
+    lparam.0 >> 16 & 0xFF == 0
 }
 
 /// Whether the key being handled was sent by `send_typed`.
