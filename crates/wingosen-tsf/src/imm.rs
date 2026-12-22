@@ -7,7 +7,7 @@ use std::mem::size_of;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -595,6 +595,28 @@ pub fn send_keys(backspaces: usize, letters: &str) -> bool {
         inputs.push(key(vk, 0, KEYEVENTF_KEYUP));
         if shift {
             inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
+        }
+    }
+    send_rewrite(inputs)
+}
+
+/// Queues the keys that typed `chars`, then `last`, for a game: with scan
+/// codes, which games read, and a key still held stays down. False when a
+/// character is no letter or digit; nothing is sent then.
+pub fn send_game_keys(chars: &str, last: u16) -> bool {
+    if !chars.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let vks: Vec<VIRTUAL_KEY> =
+        chars.bytes().map(|c| VIRTUAL_KEY(c.to_ascii_uppercase() as u16)).chain([VIRTUAL_KEY(last)]).collect();
+    let mut inputs = Vec::new();
+    for (i, &vk) in vks.iter().enumerate() {
+        let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC_EX) };
+        let extended = if scan >> 8 == 0xE0 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        inputs.push(key(vk, scan as u16 & 0xFF, extended));
+        let held = !vks[i + 1..].contains(&vk) && unsafe { GetAsyncKeyState(vk.0 as i32) } < 0;
+        if !held {
+            inputs.push(key(vk, scan as u16 & 0xFF, extended | KEYEVENTF_KEYUP));
         }
     }
     send_rewrite(inputs)

@@ -81,7 +81,10 @@ pub fn edit_mode() -> EditMode {
 /// Whether this process's executable is in the space-separated list stored
 /// under `name`, or in `default` when the value is absent.
 fn listed(name: &windows_core::PCWSTR, default: &str) -> bool {
-    let list = string_value(name).unwrap_or_else(|| default.to_owned());
+    list_has_this_app(string_value(name).as_deref().unwrap_or(default))
+}
+
+fn list_has_this_app(list: &str) -> bool {
     let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
     else {
         return false;
@@ -229,13 +232,15 @@ pub fn plain_composition() -> bool {
 
 /// Terminals that do not say they are consoles: Alacritty drops committed
 /// text, Git Bash (mintty) shows a composition in the corner of the screen,
-/// PuTTY and its kin (KiTTY, MobaXterm's MoTTY) in a box of Windows' own.
-const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe motty.exe";
+/// PuTTY and its kin KiTTY in a box of Windows' own.
+const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe";
 
 /// Whether this process is listed in ConsoleProcs: a space-separated list of
-/// executable names to treat as consoles.
+/// executable names to treat as consoles. Early test installs wrote the
+/// default of their time, which nobody chose.
 pub fn listed_console() -> bool {
-    listed(&w!("ConsoleProcs"), CONSOLE_PROCS)
+    let list = string_value(&w!("ConsoleProcs")).filter(|l| l != "alacritty.exe");
+    list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
 }
 
 /// The classic console window is conhost.exe itself, and the input method

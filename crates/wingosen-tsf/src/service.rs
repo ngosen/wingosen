@@ -96,9 +96,9 @@ enum Plan {
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
-    /// A letter for a game: the word composed so far and this letter go to it
-    /// as keys.
-    Game(char),
+    /// A key for a game: the letters composed so far and this key go to it as
+    /// keys.
+    Game,
     /// Enter in a code editor's terminal that brings an English word back:
     /// finish the composition with it, then wait before Enter goes on, so
     /// the terminal reads the whole word before it runs the line.
@@ -1163,9 +1163,11 @@ impl TextService_Impl {
     /// until Windows shows the first letter in a box. With the pointer back,
     /// for a chat or a menu, letters are composed again.
     fn plan_game(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
-        let (known, composing) = {
+        let (known, composing, keys) = {
             let inner = self.inner.borrow();
-            (inner.games.contains(&ctx_id(ctx)), inner.composition.is_some())
+            let keys = inner.comp_keys.as_ref();
+            let keys = keys.is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()));
+            (inner.games.contains(&ctx_id(ctx)), inner.composition.is_some(), keys)
         };
         if !(known || composing) || self.console_on() || !imm::plays() || !is_imm_emulated(ctx) {
             return None;
@@ -1173,11 +1175,11 @@ impl TextService_Impl {
         if !composing {
             return Some(Plan::Pass);
         }
-        let ch = letter_for(vk).filter(|_| !modifier_down())?;
-        (known || imm::composition_box_shown()).then_some(Plan::Game(ch))
+        let sendable = keys && !modifier_down() && !is_toggle_or_shift(vk) && vk != VK_PACKET.0 as usize;
+        (sendable && (known || imm::composition_box_shown())).then_some(Plan::Game)
     }
 
-    fn type_in_game(&self, ctx: &ITfContext, ch: char) -> bool {
+    fn type_in_game(&self, ctx: &ITfContext, vk: usize) -> bool {
         if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
             config::log("a game: letters go to it as keys");
         }
@@ -1192,7 +1194,7 @@ impl TextService_Impl {
             this.finish_composition(ec);
             Ok(())
         });
-        ended && imm::send_keys(0, &format!("{keys}{ch}"))
+        ended && imm::send_game_keys(&keys, vk as u16)
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
@@ -2382,7 +2384,11 @@ impl TextService_Impl {
     /// so the word cannot be read back: it is tracked from the keys alone.
     fn console_on(&self) -> bool {
         let inner = self.inner.borrow();
-        inner.console_del && inner.console
+        // A text box in a dialog of a listed terminal, such as PuTTY's
+        // settings, is no console.
+        inner.console_del
+            && inner.console
+            && !(inner.force_console && imm::focus().is_some_and(imm::is_edit_class))
     }
 
     /// Updates the console tail for a key the console handles itself.
@@ -5568,7 +5574,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     false
                 }
-                Plan::Game(ch) => self.type_in_game(ctx, ch),
+                Plan::Game => self.type_in_game(ctx, wparam.0),
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);
