@@ -62,6 +62,9 @@ fn window() -> Option<HWND> {
 /// Queues a key press for `target`, sent once our own message comes up.
 pub fn key(target: HWND, vk: WPARAM, lparam: LPARAM) -> bool {
     let Some(hwnd) = window() else { return false };
+    // The input method is handed a repeat count of 0; mintty (Git Bash) types
+    // a key as many times as this says.
+    let lparam = if lparam.0 & 0xFFFF == 0 { LPARAM(lparam.0 | 1) } else { lparam };
     PENDING.with_borrow_mut(|q| q.push_back((target, vk, lparam)));
     if unsafe { PostMessageW(Some(hwnd), WM_HOP, WPARAM(0), LPARAM(0)) }.is_err() {
         PENDING.with_borrow_mut(|q| q.pop_back());

@@ -227,11 +227,15 @@ pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
 
-/// Whether this process is listed in ConsoleProcs (default alacritty.exe):
-/// a space-separated list of executable names to treat as consoles, for
-/// terminals such as Alacritty that drop committed text but do not say so.
+/// Terminals that do not say they are consoles: Alacritty drops committed
+/// text, Git Bash (mintty) shows a composition in the corner of the screen,
+/// PuTTY and its kin (KiTTY, MobaXterm's MoTTY) in a box of Windows' own.
+const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe motty.exe";
+
+/// Whether this process is listed in ConsoleProcs: a space-separated list of
+/// executable names to treat as consoles.
 pub fn listed_console() -> bool {
-    listed(&w!("ConsoleProcs"), "alacritty.exe")
+    listed(&w!("ConsoleProcs"), CONSOLE_PROCS)
 }
 
 /// The classic console window is conhost.exe itself, and the input method

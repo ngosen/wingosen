@@ -10,9 +10,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RIGHT, VK_SHIFT,
 };
-use windows::core::{PCWSTR, w};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::core::{BOOL, PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
+    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumThreadWindows, GUITHREADINFO, GetCursorInfo, GetGUIThreadInfo,
+    IsWindowVisible, GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -91,6 +93,40 @@ impl Feed {
 pub fn focus() -> Option<HWND> {
     let hwnd = unsafe { GetFocus() };
     (!hwnd.is_invalid()).then_some(hwnd)
+}
+
+/// Whether this thread's app has hidden the mouse pointer and has no text
+/// caret, as a game being played.
+pub fn plays() -> bool {
+    let mut pointer = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+    if unsafe { GetCursorInfo(&mut pointer) }.is_err()
+        // Hidden while a finger or a pen is used, by Windows.
+        || pointer.flags == CURSOR_SUPPRESSED
+        || (pointer.flags == CURSOR_SHOWING && !pointer.hCursor.is_invalid())
+    {
+        return false;
+    }
+    let mut thread = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut thread) }.is_ok() && thread.hwndCaret.is_invalid()
+}
+
+/// Whether Windows shows the composition in a box of its own, as it does for
+/// a window that draws none itself.
+pub fn composition_box_shown() -> bool {
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
+        let mut class = [0u16; 32];
+        let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        let shown = matches!(class.as_str(), "CiceroUIWndFrame" | "MSCTFIME Composition")
+            && unsafe { IsWindowVisible(hwnd) }.as_bool();
+        if shown {
+            unsafe { *(found.0 as *mut bool) = true };
+        }
+        (!shown).into()
+    }
+    let mut found = false;
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(look), LPARAM(&raw mut found as isize)) };
+    found
 }
 
 /// Whether the window belongs to Java (AWT and Swing: SunAwtFrame and kin).

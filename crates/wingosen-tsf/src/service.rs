@@ -96,6 +96,9 @@ enum Plan {
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
+    /// A letter for a game: the word composed so far and this letter go to it
+    /// as keys.
+    Game(char),
     /// Enter in a code editor's terminal that brings an English word back:
     /// finish the composition with it, then wait before Enter goes on, so
     /// the terminal reads the whole word before it runs the line.
@@ -430,6 +433,8 @@ struct Inner {
     via_window: HashSet<usize>,
     /// Contexts already checked for an IMM32 window that hides its text.
     imm_checked: HashSet<usize>,
+    /// Contexts of games: letters are keys there while one is played.
+    games: HashSet<usize>,
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
@@ -574,6 +579,7 @@ impl TextService {
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
+                games: HashSet::new(),
                 composition: None,
                 key_seen: false,
                 console_del: false,
@@ -1112,6 +1118,9 @@ impl TextService_Impl {
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.inner.borrow_mut().retone_plan = None;
+        if let Some(plan) = self.plan_game(ctx, vk) {
+            return plan;
+        }
         // Only routes that can take a word end back turn these on (in place,
         // Scintilla, multiline Edit controls, Chromium compositions):
         // elsewhere Space drops no keys
@@ -1147,6 +1156,43 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// A game that leaves the input method on gets no key that is composed, so
+    /// W A S D would not move. It looks like an app that draws its own text
+    /// until Windows shows the first letter in a box. With the pointer back,
+    /// for a chat or a menu, letters are composed again.
+    fn plan_game(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
+        let (known, composing) = {
+            let inner = self.inner.borrow();
+            (inner.games.contains(&ctx_id(ctx)), inner.composition.is_some())
+        };
+        if !(known || composing) || self.console_on() || !imm::plays() || !is_imm_emulated(ctx) {
+            return None;
+        }
+        if !composing {
+            return Some(Plan::Pass);
+        }
+        let ch = letter_for(vk).filter(|_| !modifier_down())?;
+        (known || imm::composition_box_shown()).then_some(Plan::Game(ch))
+    }
+
+    fn type_in_game(&self, ctx: &ITfContext, ch: char) -> bool {
+        if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
+            config::log("a game: letters go to it as keys");
+        }
+        let keys = self.inner.borrow().comp_keys.clone().unwrap_or_default();
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let ended = self.edit(ctx, true, move |ec| {
+            let comp = this.inner.borrow().composition.clone();
+            if let Some(comp) = comp {
+                set_composition_text(&ctx2, ec, &comp, "")?;
+            }
+            this.finish_composition(ec);
+            Ok(())
+        });
+        ended && imm::send_keys(0, &format!("{keys}{ch}"))
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
@@ -5522,6 +5568,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     false
                 }
+                Plan::Game(ch) => self.type_in_game(ctx, ch),
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);
