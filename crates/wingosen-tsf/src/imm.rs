@@ -615,7 +615,11 @@ pub fn send_game_keys(chars: &str, last: WPARAM, last_info: LPARAM) -> bool {
             (vk, unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16, false)
         })
         .collect();
-    keys.push((last.0 as u16, (last_info.0 >> 16) as u16 & 0xFF, last_info.0 & (1 << 24) != 0));
+    // The first letter held down: a second press would be a double tap.
+    let repeat = last_info.0 & (1 << 30) != 0 && keys.last().is_some_and(|k| k.0 == last.0 as u16);
+    if !repeat {
+        keys.push((last.0 as u16, (last_info.0 >> 16) as u16 & 0xFF, last_info.0 & (1 << 24) != 0));
+    }
     let mut inputs = Vec::new();
     for (i, &(vk, scan, extended)) in keys.iter().enumerate() {
         let extended = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
