@@ -561,8 +561,7 @@ pub fn send_keys(backspaces: usize, letters: &str) -> bool {
             inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
         }
     }
-    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-    sent as usize == inputs.len()
+    send_rewrite(inputs)
 }
 
 fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -591,6 +590,23 @@ pub fn send_typed(c: char) -> bool {
     sent as usize == inputs.len()
 }
 
+/// Marks the keys `send_input` and `send_keys` rewrite a word with. They are
+/// handled as before; only `from_us` tells them from another program's.
+const REWRITE: usize = OURS + 1;
+
+fn send_rewrite(mut inputs: Vec<INPUT>) -> bool {
+    for input in &mut inputs {
+        input.Anonymous.ki.dwExtraInfo = REWRITE;
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
+
+/// Whether the key being handled is one this input method sent.
+pub fn from_us() -> bool {
+    matches!(unsafe { GetMessageExtraInfo() }.0 as usize, OURS | REWRITE)
+}
+
 /// Whether the key being handled was sent by `send_typed`.
 pub fn is_ours(vk: usize) -> bool {
     vk == VK_PACKET.0 as usize && unsafe { GetMessageExtraInfo() }.0 as usize == OURS
@@ -608,6 +624,5 @@ pub fn send_input(backspaces: usize, text: &str) -> bool {
         inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
         inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
-    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-    sent as usize == inputs.len()
+    send_rewrite(inputs)
 }

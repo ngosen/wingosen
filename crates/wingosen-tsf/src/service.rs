@@ -16,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_BACK, VK_CAPITAL, VK_PACKET,
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{GetMessageTime, KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
     GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_DIGITS, IS_EMAIL_SMTPEMAILADDRESS,
     IS_EMAIL_USERNAME, IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
@@ -5660,8 +5660,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
-            if w.0 == VK_BACK.0 as usize {
-                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
+            if w.0 == VK_BACK.0 as usize && !imm::from_us() {
+                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms(), key_time());
             }
             self.tap_up(pic.as_ref(), w.0);
             Ok(false.into())
@@ -5670,8 +5670,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
-            if w.0 == VK_BACK.0 as usize {
-                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
+            if w.0 == VK_BACK.0 as usize && !imm::from_us() {
+                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms(), key_time());
             }
             self.tap_up(pic.as_ref(), w.0);
             Ok(false.into())
@@ -5835,6 +5835,11 @@ fn unpreserve_convert(km: &ITfKeystrokeMgr, key: ConvertKey) {
 pub(crate) fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// When the key being handled was pressed, by Windows' clock for messages.
+fn key_time() -> u32 {
+    unsafe { GetMessageTime() as u32 }
 }
 
 impl TextService_Impl {
@@ -6006,6 +6011,9 @@ impl TextService_Impl {
     /// Tells the background program when UniKey, EVKey or OpenKey rewrites
     /// the word being typed. Only what kind of key came is looked at.
     fn watch_overwrite(&self, vk: usize) {
+        if imm::from_us() {
+            return;
+        }
         let key = match vk {
             // VNI types its marks with digits.
             0x41..=0x5A | 0x30..=0x39 => OverwriteKey::Letter,
@@ -6014,7 +6022,7 @@ impl TextService_Impl {
             _ if is_toggle_or_shift(vk) => return,
             _ => OverwriteKey::Other,
         };
-        if self.inner.borrow_mut().overwrite.key(key, now_ms()) {
+        if self.inner.borrow_mut().overwrite.key(key, now_ms(), key_time()) {
             config::log("keys: another program rewrote the word");
             crate::tray::tell_overwritten();
         }
