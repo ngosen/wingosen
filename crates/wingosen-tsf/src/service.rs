@@ -1179,7 +1179,7 @@ impl TextService_Impl {
         (sendable && (known || imm::composition_box_shown())).then_some(Plan::Game)
     }
 
-    fn type_in_game(&self, ctx: &ITfContext, vk: usize) -> bool {
+    fn type_in_game(&self, ctx: &ITfContext, vk: WPARAM, info: LPARAM) -> bool {
         if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
             config::log("a game: letters go to it as keys");
         }
@@ -1194,7 +1194,7 @@ impl TextService_Impl {
             this.finish_composition(ec);
             Ok(())
         });
-        ended && imm::send_game_keys(&keys, vk as u16)
+        ended && imm::send_game_keys(&keys, vk, info)
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
@@ -2004,7 +2004,7 @@ impl TextService_Impl {
     /// a game or a page that turned the keyboard off reads the key itself,
     /// unlike a password field, which turns it off too.
     fn replaced_key(&self, ctx: &ITfContext, vk: usize) -> Option<char> {
-        if modifier_down() {
+        if modifier_down() || (self.inner.borrow().games.contains(&ctx_id(ctx)) && imm::plays()) {
             return None;
         }
         let c = replaced_char(vk)?;
@@ -5574,7 +5574,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     false
                 }
-                Plan::Game => self.type_in_game(ctx, wparam.0),
+                Plan::Game => self.type_in_game(ctx, wparam, lparam),
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);
