@@ -117,7 +117,9 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
     # Elevated, it cannot be stopped from here: only the wait ends.
     if (-not $p.WaitForExit($MachinePartMinutes * 60000)) {
         $at = Get-Content -LiteralPath $StepFile -ErrorAction SilentlyContinue | Select-Object -Last 1
-        Write-Host "The part for this computer is still not done after $MachinePartMinutes minutes (last step: $at). An antivirus may be holding it. Restart Windows, then try again." -ForegroundColor Red
+        # Short lines: the setup window cuts them at its width.
+        Write-Host "Still not done after $MachinePartMinutes minutes, at: $("$at" -replace '^\S+ ', '')" -ForegroundColor Red
+        Write-Host 'An antivirus may be holding it. Restart Windows, then try again.' -ForegroundColor Red
         $script:MachinePartRunning = $true
         return $ExitFailed
     }

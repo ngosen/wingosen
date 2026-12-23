@@ -95,7 +95,7 @@ Section
     ${If} $1 = ${EXIT_REFUSED}
       DetailPrint "Chưa cài, chưa có gì thay đổi. Dòng trên cho biết lý do: thiếu quyền quản trị, máy chưa hỗ trợ, hoặc cần khởi động lại máy rồi cài lại."
     ${Else}
-      DetailPrint "Cài không xong (mã $1). Xem các dòng trên để biết lỗi."
+      DetailPrint "Cài không xong (mã $1). Xem lỗi ở trên, khởi động lại máy rồi thử lại."
     ${EndIf}
     IfSilent +2
       Abort
