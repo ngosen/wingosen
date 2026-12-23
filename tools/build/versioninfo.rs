@@ -1,6 +1,6 @@
 // Shared by the build scripts of the DLL and the tray: puts a VERSIONINFO
 // resource in the Windows binary, so its Properties show the product and
-// the version from the workspace Cargo.toml. Nothing happens for other
+// the version from the workspace Cargo.toml, and the app icon in the DLL. Nothing happens for other
 // targets, so the Linux tests build as before.
 
 /// `dll`: the file is a DLL (VFT_DLL), else a program (VFT_APP).
@@ -67,6 +67,13 @@ END
     if !required && std::process::Command::new(&windres).arg("--version").output().is_err() {
         println!("cargo:warning=no VERSIONINFO: {windres} not found");
         return;
+    }
+    if dll {
+        // The DLL is registered as the keyboard's icon file: without one, Windows' keyboard lists show a blank tile.
+        let icon = format!("{}/../../settings/ngosen.ico", std::env::var("CARGO_MANIFEST_DIR").unwrap());
+        println!("cargo:rerun-if-changed={icon}");
+        let text = std::fs::read_to_string(&rc).unwrap();
+        std::fs::write(&rc, format!("{text}1 ICON \"{icon}\"\n")).unwrap();
     }
     let status = std::process::Command::new(&windres)
         // llvm-mingw ignores `#pragma code_page`: without this "Ngó" reads "NgÃ³".
