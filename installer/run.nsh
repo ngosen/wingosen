@@ -114,10 +114,17 @@ Var Stage
 
 ; Runs SCRIPT from $Stage with ARGS and leaves its exit code in $0, its
 ; output in the details view. Stopped after 10 minutes without a line of
-; output; the script itself gives up on its elevated part after 5.
+; output; the script itself gives up on its elevated part after 5. No limit
+; in an elevated run: stopping it would leave half-replaced files.
 !macro RunScript SCRIPT ARGS
   ClearErrors
-  nsExec::ExecToLog /TIMEOUT=600000 '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
+  StrLen $R8 "${STAGE}\"
+  StrCpy $R7 $Stage $R8
+  ${If} $R7 == "${STAGE}\"
+    nsExec::ExecToLog '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
+  ${Else}
+    nsExec::ExecToLog /TIMEOUT=600000 '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
+  ${EndIf}
   ${If} ${Errors}
     ; The plugin did not load: the stack holds no exit code.
     StrCpy $0 ${EXIT_FAILED}

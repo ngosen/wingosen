@@ -35,6 +35,7 @@ function Test-Quiet([bool]$switch) {
 }
 
 function Exit-Installer([int]$code, [bool]$quiet) {
+    Unlock-MachinePart
     if (-not $quiet) { Read-Host 'Press Enter to close' | Out-Null }
     exit $code
 }
@@ -134,7 +135,8 @@ $MachinePartMinutes = 5
 $MachinePartRunning = $false
 
 # One machine part at a time: one that was given up on may go on later and
-# undo what a newer one did. Held until this process ends.
+# undo what a newer one did. Held until Exit-Installer or the process's end.
+$MachineLock = $null
 function Lock-MachinePart {
     $script:MachineLock = New-Object Threading.Mutex $false, 'Global\NgoSenMachinePart'
     try { $free = $script:MachineLock.WaitOne(3000) }
@@ -143,6 +145,15 @@ function Lock-MachinePart {
         Write-Host 'An earlier install or uninstall is still running. Restart Windows, then try again.' -ForegroundColor Red
         Exit-Installer $ExitBusy $true
     }
+}
+
+# The console this ran in may stay open, and would keep the lock.
+function Unlock-MachinePart {
+    if (-not $MachineLock) { return }
+    # Throws when it was never got.
+    try { $MachineLock.ReleaseMutex() } catch { }
+    $MachineLock.Dispose()
+    $script:MachineLock = $null
 }
 
 # What the install is at. The machine part has no window to say it in, so it
@@ -240,6 +251,8 @@ function Invoke-Regsvr32([string]$dll, [switch]$Unregister, [switch]$X86) {
     [void]$p.Handle
     if (-not $p.WaitForExit(120000)) {
         Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue
+        # Not left running once this process lets the next install start.
+        $p.WaitForExit()
         throw "regsvr32 $argList $dll did not finish in 2 minutes; an antivirus may be holding it"
     }
     if ($p.ExitCode -ne 0) { throw "regsvr32 $argList $dll failed with exit code $($p.ExitCode)" }
