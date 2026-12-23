@@ -96,11 +96,9 @@ enum Plan {
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
-    /// A key whose text is in the app already.
-    Taken,
-    /// A key to send again to this window, behind text the app has yet to
-    /// take in.
-    SendAgain(usize),
+    /// The first key in the text box a WinForms table opened for a word: the
+    /// word is ended there, with this letter.
+    Cell(Option<char>),
     /// A key for a game: the letters composed so far and this key go to it as
     /// keys.
     Game,
@@ -2309,29 +2307,14 @@ impl TextService_Impl {
                     n += 1;
                 }
             });
-        if let Some(target) = imm::focus().filter(|h| imm::is_edit_class(*h) && self.wants_window(ctx)) {
-            // A WinForms table opened a text box for the letter. Ended there,
-            // the word goes on in the box: one still composed when Enter
-            // closes the box is lost. Already ended, it is read from the box.
+        if imm::focus().is_some_and(imm::is_edit_class) && self.wants_window(ctx) {
+            // Already ended, the word is read from the box.
             if comps != Some(1) {
                 return None;
             }
-            config::detail(&format!("carry: {chars} chars ended in the cell's text box"));
-            // The next letter goes in with it: a key sent again does not
-            // come back through the input method.
-            let all = keys + &letter.map(String::from).unwrap_or_default();
-            if !self.finish_carried(ctx, all.clone()) {
-                return None;
-            }
-            let mut inner = self.inner.borrow_mut();
-            inner.recall = None;
-            if letter.is_none() {
-                // The commit may move the focus: the key goes where it was typed.
-                return Some(Plan::SendAgain(target.0 as usize));
-            }
-            // The word goes on by its keys: `aaa` is not `â` and an `a`.
-            type_keys(&mut inner, &all);
-            return Some(Plan::Taken);
+            // Kept for the key itself: this is a test, and may come twice.
+            self.inner.borrow_mut().carry = Some((keys, chars, at));
+            return Some(Plan::Cell(letter));
         }
         let Some(ch) = letter else {
             // A space or punctuation after a one-letter word: the composition
@@ -2379,6 +2362,32 @@ impl TextService_Impl {
         eaten
     }
 
+    /// Ends a carried word in the text box a table opened for it, where one
+    /// still composed when Enter closes the box is lost. False leaves the key
+    /// to the app.
+    fn end_in_cell(&self, ctx: &ITfContext, letter: Option<char>, wparam: WPARAM, lparam: LPARAM) -> bool {
+        // The window the key was typed in: the edit may move focus.
+        let target = imm::focus();
+        let Some((mut keys, chars, _)) = self.inner.borrow_mut().carry.take() else { return false };
+        // The letter goes in with the word: a key sent again does not come
+        // back through the input method.
+        keys.extend(letter);
+        let done = self.finish_carried(ctx, keys.clone());
+        config::detail(&format!("carry: {chars} chars ended in the cell's text box: {}", yes_no(done)));
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.recall = None;
+            if done && letter.is_some() {
+                // The word goes on by its keys: `aaa` is not `â` and an `a`.
+                type_keys(&mut inner, &keys);
+                return true;
+            }
+        }
+        // A digit the old Windows layout would turn into a letter is left to
+        // `type_replaced`.
+        self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam))
+    }
+
     /// Takes over the composition another context left here and ends it as
     /// the word `keys` spell.
     fn finish_carried(&self, ctx: &ITfContext, keys: String) -> bool {
@@ -2396,8 +2405,10 @@ impl TextService_Impl {
                 inner.composition = Some(c.clone());
                 inner.word.shown().to_owned()
             };
-            set_composition_text(&ctx2, ec, &c, &text)?;
+            let range = write_composition_text(&ctx2, ec, &c, &text)?;
+            // Written: a caret that fails to move does not undo that.
             done2.set(true);
+            let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) }.and_then(|()| edit::set_caret(&ctx2, ec, &range));
             this.finish_composition(ec);
             // The key that ends the word is counted when it goes through.
             let recall = remembered(&ctx2, &this.inner.borrow(), keys.clone(), text.chars().count(), 0);
@@ -5335,14 +5346,20 @@ fn rewrite_before_caret(
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
+    let range = write_composition_text(ctx, ec, comp, text)?;
+    unsafe { range.Collapse(ec, TF_ANCHOR_END)? };
+    edit::set_caret(ctx, ec, &range)
+}
+
+/// `set_composition_text` with the caret left where it is.
+fn write_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<ITfRange> {
     let range = unsafe { comp.GetRange()? };
     let wide: Vec<u16> = text.encode_utf16().collect();
     unsafe { range.SetText(ec, 0, &wide)? };
     if let Some(atom) = attr::current() {
         let _ = attr::apply(ctx, ec, &range, atom);
     }
-    unsafe { range.Collapse(ec, TF_ANCHOR_END)? };
-    edit::set_caret(ctx, ec, &range)
+    Ok(range)
 }
 
 impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
@@ -5621,12 +5638,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     false
                 }
                 Plan::Game => self.type_in_game(ctx, wparam, lparam),
-                Plan::Taken => true,
-                // A digit the old Windows layout would turn into a letter is
-                // typed below instead.
-                Plan::SendAgain(target) => {
-                    self.replaced_key(ctx, wparam.0).is_none() && repost::key(HWND(target as *mut _), wparam, lparam)
-                }
+                Plan::Cell(letter) => self.end_in_cell(ctx, letter, wparam, lparam),
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);

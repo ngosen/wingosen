@@ -480,6 +480,12 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
     if !edit_fits(hwnd, feed, units, text) {
         return false;
     }
+    // What stays is not typed again: the first character typed over the
+    // selection then changes the text, which tells `type_over` it was taken.
+    let old = String::from_utf16_lossy(&feed.text[start..feed.caret + feed.selected]);
+    let same: usize = old.chars().zip(text.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let start = start + old[..same].encode_utf16().count();
+    let text = &text[same..];
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     unsafe {
