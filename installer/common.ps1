@@ -86,9 +86,9 @@ function Test-Elevated {
 # script would change that account instead.
 # Runs $script with -Machine elevated and returns its exit code, or $null
 # when the rights were refused. Its window stays open only on failure.
-# $window: the setup window that ran this, 0 for none. Asked for by a process
-# with no window of its own, the UAC prompt may only blink on the taskbar.
-function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator, [long]$window) {
+# Not given the setup window as the prompt's owner: with that window in the
+# background, Windows then leaves the prompt as a shield on the taskbar.
+function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
     if ($elevator) {
         # setup.exe or NgoSen-Uninstall.exe: elevated, it unpacks its own copy
         # of the scripts where only administrators write and runs $script's
@@ -102,16 +102,10 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator, [l
         $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
         if ($quiet) { $argList += '-Quiet' }
     }
-    $start = New-Object Diagnostics.ProcessStartInfo $file, ($argList -join ' ')
-    $start.Verb = 'runas'
-    $start.UseShellExecute = $true
-    if ($window) {
-        # .NET hands Windows the owner window only along with ErrorDialog.
-        $start.ErrorDialog = $true
-        $start.ErrorDialogParentHandle = [IntPtr]$window
-    }
     try {
-        $p = [Diagnostics.Process]::Start($start)
+        $p = Start-Process $file -Verb RunAs -PassThru -ArgumentList $argList
+        # Opened now: without it ExitCode stays empty once the process is gone.
+        [void]$p.Handle
     } catch {
         # The UAC prompt was cancelled.
         return $null
@@ -221,7 +215,6 @@ function Invoke-Regsvr32([string]$dll, [switch]$Unregister, [switch]$X86) {
     if ($Unregister) { $argList += '/u' }
     $exe = if ($X86) { $Regsvr32x86 } else { "$env:SystemRoot\System32\regsvr32.exe" }
     $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -PassThru
-    # Opened now: without it ExitCode stays empty once the process is gone.
     [void]$p.Handle
     if (-not $p.WaitForExit(120000)) {
         Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue
