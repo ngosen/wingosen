@@ -42,11 +42,14 @@ function Uninstall-UserPart {
 function Uninstall-MachinePart {
     Lock-MachinePart
     Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
+    Write-Step 'closing the program'
     # First: a removal that stops halfway is never taken as installed.
     Remove-MachinePartDone
     $settingsLeft = Remove-SettingsWindow
     $settingsLeft += Remove-DiacriticsFiles
+    Write-Step 'unregistering the input method'
     Unregister-All
+    Write-Step 'removing files'
     $left = @{ $Dest = $settingsLeft; $Dest32 = 0 }
     foreach ($dir in $Dest, $Dest32) {
         Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
@@ -61,6 +64,7 @@ function Uninstall-MachinePart {
     $uninstallerLeft = $false
     Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
         ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $uninstallerLeft = $true } }
+    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
     foreach ($dir in $Dest, $Dest32) {
         if (-not (Test-Path $dir)) { continue }
         $waiting = $left[$dir] -gt 0 -or ($dir -eq $Dest -and $uninstallerLeft)
