@@ -79,7 +79,8 @@ Section
 
   DetailPrint "Đang cài Ngó Sen…"
   !insertmacro Unpack PackageFiles
-  !insertmacro RunScript install.ps1 '-Quiet -Elevator "$EXEPATH"'
+  !insertmacro TellAboutPrompt
+  !insertmacro RunScript install.ps1 '-Quiet -Elevator "$EXEPATH" -Window $HWNDPARENT'
   StrCpy $1 $0
   StrCpy $Ran 1
   !insertmacro CleanStage

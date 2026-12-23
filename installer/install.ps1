@@ -4,7 +4,8 @@
 # (-Machine), and not at all when that part is installed already. Run
 # elevated by the user themselves, it does both parts.
 # -Elevator: the setup.exe that ran this, to ask administrator rights for.
-param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
+# -Window: its window, which the UAC prompt opens over.
+param([switch]$Quiet, [switch]$Machine, [string]$Elevator, [long]$Window)
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -127,7 +128,7 @@ try {
     } elseif (Test-MachinePartCurrent $PSScriptRoot) {
         Write-Host "$AppName is installed for this computer already; installing for $env:USERNAME."
     } else {
-        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet $Elevator
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet $Elevator $Window
         if ($null -eq $machineCode) {
             Write-Host 'Not installed: administrator rights are needed to install for this computer.' -ForegroundColor Red
             Exit-Installer $ExitRefused $quiet

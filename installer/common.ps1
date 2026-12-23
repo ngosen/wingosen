@@ -86,7 +86,9 @@ function Test-Elevated {
 # script would change that account instead.
 # Runs $script with -Machine elevated and returns its exit code, or $null
 # when the rights were refused. Its window stays open only on failure.
-function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
+# $window: the setup window that ran this, 0 for none. Asked for by a process
+# with no window of its own, the UAC prompt may only blink on the taskbar.
+function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator, [long]$window) {
     if ($elevator) {
         # setup.exe or NgoSen-Uninstall.exe: elevated, it unpacks its own copy
         # of the scripts where only administrators write and runs $script's
@@ -100,14 +102,28 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
         $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
         if ($quiet) { $argList += '-Quiet' }
     }
+    $start = New-Object Diagnostics.ProcessStartInfo $file, ($argList -join ' ')
+    $start.Verb = 'runas'
+    $start.UseShellExecute = $true
+    if ($window) {
+        # .NET hands Windows the owner window only along with ErrorDialog.
+        $start.ErrorDialog = $true
+        $start.ErrorDialogParentHandle = [IntPtr]$window
+    }
     try {
-        $p = Start-Process $file -Verb RunAs -Wait -PassThru -ArgumentList $argList
+        $p = [Diagnostics.Process]::Start($start)
     } catch {
         # The UAC prompt was cancelled.
         return $null
     }
+    # Elevated, it cannot be stopped from here: only the wait ends.
+    if (-not $p.WaitForExit($MachinePartMinutes * 60000)) {
+        Write-Host "The part for this computer is still not done after $MachinePartMinutes minutes. An antivirus may be holding it. Restart Windows, then try again." -ForegroundColor Red
+        return $ExitFailed
+    }
     $p.ExitCode
 }
+$MachinePartMinutes = 10
 
 # The name users see. Built from a code point: these scripts must stay ASCII.
 $AppName = "Ng$([char]0xF3) Sen"
@@ -190,7 +206,13 @@ function Invoke-Regsvr32([string]$dll, [switch]$Unregister, [switch]$X86) {
     $argList = @('/s')
     if ($Unregister) { $argList += '/u' }
     $exe = if ($X86) { $Regsvr32x86 } else { "$env:SystemRoot\System32\regsvr32.exe" }
-    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -Wait -PassThru
+    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -PassThru
+    # Opened now: without it ExitCode stays empty once the process is gone.
+    [void]$p.Handle
+    if (-not $p.WaitForExit(120000)) {
+        Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue
+        throw "regsvr32 $argList $dll did not finish in 2 minutes; an antivirus may be holding it"
+    }
     if ($p.ExitCode -ne 0) { throw "regsvr32 $argList $dll failed with exit code $($p.ExitCode)" }
 }
 

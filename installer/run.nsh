@@ -101,6 +101,16 @@ Var Stage
   !insertmacro ${FILES}
 !macroend
 
+; Says where the UAC prompt may be, while the script waits for its answer.
+; Not in an elevated run ($Stage under ${STAGE}), which asks for nothing.
+!macro TellAboutPrompt
+  StrLen $R8 "${STAGE}\"
+  StrCpy $R7 $Stage $R8
+  ${If} $R7 != "${STAGE}\"
+    DetailPrint "Nếu Windows hỏi quyền quản trị, hãy chọn Có. Không thấy hỏi? Bấm biểu tượng cái khiên trên thanh taskbar."
+  ${EndIf}
+!macroend
+
 ; Runs SCRIPT from $Stage with ARGS and leaves its exit code in $0, its
 ; output in the details view.
 !macro RunScript SCRIPT ARGS

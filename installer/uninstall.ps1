@@ -4,7 +4,8 @@
 # administrator rights for the machine part (-Machine). Run elevated by the
 # user themselves, it does both.
 # -Elevator: the NgoSen-Uninstall.exe that ran this, to ask administrator rights for.
-param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
+# -Window: its window, which the UAC prompt opens over.
+param([switch]$Quiet, [switch]$Machine, [string]$Elevator, [long]$Window)
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -103,7 +104,7 @@ try {
         Write-Host "$AppName removed."
         $code = $ExitDone
     } else {
-        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet $Elevator
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet $Elevator $Window
         if ($null -eq $machineCode) {
             Write-Host "Taken off your keyboards, but the program files stay: administrator rights are needed to remove them. Run uninstall.cmd again to finish." -ForegroundColor Red
         } elseif ($machineCode -eq $ExitDone -or $machineCode -eq $ExitRestart) {
