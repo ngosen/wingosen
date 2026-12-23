@@ -499,12 +499,14 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
 /// Types `text` over the selection. A box that refuses the first character
 /// keeps its text: the rest typed alone would leave half a word.
 fn type_over(hwnd: HWND, text: &str) {
-    let selected = || edit_control_feed(hwnd).filter(|f| f.selected > 0).map(|f| (f.caret, f.selected));
-    let before = selected();
+    // The text, not the selection: a masked box drops that when it refuses.
+    let before = edit_control_feed(hwnd).filter(|f| f.selected > 0);
     let first = text.chars().next().map_or(0, char::len_utf8);
     send_chars(hwnd, &text[..first]);
-    if let Some((caret, len)) = before.filter(|b| selected() == Some(*b)) {
-        let end = caret + len;
+    if let Some(old) = before
+        && edit_control_feed(hwnd).is_some_and(|new| new.text == old.text)
+    {
+        let end = old.caret + old.selected;
         unsafe { SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(end)), Some(LPARAM(end as isize))) };
         return;
     }

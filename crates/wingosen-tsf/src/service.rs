@@ -1792,6 +1792,7 @@ impl TextService_Impl {
             self.check_hidden_text(ctx);
         }
         if imm::focus().is_some_and(imm::is_edit_class)
+            && self.wants_window(ctx)
             && let Some(plan) = self.carry_plan(ctx, vk, letter)
         {
             return plan;
