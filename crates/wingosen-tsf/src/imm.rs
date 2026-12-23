@@ -488,12 +488,27 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
         // with a mask) and draws that at the next key: typed over the
         // selection, the change reaches both.
         if !text.is_empty() && !text.contains(char::is_control) && !is_plain_edit(hwnd) {
-            send_chars(hwnd, text);
+            type_over(hwnd, text);
         } else {
             SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
         }
     }
     true
+}
+
+/// Types `text` over the selection. A box that refuses the first character
+/// keeps its text: the rest typed alone would leave half a word.
+fn type_over(hwnd: HWND, text: &str) {
+    let selected = || edit_control_feed(hwnd).filter(|f| f.selected > 0).map(|f| (f.caret, f.selected));
+    let before = selected();
+    let first = text.chars().next().map_or(0, char::len_utf8);
+    send_chars(hwnd, &text[..first]);
+    if let Some((caret, len)) = before.filter(|b| selected() == Some(*b)) {
+        let end = caret + len;
+        unsafe { SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(end)), Some(LPARAM(end as isize))) };
+        return;
+    }
+    send_chars(hwnd, &text[first..]);
 }
 
 /// Asks the app to select the `units` UTF-16 units before its caret, as an
