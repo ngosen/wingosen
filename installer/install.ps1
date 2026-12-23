@@ -28,6 +28,7 @@ if ($why) {
 # Program files and registration. Throws on failure.
 function Install-MachinePart {
     $src = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf-*.dll' | Select-Object -First 1
+    Lock-MachinePart
     if (-not $src) { throw 'ngosen-tsf-*.dll not found next to install.ps1' }
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
 
@@ -61,6 +62,7 @@ function Install-MachinePart {
     [void](Remove-OldInstall)
     Install-UninstallEntry $PSScriptRoot $dll
     Set-MachinePartDone $dll
+    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
     Write-Host "$AppName installed for this computer: $dll"
 }
 

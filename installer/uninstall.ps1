@@ -40,6 +40,8 @@ function Uninstall-UserPart {
 
 # Program files and registration. Returns the exit code; throws on failure.
 function Uninstall-MachinePart {
+    Lock-MachinePart
+    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
     # First: a removal that stops halfway is never taken as installed.
     Remove-MachinePartDone
     $settingsLeft = Remove-SettingsWindow
