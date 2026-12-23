@@ -107,7 +107,8 @@ Var Stage
   StrLen $R8 "${STAGE}\"
   StrCpy $R7 $Stage $R8
   ${If} $R7 != "${STAGE}\"
-    DetailPrint "Nếu Windows hỏi quyền quản trị, hãy chọn Có. Không thấy hỏi? Bấm biểu tượng cái khiên trên thanh taskbar."
+    ; One line in the window, cut at its width.
+    DetailPrint "Hãy chọn Có khi Windows hỏi quyền (tìm cái khiên trên thanh taskbar)."
   ${EndIf}
 !macroend
 

@@ -134,7 +134,7 @@ try {
             Exit-Installer $ExitRefused $quiet
         }
         if ($machineCode -ne $ExitDone) {
-            Restart-Tray
+            if (-not $MachinePartRunning) { Restart-Tray }
             Write-Host "Not installed: the part for this computer did not finish (exit code $machineCode)." -ForegroundColor Red
             $code = if ($machineCode -eq $ExitRefused) { $ExitRefused } else { $ExitFailed }
             Exit-Installer $code $quiet
