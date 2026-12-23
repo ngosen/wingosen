@@ -32,25 +32,32 @@ function Install-MachinePart {
     if (-not $src) { throw 'ngosen-tsf-*.dll not found next to install.ps1' }
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
 
+    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
+    Write-Step 'closing the old program'
     Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
     # Cleared before anything shared changes, written again only at the end.
     Remove-MachinePartDone
-    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Write-Step 'copying files'
     Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
     Install-DiacriticsFiles $PSScriptRoot
+    Write-Step 'unregistering the old input method'
     Unregister-All
 
     if ($src32 -and (Test-Path $Regsvr32x86)) {
         New-Item -ItemType Directory -Force $Dest32 | Out-Null
         $dll32 = Get-FreeDllPath $Dest32 $src32.Name
         Copy-Item $src32.FullName $dll32 -Force
+        Write-Step 'registering for 32-bit apps'
         Invoke-Regsvr32 $dll32 -X86
     }
     # The 64-bit DLL registers last: the profile's icon then comes from it.
     New-Item -ItemType Directory -Force $Dest | Out-Null
     $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
+    Write-Step 'registering for 64-bit apps'
     Invoke-Regsvr32 $dll
+    Write-Step 'removing old files'
     Remove-OldFiles
     [void](Remove-OldInstall)
     Install-UninstallEntry $PSScriptRoot $dll
@@ -60,6 +67,7 @@ function Install-MachinePart {
 
 # What is the signed-in user's own. Returns the exit code.
 function Install-UserPart {
+    Write-Step 'your settings'
     Move-OldSettings
     Move-OldData
     Update-SettingsVersion
@@ -69,13 +77,16 @@ function Install-UserPart {
     New-ShorthandFile
     Remove-LegacyLogs
 
+    Write-Step 'your languages'
     Add-TipToUser
     # Recorded at once: a later step that fails must not hide the sign-in.
     Update-SignInPending
     # Last, so a failed install never leaves the toggle keys half changed.
+    Write-Step 'Ctrl+Shift'
     $hotkeys = Get-HotkeyValues
     try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
 
+    Write-Step 'Start menu and tray icon'
     New-SettingsShortcut
     Start-Tray
     Write-Host "$AppName installed for $env:USERNAME."

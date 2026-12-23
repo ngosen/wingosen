@@ -118,15 +118,26 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator, [l
     }
     # Elevated, it cannot be stopped from here: only the wait ends.
     if (-not $p.WaitForExit($MachinePartMinutes * 60000)) {
-        Write-Host "The part for this computer is still not done after $MachinePartMinutes minutes. An antivirus may be holding it. Restart Windows, then try again." -ForegroundColor Red
+        $at = Get-Content -LiteralPath $StepFile -ErrorAction SilentlyContinue | Select-Object -Last 1
+        Write-Host "The part for this computer is still not done after $MachinePartMinutes minutes (last step: $at). An antivirus may be holding it. Restart Windows, then try again." -ForegroundColor Red
         $script:MachinePartRunning = $true
         return $ExitFailed
     }
     $p.ExitCode
 }
-$MachinePartMinutes = 10
+$MachinePartMinutes = 5
 # Given up on, but maybe still replacing files.
 $MachinePartRunning = $false
+
+# What the install is at. The machine part has no window to say it in, so it
+# keeps a file only administrators write, gone once the install is done.
+$StepFile = Join-Path $Dest 'setup-steps.txt'
+function Write-Step([string]$what) {
+    Write-Host "- $what"
+    if ($Machine -and (Test-Path $Dest)) {
+        try { Add-Content -LiteralPath $StepFile "$(Get-Date -Format s) $what" } catch { }
+    }
+}
 
 # The name users see. Built from a code point: these scripts must stay ASCII.
 $AppName = "Ng$([char]0xF3) Sen"
@@ -292,10 +303,10 @@ function Test-SignedInUser {
     try {
         $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -ErrorAction Stop)
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -OperationTimeoutSec 20 -ErrorAction Stop)
         if ($shells.Count -eq 0) { return $false }
         foreach ($shell in $shells) {
-            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
+            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -OperationTimeoutSec 20 -ErrorAction Stop
             if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $me) { return $false }
         }
         return $true
@@ -1116,8 +1127,8 @@ function Test-SettingsWindowReady([string]$from) {
 # reading the lists, so lists and table always come from one release.
 $DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
 # Shipped by earlier releases and no longer: removed on install and uninstall.
-# All but the first belonged to the settings window when it was a .NET program.
-$DroppedFiles = @('diacritics.sayings', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
+# All but the first two belonged to the settings window when it was a .NET program.
+$DroppedFiles = @('diacritics.sayings', 'setup-steps.txt', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
     'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
     'System.Runtime.CompilerServices.Unsafe.dll',
     'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')

@@ -113,17 +113,21 @@ Var Stage
 !macroend
 
 ; Runs SCRIPT from $Stage with ARGS and leaves its exit code in $0, its
-; output in the details view.
+; output in the details view. Stopped after 10 minutes without a line of
+; output; the script itself gives up on its elevated part after 5.
 !macro RunScript SCRIPT ARGS
   ClearErrors
-  nsExec::ExecToLog '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
+  nsExec::ExecToLog /TIMEOUT=600000 '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
   ${If} ${Errors}
     ; The plugin did not load: the stack holds no exit code.
     StrCpy $0 ${EXIT_FAILED}
   ${Else}
     Pop $0
     IntOp $R9 $0 + 0
-    ${If} "$R9" != "$0"
+    ${If} $0 == "timeout"
+      DetailPrint "Bước trên đứng quá 10 phút nên đã dừng, có thể do phần mềm diệt virus. Hãy khởi động lại máy rồi chạy lại."
+      StrCpy $0 ${EXIT_FAILED}
+    ${ElseIf} "$R9" != "$0"
       DetailPrint "PowerShell could not run: $0"
       StrCpy $0 ${EXIT_FAILED}
     ${EndIf}
