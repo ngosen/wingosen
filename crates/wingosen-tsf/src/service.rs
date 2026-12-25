@@ -2567,7 +2567,7 @@ impl TextService_Impl {
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
                     }
-                    if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
+                    if back && plan == Plan::Pass && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
                         // Đoán dấu guesses no longer ends there.
                         self.inner.borrow_mut().word.moved();
@@ -5343,7 +5343,7 @@ impl TextService_Impl {
                     // A guess written stays for Backspace to take back.
                     inner.word.forget_dropped();
                 }
-            } else if this.inner.borrow().word.guesses() {
+            } else if this.inner.borrow().word.follows_sentence() {
                 // Unchanged, the key still ends the word in the engine, which
                 // goes on with the sentence: the field may not show the text
                 // committed (Chromium), so it cannot be read back from there.
@@ -7610,7 +7610,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let read_nothing = caret
                 && before.is_empty()
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
-            if read_nothing && composes && is_transitory(ctx) && inner.word.guesses() {
+            if read_nothing && composes && is_transitory(ctx) && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
             }
