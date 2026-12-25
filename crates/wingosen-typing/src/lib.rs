@@ -821,6 +821,10 @@ impl Word {
             // gave the sentence a capital): the words typed since stand.
             self.lead_note = "text further back changed by the app, word kept";
             self.lead = lead;
+            if let Some(ended) = &mut self.ended {
+                let past = ended.start.chars().count() + ended.word.chars().count() + 1;
+                ended.lead = text.chars().rev().skip(past).take(LEAD_CHARS).collect();
+            }
         } else if lead != self.lead {
             // A word end the app typed is in `lead` already.
             let same = lead.chars().zip(self.lead.chars()).take_while(|(a, b)| a == b).count();

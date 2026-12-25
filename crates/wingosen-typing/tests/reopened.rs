@@ -245,3 +245,16 @@ fn a_space_chromium_shows_as_a_no_break_space_is_one() {
     type_in(&mut w, &mut doc, "<s");
     assert_eq!(doc, "đấy");
 }
+
+#[test]
+fn a_word_goes_on_after_the_app_corrects_text_before_it() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = "test xin ".to_string();
+    type_in(&mut w, &mut doc, "ddaay ");
+    let mut doc = doc.replace("test", "Test");
+    w.set_caret_stayed(true);
+    w.sync_text(&doc);
+    type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "Test xin đấy");
+}
