@@ -988,7 +988,8 @@ impl Word {
 
     /// The field shows `ended` before the caret and no word after it.
     fn between_words(&mut self, ended: &str) {
-        self.lead = ended.chars().rev().chain(self.lead.chars()).take(LEAD_CHARS).collect();
+        // As `sync_text` reads it: a macro's text may hold a no-break space.
+        self.lead = as_typed(ended).chars().rev().chain(self.lead.chars()).take(LEAD_CHARS).collect();
         self.shown.clear();
         self.committed.clear();
         self.fixed_start = false;

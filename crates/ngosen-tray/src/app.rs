@@ -2117,9 +2117,10 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(menu, macros, MENU_MACROS, w!("Gõ tắt"));
         let cap_macros = if wingosen_typing::capitalize_macros(sys::dword(w!("CapitalizeMacros"))) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, cap_macros, MENU_CAP_MACROS, w!("Viết hoa theo chữ tắt"));
-        // One switch, read as the DLL reads it.
+        // Read as the DLL reads them: one item for both.
         let capitals = wingosen_typing::capital_options(
             sys::dword(w!("AutoCapitalizeAfterPunctuation")),
+            sys::dword(w!("CapitalizeLineStart")),
             sys::dword(w!("CapitalizeStartOfText")),
         )
         .any();
@@ -2166,7 +2167,7 @@ fn select(id: usize) {
         MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => { run_settings(&["--menu-toggle", "Macros"]); }
-        MENU_CAPITALS => { run_settings(&["--menu-toggle", "Capitals"]); }
+        MENU_CAPITALS => { run_settings(&["--menu-toggle", "BothCapitals"]); }
         MENU_RESTORE => { run_settings(&["--menu-toggle", "AutoNonVnRestore"]); }
         MENU_DICTIONARY => { run_settings(&["--menu-toggle", "EnableDictionary"]); }
         MENU_CAP_MACROS => { run_settings(&["--menu-toggle", "CapitalizeMacros"]); }

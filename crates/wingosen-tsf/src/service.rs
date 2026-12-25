@@ -435,6 +435,8 @@ struct Inner {
     /// The field that showed more than the text last committed: read empty,
     /// it was cleared. Chromium's may show that text for a moment.
     shows_text: Option<usize>,
+    /// Whether a field is for a password or a PIN, see `password_here`.
+    password: Option<(usize, bool)>,
     /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -642,6 +644,7 @@ impl TextService {
                 keyboard_off: false,
                 private: None,
                 shows_text: None,
+                password: None,
                 button: None,
                 carry: None,
                 held: None,
@@ -907,6 +910,10 @@ fn reload_learned() {
 /// Input scopes that ask not to be learned from.
 static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
+
+/// Those of them for a password or a PIN.
+static PASSWORD_SCOPES: [InputScope; 5] =
+    [IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
 /// Input scopes auto capitals keep out of: passwords and PINs, and numbers,
 /// phone numbers and addresses, where a capital is not meant.
@@ -1198,6 +1205,24 @@ impl TextService_Impl {
         private
     }
 
+    /// Whether the field is for a password or a PIN and says so without
+    /// turning the keyboard off: no macro expands there. An Incognito field
+    /// takes ordinary text and is not one. Read again at each key that may
+    /// expand one, as a host may change the scope without a new context.
+    /// What was read last stands when it cannot be read; a field never read
+    /// is an ordinary one, or macros would stop in an app that fails here.
+    fn password_here(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let id = ctx_id(ctx);
+        let known = self.inner.borrow().password.filter(|(seen, _)| *seen == id).map(|(_, password)| password);
+        let expands = vk == VK_RETURN.0 as usize || (is_printable(vk) && letter_for(vk).is_none());
+        if known.is_some() && !expands {
+            return known == Some(true);
+        }
+        let Some(password) = self.field_has_scope(ctx, &PASSWORD_SCOPES) else { return known == Some(true) };
+        self.inner.borrow_mut().password = Some((id, password));
+        password
+    }
+
     /// Whether the field asks not to be learned from: input scope
     /// IS_PRIVATE (Chromium's Incognito and Guest fields), a password or a
     /// PIN. Đoán dấu does not run there, so nothing typed there is learned.
@@ -1272,10 +1297,11 @@ impl TextService_Impl {
         // elsewhere Space drops no keys
         // and chat abbreviations stay as typed.
         {
+            let macros = !imm::writes_abbreviation() && !self.password_here(ctx, vk);
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
-            word.set_macros_here(!imm::writes_abbreviation());
+            word.set_macros_here(macros);
         }
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
@@ -1647,6 +1673,10 @@ impl TextService_Impl {
             if inner.as_keys || (inner.console && !self.console_on()) {
                 return None;
             }
+        }
+        // `plan` read the password scope for this key; the private one may be from the word's start.
+        if self.inner.borrow().password == Some((ctx_id(ctx), true)) {
+            return None;
         }
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
@@ -5841,6 +5871,7 @@ impl TextService_Impl {
             inner.retone_plan = None;
             inner.private = None;
             inner.shows_text = None;
+            inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
                 after.moved();

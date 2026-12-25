@@ -178,3 +178,15 @@ fn a_word_taken_back_after_a_no_break_space_keeps_its_keys() {
         assert_eq!(doc, format!("xin{space}dduowjcf"));
     }
 }
+
+#[test]
+fn a_macro_text_with_a_no_break_space_keeps_the_sentence() {
+    let _turn = turn();
+    set_macros(true, false, vec!["xx\ta\u{a0}think".into()]);
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "xx ");
+    w.sync_text(&doc);
+    assert_eq!(w.lead_note(), "");
+    set_macros(false, false, vec![]);
+}
