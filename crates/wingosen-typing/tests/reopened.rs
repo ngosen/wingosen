@@ -258,3 +258,10 @@ fn a_word_goes_on_after_the_app_corrects_text_before_it() {
     type_in(&mut w, &mut doc, "<s");
     assert_eq!(doc, "Test xin đấy");
 }
+
+#[test]
+fn an_english_word_ended_again_is_still_english() {
+    let _turn = turn("Telex");
+    assert_eq!(typed("issue this "), "issue this ");
+    assert_eq!(typed("issue < this "), "issue this ");
+}

@@ -1945,6 +1945,7 @@ impl Word {
                 self.arm_end(Key::Char(ch));
             }
             let t = self.typing();
+            let raw = if ends { t.raw_text() } else { String::new() };
             let took = t.key(Key::Char(ch));
             let commit = t.take_commit();
             let preedit = t.preedit().to_owned();
@@ -1991,7 +1992,9 @@ impl Word {
                     let word = ended.strip_prefix(start.as_str()).unwrap_or_default();
                     let mut word = self.ended_word(word, start.clone(), fixed_start, found_start, joined);
                     if let Some(word) = &mut word {
-                        word.rewritten = rebuilt || before.strip_prefix(start.as_str()) != Some(word.word.as_str());
+                        // An English word given back as typed (`issue`) is still its keys' word.
+                        let typed = before.strip_prefix(start.as_str()) == Some(word.word.as_str()) || raw == word.word;
+                        word.rewritten = rebuilt || !typed;
                     }
                     self.word_ended(&ended);
                     self.ended = word;
