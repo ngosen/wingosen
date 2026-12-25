@@ -432,6 +432,9 @@ struct Inner {
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
+    /// The field that showed more than the text last committed: read empty,
+    /// it was cleared. Chromium's may show that text for a moment.
+    shows_text: Option<usize>,
     /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -638,6 +641,7 @@ impl TextService {
                 tap_clicks: 0,
                 keyboard_off: false,
                 private: None,
+                shows_text: None,
                 button: None,
                 carry: None,
                 held: None,
@@ -5836,6 +5840,7 @@ impl TextService_Impl {
             inner.retoned = None;
             inner.retone_plan = None;
             inner.private = None;
+            inner.shows_text = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
                 after.moved();
@@ -7617,9 +7622,10 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let read_nothing = caret
                 && before.is_empty()
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
-            // With no store to lose a run from, only a field known to hide its text keeps it:
-            // one that shows text and reads empty was cleared.
-            let keeps = inner.word.guesses() || inner.hidden.contains(&id);
+            if before.split_whitespace().nth(1).is_some() {
+                inner.shows_text = Some(id);
+            }
+            let keeps = inner.word.guesses() || inner.shows_text != Some(id);
             if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
