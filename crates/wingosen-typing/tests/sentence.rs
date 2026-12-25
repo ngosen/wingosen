@@ -167,3 +167,14 @@ fn a_space_chromium_shows_as_a_no_break_space_is_one() {
     }
     assert_eq!(doc, "I think this ");
 }
+
+#[test]
+fn a_word_taken_back_after_a_no_break_space_keeps_its_keys() {
+    let _turn = turn();
+    for space in [' ', '\u{a0}'] {
+        let mut w = Word::new();
+        let mut doc = format!("xin{space}");
+        type_in(&mut w, &mut doc, "dduowjcd <<f");
+        assert_eq!(doc, format!("xin{space}dduowjcf"));
+    }
+}

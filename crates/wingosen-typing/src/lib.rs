@@ -1108,6 +1108,8 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
+        // As `sync_text` reads it next.
+        let before = &as_typed(before);
         self.locked = None;
         if std::mem::take(&mut self.slipped) {
             return self.undo_slip(before);
