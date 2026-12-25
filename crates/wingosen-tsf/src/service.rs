@@ -432,6 +432,9 @@ struct Inner {
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
+    /// The field that showed more than the text last committed: read empty,
+    /// it was cleared. Chromium's may show that text for a moment.
+    shows_text: Option<usize>,
     /// Whether a field is for a password or a PIN, see `password_here`.
     password: Option<(usize, bool)>,
     /// The V button in the taskbar.
@@ -640,6 +643,7 @@ impl TextService {
                 tap_clicks: 0,
                 keyboard_off: false,
                 private: None,
+                shows_text: None,
                 password: None,
                 button: None,
                 carry: None,
@@ -2597,7 +2601,7 @@ impl TextService_Impl {
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
                     }
-                    if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
+                    if back && plan == Plan::Pass && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
                         // Đoán dấu guesses no longer ends there.
                         self.inner.borrow_mut().word.moved();
@@ -2946,6 +2950,8 @@ impl TextService_Impl {
         }
         if vk == VK_BACK.0 as usize && r.after > 0 {
             r.after -= 1;
+            // The engine's sentence holds a separator the text no longer does.
+            inner.word.moved();
             return Some(Plan::Pass);
         }
         if let Some(ch) = letter
@@ -2965,8 +2971,13 @@ impl TextService_Impl {
             inner.replay = Some(replay);
             return Some(Plan::Recall);
         }
-        if letter.is_none() && is_printable(vk) && typed_char(vk).is_some() {
+        if letter.is_none()
+            && is_printable(vk)
+            && let Some(c) = typed_char(vk)
+        {
             r.after += 1;
+            // A period here ends the sentence too.
+            inner.word.app_typed_end(c);
             return Some(Plan::Pass);
         }
         inner.recall = None;
@@ -5373,7 +5384,7 @@ impl TextService_Impl {
                     // A guess written stays for Backspace to take back.
                     inner.word.forget_dropped();
                 }
-            } else if this.inner.borrow().word.guesses() {
+            } else if this.inner.borrow().word.follows_sentence() {
                 // Unchanged, the key still ends the word in the engine, which
                 // goes on with the sentence: the field may not show the text
                 // committed (Chromium), so it cannot be read back from there.
@@ -5859,6 +5870,7 @@ impl TextService_Impl {
             inner.retoned = None;
             inner.retone_plan = None;
             inner.private = None;
+            inner.shows_text = None;
             inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
@@ -7641,7 +7653,11 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let read_nothing = caret
                 && before.is_empty()
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
-            if read_nothing && composes && is_transitory(ctx) && inner.word.guesses() {
+            if before.split_whitespace().nth(1).is_some() {
+                inner.shows_text = Some(id);
+            }
+            let keeps = inner.word.guesses() || inner.shows_text != Some(id);
+            if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
             }

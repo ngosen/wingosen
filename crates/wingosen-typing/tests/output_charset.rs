@@ -111,7 +111,7 @@ fn legacy_charsets_make_no_edit_backspace_cannot_undo() {
 }
 
 #[test]
-fn guessing_is_off_in_legacy_charsets() {
+fn sentences_are_not_followed_in_legacy_charsets() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     set_settings(TypingSettings { output_charset: "VNI Windows".to_string(), ..TypingSettings::default() });
     let dir = std::env::temp_dir().join(format!("wingosen-charset-guess-{}", std::process::id()));
@@ -121,9 +121,9 @@ fn guessing_is_off_in_legacy_charsets() {
     let mut w = Word::new();
     w.set_guess(Some(&store));
     w.type_key('a', "");
-    let guesses = w.guesses();
+    let follows = w.follows_sentence();
     set_settings(TypingSettings::default());
-    assert!(!guesses);
+    assert!(!follows);
 }
 
 #[test]

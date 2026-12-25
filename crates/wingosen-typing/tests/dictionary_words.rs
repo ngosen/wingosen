@@ -111,8 +111,8 @@ fn words_published_by_another_thread_reach_the_next_word_without_guessing() {
     assert_eq!(typed_in(&mut w, "tooi "), "tôi ");
     // As the preload thread does after activation: no settings reload.
     std::thread::spawn(|| set_dictionary_words(&["roé".to_string()])).join().unwrap();
-    // Without Đoán dấu the engine keeps no sentence: the next word takes
-    // them up. With it, the sentence goes on with the old lists (space_slip).
+    // A new text starts over, so its first word takes them up. A sentence
+    // goes on with the old lists (space_slip).
     assert_eq!(typed_in(&mut w, "rose "), "roé ");
     set_dictionary_words(&[]);
 }
