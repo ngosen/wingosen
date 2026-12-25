@@ -24,6 +24,9 @@ const NAMES: [&str; 14] = [
     "kept_shorthand",
 ];
 
+/// When a macro expands there; one without a scope has the first.
+const SCOPES: [&str; 3] = ["Both", "Vietnamese", "English"];
+
 /// The setting's name on Linux.
 fn linux_name(name: &str) -> &str {
     match name {
@@ -117,6 +120,10 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
         let english = |m: &&Json| m.get("Scope").and_then(Json::scalar) == Some("English");
         // A damaged entry stops the whole file, whichever kind it is.
         backup::macros(all, "Key", "Value", &mut 0)?;
+        let scope = |m: &Json| m.get("Scope").is_none_or(|s| s.scalar().is_some_and(|s| SCOPES.contains(&s)));
+        if !all.iter().all(scope) {
+            return damaged();
+        }
         data.english_macros = all.iter().filter(english).count();
         let usable = backup::macros(all.iter().filter(|m| !english(m)), "Key", "Value", &mut data.skipped)?;
         // Empty there says nothing about the table here.
@@ -549,5 +556,7 @@ mod tests {
         let keys: Vec<_> = data.macros.as_ref().unwrap().iter().map(|m| m.0.as_str()).collect();
         assert_eq!((keys, data.english_macros, data.skipped), (vec!["ko", "hn"], 1, 0));
         assert!(read(&text.replace("\"Value\":\"World\",", "")).is_err());
+        assert!(read(&text.replace("\"English\"", "\"Englsh\"")).is_err());
+        assert!(read(&text.replace("\"English\"", "\"Both\"")).is_ok());
     }
 }
