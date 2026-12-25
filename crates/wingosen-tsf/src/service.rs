@@ -1670,12 +1670,14 @@ impl TextService_Impl {
                 return None;
             }
         }
+        // `plan` read the password scope for this key; the private one may be from the word's start.
+        if self.inner.borrow().password == Some((ctx_id(ctx), true)) {
+            return None;
+        }
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
         }
-        // `plan` read the password scope for this key; the private one may be from the word's start.
-        let password = self.inner.borrow().password == Some((ctx_id(ctx), true));
-        if read_only(ctx) || password || self.private_here(ctx) || imm::writes_abbreviation() {
+        if read_only(ctx) || self.private_here(ctx) || imm::writes_abbreviation() {
             return None;
         }
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
