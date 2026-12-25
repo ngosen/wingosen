@@ -1673,7 +1673,9 @@ impl TextService_Impl {
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
         }
-        if read_only(ctx) || self.private_here(ctx) || imm::writes_abbreviation() {
+        // `plan` read the password scope for this key; the private one may be from the word's start.
+        let password = self.inner.borrow().password == Some((ctx_id(ctx), true));
+        if read_only(ctx) || password || self.private_here(ctx) || imm::writes_abbreviation() {
             return None;
         }
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
