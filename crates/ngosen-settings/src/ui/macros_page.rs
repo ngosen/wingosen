@@ -160,19 +160,14 @@ pub fn import(hwnd: HWND) {
             ),
         );
     };
-    let (found, skipped) = macros::parse_file(&text);
-    if found.is_empty() {
-        return tell(
-            hwnd,
-            &format!(
-                "Không thấy gõ tắt nào trong “{name}”. Mỗi dòng cần chữ tắt, dấu hai chấm rồi chữ thay, ví dụ hn:Hà Nội."
-            ),
-        );
+    let file = macros::parse_file(&text);
+    if file.found.is_empty() {
+        return tell(hwnd, &macros::nothing_in(&name, &file));
     }
     // The table may have changed while the file was being picked.
     read();
-    let merged = macros::merge(&table(), &found);
-    let said = macros::imported(&name, &merged, &skipped);
+    let merged = macros::merge(&table(), &file.found);
+    let said = macros::imported(&name, &merged, &file.skipped, file.english);
     if merged.added == 0 {
         tell(hwnd, &said);
     } else if !write(hwnd, &merged.table, &said) {
