@@ -289,6 +289,9 @@ pub struct Word {
     lead_counts: String,
     /// A word end the app typed between compositions, until the next word.
     app_typed: Option<char>,
+    /// The word the last word end left, for Backspace over that end to type on from its keys
+    /// (`reopens`). Gone with the next word or a reset.
+    ended: Option<Ended>,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -329,6 +332,18 @@ pub struct Word {
     /// Word ends left before keys move again: one ended without writes
     /// (Shift+Space) is a boundary, and so is the end of the word after it.
     walled: u8,
+}
+
+/// A finished word as the field shows it, see `Word::ended`.
+#[derive(Debug, Clone)]
+struct Ended {
+    /// What the engine held of it, without the key that ended it.
+    word: String,
+    /// The start of the word before that, and what was known of it (`Word::committed`).
+    start: String,
+    fixed_start: bool,
+    found_start: bool,
+    joined: bool,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -416,6 +431,7 @@ impl Word {
             lead_note: "",
             lead_counts: String::new(),
             app_typed: None,
+            ended: None,
             end_note: "",
             guess_writes: true,
             moves: false,
@@ -542,6 +558,9 @@ impl Word {
     /// kept in a file, learn nothing from it. Taken up at the next word end.
     pub fn set_private(&mut self, on: bool) {
         self.private = on;
+        if on {
+            self.ended = None;
+        }
     }
 
     /// Lets Đoán dấu give marks to words ended here, with `store`; None stops
@@ -725,6 +744,9 @@ impl Word {
             // would read as the end of a word.
             return;
         }
+        if self.reopens(text) {
+            return;
+        }
         let typed = self.app_typed;
         let word = trailing_word(text).unwrap_or("");
         let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
@@ -825,7 +847,62 @@ impl Word {
             t.edit_dropped();
             self.lead_note = "word end typed by the app, its change dropped";
         }
+        let word = self.ended_word(&part, self.committed.clone(), self.fixed_start, self.found_start, self.joined);
         self.word_ended(&ended);
+        self.ended = word;
+        true
+    }
+
+    /// What Backspace may reopen once `commit`, the engine's word and the key that ended it, is in
+    /// the field after `start`. Not in a private field, whose keys are not kept.
+    fn ended_word(&self, commit: &str, start: String, fixed_start: bool, found_start: bool, joined: bool) -> Option<Ended> {
+        let (end, _) = commit.char_indices().next_back()?;
+        let word = commit[..end].to_owned();
+        let whole = !word.is_empty() && word.chars().all(is_word_char) && !self.private;
+        whole.then_some(Ended { word, start, fixed_start, found_start, joined })
+    }
+
+    /// Backspace took the key that ended the last word off the field: the engine takes the word
+    /// up again with the keys typed for it, so the next one goes on as if that key was never
+    /// typed (`ddaay`, Space, Backspace, `s` gives `đấy`). False when `text` shows anything else;
+    /// the word is then read from its letters.
+    fn reopens(&mut self, text: &str) -> bool {
+        if self.ended.is_none() || !self.shown.is_empty() {
+            return false;
+        }
+        // Only the end is gone from what stood before the caret.
+        if !text.chars().rev().take(LEAD_CHARS - 1).eq(self.lead.chars().skip(1)) {
+            return false;
+        }
+        let Some(Ended { word, start, fixed_start, found_start, joined }) = self.ended.take() else { return false };
+        let shown = format!("{start}{word}");
+        if trailing_word(text) != Some(shown.as_str()) {
+            return false;
+        }
+        // Set before the engine is used: a change to what decides the macros afterwards would
+        // give them again and lose the word reopened.
+        self.lead = text[..text.len() - shown.len()].chars().rev().take(LEAD_CHARS).collect();
+        self.before = None;
+        self.shown = shown;
+        self.committed = start;
+        self.fixed_start = fixed_start;
+        self.found_start = found_start;
+        self.joined = joined;
+        self.literal = false;
+        self.rebuilt = false;
+        self.locked = None;
+        self.announced = None;
+        self.end_peeked = None;
+        self.app_typed = None;
+        self.keys = None;
+        self.steps = 1;
+        let t = self.typing();
+        t.reopen_committed(&word);
+        if t.preedit() != word {
+            let shown = std::mem::take(&mut self.shown);
+            self.resync(&shown);
+        }
+        self.lead_note = "word end erased, word reopened";
         true
     }
 
@@ -858,6 +935,7 @@ impl Word {
         self.announced = None;
         self.end_peeked = None;
         self.app_typed = None;
+        self.ended = None;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -946,6 +1024,7 @@ impl Word {
         self.locked = None;
         self.end_peeked = None;
         self.app_typed = None;
+        self.ended = None;
     }
 
     /// Forgets the word, as a composition ending or starting at the caret
@@ -1802,7 +1881,7 @@ impl Word {
             if let Some(left) = left
                 && !dropped.is_empty()
             {
-                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before, found_start, joined });
+                self.back = Some(TakeBack { dropped, left, start: start.clone(), fixed_start, keys: keys_before, found_start, joined });
             }
             if took {
                 if let Some(keys) = &mut self.keys {
@@ -1836,7 +1915,10 @@ impl Word {
                 }
                 if self.follows_sentence() && ends && self.typing().preedit().is_empty() {
                     let ended = std::mem::take(&mut self.out);
+                    let word = ended.strip_prefix(start.as_str()).unwrap_or_default();
+                    let word = self.ended_word(word, start.clone(), fixed_start, found_start, joined);
                     self.word_ended(&ended);
+                    self.ended = word;
                     self.out = ended;
                     return &self.out;
                 }

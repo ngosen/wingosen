@@ -1,0 +1,209 @@
+//! Backspace over the Space after a word, then more keys: the word goes on
+//! as if the Space was never typed. Typed the way the in-place route does.
+//! Its own process: the settings are global, so the tests take turns.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ngosen_bamboo::typing::{Key, Settings, Typing};
+use wingosen_typing::{Store, TypingSettings, Word, set_macros, set_settings, trailing_word};
+
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn(method: &str) -> MutexGuard<'static, ()> {
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings { input_method: method.into(), ..TypingSettings::default() });
+    set_macros(false, false, vec![]);
+    turn
+}
+
+/// Types `keys` after `doc`; `<` is Backspace, offered to the word first.
+fn type_in(w: &mut Word, doc: &mut String, keys: &str) {
+    for ch in keys.chars() {
+        w.sync_text(doc);
+        if ch == '<' {
+            if let Some((del, insert)) = w.can_take_back().then(|| w.take_back(doc)).flatten() {
+                let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+                *doc = keep + &insert;
+            } else {
+                doc.pop();
+            }
+            w.sync_text(doc);
+            continue;
+        }
+        w.expire_take_back();
+        let before = trailing_word(doc).unwrap_or("").to_string();
+        let end = w.is_word_end(ch);
+        w.set_drop_tail(end);
+        w.set_gives_back(end);
+        if if end { w.end_changes(ch) && !before.is_empty() } else { w.would_change(ch) } {
+            let new = w.type_key(ch, &before).to_string();
+            doc.truncate(doc.len() - before.len());
+            doc.push_str(&new);
+        } else {
+            doc.push(ch);
+        }
+        w.sync_text(doc);
+    }
+}
+
+fn typed_with(store: Option<&Store>, keys: &str) -> String {
+    let mut w = Word::new();
+    w.set_guess(store);
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, keys);
+    doc
+}
+
+fn typed(keys: &str) -> String {
+    typed_with(None, keys)
+}
+
+fn store(name: &str) -> Store {
+    let dir = std::env::temp_dir().join(format!("wingosen-reopened-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Store::open_shared(Arc::new(include_bytes!("data/tiny.timsen").to_vec()), &[], dir.join("learned")).unwrap()
+}
+
+#[test]
+fn a_word_goes_on_from_its_keys() {
+    let _turn = turn("Telex");
+    let store = store("keys");
+    for (keys, text) in [
+        ("ddaay <s", "đấy"),
+        ("vieet <j", "việt"),
+        ("ddaay.<s", "đấy"),
+        ("tooi ddaay <s ", "tôi đấy "),
+        // Twice, and over a letter typed in between.
+        ("ddaay < <s", "đấy"),
+        ("ddaay x<<s", "đấy"),
+        // Backspace goes on into the word.
+        ("ddaay <<", "đâ"),
+        ("ddaay <s<", "đấ"),
+        // English words take letters.
+        ("down <s", "downs"),
+        ("issue <s", "issues"),
+    ] {
+        assert_eq!(typed(keys), text, "{keys}");
+        assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
+    }
+    // Nothing was fixed at Space, so no Backspace is spent on taking that back.
+    assert_eq!(typed("nguoif <w"), "người");
+}
+
+#[test]
+fn other_text_is_read_from_its_letters() {
+    let _turn = turn("Telex");
+    // A caret moved to the end of the same word elsewhere.
+    let mut w = Word::new();
+    let mut doc = "nói ".to_string();
+    type_in(&mut w, &mut doc, "ddaay ");
+    let mut elsewhere = "xin đây".to_string();
+    type_in(&mut w, &mut elsewhere, "s");
+    assert_eq!(elsewhere, "xin days");
+    // The caret moved and came back.
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay ");
+    w.moved();
+    type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "days");
+    // A private field keeps no keys.
+    let mut w = Word::new();
+    w.set_private(true);
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay <s");
+    assert_eq!(doc, "days");
+}
+
+#[test]
+fn a_macro_text_goes_on_as_a_word() {
+    let _turn = turn("Telex");
+    set_macros(true, true, vec!["dc\tđược".into()]);
+    let got = [typed("dc "), typed("dc < "), typed("dc <<"), typed("dc < dc ")];
+    set_macros(false, false, vec![]);
+    assert_eq!(got, ["được ", "được ", "đượ", "được được "]);
+}
+
+const VOWELS: [(&str, &str); 6] =
+    [("aăâeêioôơuưy", ""), ("áắấéếíóốớúứý", "s1"), ("àằầèềìòồờùừỳ", "f2"), ("ảẳẩẻểỉỏổởủửỷ", "r3"), ("ãẵẫẽễĩõỗỡũữỹ", "x4"), ("ạặậẹệịọộợụựỵ", "j5")];
+
+/// The keys for `word`, its tone last, and those less one mark key.
+fn keys_of(word: &str, vni: bool) -> Vec<String> {
+    let (mut keys, mut tone) = (String::new(), String::new());
+    for c in word.chars() {
+        let mut base = c;
+        for (row, marks) in VOWELS {
+            if let Some(at) = row.chars().position(|v| v == c) {
+                base = VOWELS[0].0.chars().nth(at).unwrap();
+                tone.extend(marks.chars().nth(usize::from(vni)));
+            }
+        }
+        let (letter, telex, digit) = match base {
+            'ă' => ('a', "w", "8"),
+            'â' => ('a', "a", "6"),
+            'ê' => ('e', "e", "6"),
+            'ô' => ('o', "o", "6"),
+            'ơ' => ('o', "w", "7"),
+            'ư' => ('u', "w", "7"),
+            'đ' => ('d', "d", "9"),
+            plain => (plain, "", ""),
+        };
+        keys.push(letter);
+        keys.push_str(if vni { digit } else { telex });
+    }
+    let whole = keys + &tone;
+    let marks = if vni { "123456789" } else { "wasfrxjeod" };
+    let less = whole.char_indices().skip(1).filter(|(_, k)| marks.contains(*k)).map(|(at, _)| whole[..at].to_string() + &whole[at + 1..]);
+    less.chain([whole.clone()]).collect()
+}
+
+/// What the core gives for `keys`, a Space, a Backspace and `next`, as Linux types it.
+fn core(method: &str, keys: &str, next: char) -> String {
+    let settings = Settings { input_method: method.into(), ..Settings::default() };
+    let mut t = Typing::new(&settings, &wingosen_typing::lists());
+    t.set_drop_kept_tail(true);
+    let mut commit = String::new();
+    for key in keys.chars().chain([' ']) {
+        t.key(Key::Char(key));
+        commit.push_str(&t.take_commit());
+    }
+    let shown = commit.trim_end().to_owned();
+    t.reopen_committed(&shown);
+    t.key(Key::Char(next));
+    t.take_commit() + t.preedit()
+}
+
+/// Types listed words, whole and less one mark key, then a Space, a Backspace and one more key.
+/// One word in `SWEEP_STEP` (40 when unset).
+#[test]
+fn listed_words_go_on_as_on_linux() {
+    let step = std::env::var("SWEEP_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
+    let listed: BTreeSet<&str> = include_str!("../data/vietnamese.cm.dict").lines().map(str::trim).filter(|w| !w.is_empty() && !w.contains(' ')).collect();
+    for (method, vni) in [("Telex", false), ("VNI", true)] {
+        let _turn = turn(method);
+        let sources: BTreeSet<String> = listed.iter().flat_map(|w| keys_of(w, vni)).collect();
+        let (mut tried, mut unlike_one_go, mut wrong) = (0, 0, vec![]);
+        for keys in sources.iter().step_by(step) {
+            // A digit ends the word this side reads from the field (`la6p`), so nothing is reopened.
+            if typed(&format!("{keys} ")).contains(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            for next in if vni { "123456789" } else { "waeodsfrxj" }.chars() {
+                let at_once = typed(&format!("{keys}{next}"));
+                if !listed.contains(at_once.as_str()) {
+                    continue;
+                }
+                tried += 1;
+                let (got, want) = (typed(&format!("{keys} <{next}")), core(method, keys, next));
+                unlike_one_go += usize::from(got != at_once);
+                if got != want {
+                    wrong.push(format!("{keys}, Space, Backspace, {next}: {got}, not {want}"));
+                }
+            }
+        }
+        println!("{method}: {tried} tried, {unlike_one_go} unlike typing in one go, {} unlike the core", wrong.len());
+        assert!(tried > 100, "{method}: only {tried} tried");
+        assert!(wrong.is_empty(), "{method}: {} {wrong:#?}", wrong.len());
+    }
+}
