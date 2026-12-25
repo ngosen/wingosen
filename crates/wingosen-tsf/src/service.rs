@@ -7619,7 +7619,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
             // With no store to lose a run from, only a field known to hide its text keeps it:
             // one that shows text and reads empty was cleared.
-            let keeps = inner.guess_here || inner.hidden.contains(&id);
+            let keeps = inner.word.guesses() || inner.hidden.contains(&id);
             if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
