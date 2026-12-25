@@ -7042,8 +7042,12 @@ impl TextService_Impl {
     /// the icon, and the window behind the arrow, from under a second click.
     /// Never there when the user hid the icon.
     fn fit_button(&self) {
-        let wanted = !config::tray_hidden()
-            && if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
+        let wanted = wingosen_typing::mode_button_wanted(
+            config::windows_10(),
+            config::tray_hidden(crate::tray::under_english()),
+            config::tray_icon_placed(),
+            crate::tray::icon_shown(),
+        );
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };

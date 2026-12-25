@@ -238,7 +238,9 @@ double-click opens the check page (`--check`) instead of switching. A notificati
 kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
 
 "Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
-with everything else. A notice then comes from an icon of its own, taken away after 30 seconds or the click.
+with everything else. One exception: with the keyboard listed under English
+("Kiểu cũ"), Windows shows ENG for both, so the icon stays. A notice then comes
+from an icon of its own, taken away after 30 seconds or the click.
 
 "Báo khi đổi Anh / Việt" (SwitchNotice, bottom right by default) names the corner where the tray program
 shows a small box, the V or E icon with "Tiếng Việt" or "Tiếng Anh", for 2 seconds. It comes when the keyboard
@@ -248,7 +250,7 @@ after unlocking. Picking a corner shows the box there at once.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
-there meanwhile, it shows the input method's own V button.
+there meanwhile, it shows the input method's own V button, unless the icon is hidden.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it

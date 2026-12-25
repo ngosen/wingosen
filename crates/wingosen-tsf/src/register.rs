@@ -94,6 +94,9 @@ impl Drop for ComInit {
     }
 }
 
+/// An index past the DLL's one icon: Windows then shows the language's name.
+const NO_ICON: u32 = 1;
+
 pub fn register() -> Result<()> {
     let key = clsid_key();
     let desc: Vec<u16> = DESCRIPTION.encode_utf16().collect();
@@ -110,6 +113,9 @@ pub fn register() -> Result<()> {
         // Vietnamese is on for every user, as before. The English ones are
         // off until a user's language list names one: enabled by default,
         // Windows 10 loads a keyboard for languages the user never added.
+        // Without an icon: Windows would show it on the taskbar in place of
+        // VIE, a second V beside the tray icon. Windows 10's keyboard list has
+        // a blank tile instead (measured 2026-12-25).
         let languages = [VIETNAMESE_PROFILE_LANGUAGE].into_iter().chain(ENGLISH_PROFILE_LANGUAGES);
         for language in languages {
             profiles.RegisterProfile(
@@ -118,7 +124,7 @@ pub fn register() -> Result<()> {
                 &PROFILE_WINGOSEN,
                 &desc,
                 &dll_path(),
-                0,
+                NO_ICON,
                 // Without a substitute, Windows pairs the Vietnamese profile
                 // with its legacy layout, which turns the number row into
                 // ă â ê ô; under English the keys stay those of the US layout

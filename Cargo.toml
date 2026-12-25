@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 # The one version of Ngó Sen for Windows: the DLL, the tray, the settings
 # window and the package all take it from here.
-version = "1.7.0"
+version = "1.7.1"
 edition = "2024"
 license = "GPL-3.0-only"
 

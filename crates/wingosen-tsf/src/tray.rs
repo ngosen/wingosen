@@ -52,10 +52,22 @@ pub fn ask_to_save_log() -> bool {
 /// False when it cannot be read: the layout is no help, as Windows' extra
 /// "Vietnamese - US keyboard" has the same one.
 pub fn still_chosen() -> bool {
+    active_profile().is_some_and(|p| p.clsid == crate::CLSID_WINGOSEN)
+}
+
+/// Whether this thread's Ngo Sen is the one listed under English, where
+/// Windows shows ENG for it and for the plain keyboard.
+pub fn under_english() -> bool {
+    active_profile().is_some_and(|p| {
+        p.clsid == crate::CLSID_WINGOSEN && wingosen_typing::ENGLISH_PROFILE_LANGUAGES.contains(&p.langid)
+    })
+}
+
+fn active_profile() -> Option<TF_INPUTPROCESSORPROFILE> {
     let mut profile = TF_INPUTPROCESSORPROFILE::default();
     let read = unsafe { CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) }
         .and_then(|mgr| unsafe { mgr.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut profile) });
-    read.is_ok() && profile.clsid == crate::CLSID_WINGOSEN
+    read.is_ok().then_some(profile)
 }
 
 thread_local! {
