@@ -153,3 +153,17 @@ fn a_field_erased_to_nothing_begins_again() {
     type_in(&mut w, &mut doc, "a <<Choor ");
     assert_eq!(doc, "Chỗ ");
 }
+
+#[test]
+fn a_space_chromium_shows_as_a_no_break_space_is_one() {
+    let _turn = turn();
+    let mut w = Word::new();
+    let mut doc = String::new();
+    for word in ["I ", "think ", "this "] {
+        type_in(&mut w, &mut doc, word);
+        for _ in 0..2 {
+            w.sync_text(&doc.replacen(' ', "\u{a0}", 3).replace("\u{a0}t", " t"));
+        }
+    }
+    assert_eq!(doc, "I think this ");
+}

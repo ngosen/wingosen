@@ -471,6 +471,7 @@ impl Word {
             word.into_iter().rev().collect()
         };
         if word.is_empty() || ends.is_empty() {
+            self.before = Some(before);
             return;
         }
         let t = self.typing();
@@ -760,6 +761,14 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
+        // Chromium shows a Space as U+00A0 until more text follows it.
+        let plain;
+        let text = if text.contains('\u{a0}') {
+            plain = as_typed(text);
+            &plain
+        } else {
+            text
+        };
         if self.broken.is_some()
             && let Some(lead) = text.strip_suffix(self.shown.as_str())
             && lead.chars().rev().take(LEAD_CHARS).eq(self.lead.chars())
