@@ -116,7 +116,7 @@ impl ModeButton {
             MENU_SETTINGS => run_settings(&[]),
             // The settings app flips it: two quick clicks give two flips.
             MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
-            MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
+            MENU_CAPITALS => run_settings(&["--menu-toggle", "BothCapitals"]),
             MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
             MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
             MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),

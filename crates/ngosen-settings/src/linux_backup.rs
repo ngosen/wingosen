@@ -112,7 +112,8 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
     }
     let mut data = Backup { from_linux: true, ..Backup::default() };
     if let Some(config) = map(root, "config")? {
-        read_settings(config, &mut data);
+        let ibus = root.get("meta").and_then(|m| m.get("edition")).and_then(Json::scalar) == Some("ibus");
+        read_settings(config, ibus, &mut data);
     }
     if let Some(all) = list(root, "macros")? {
         // Typing English there is another keyboard here, where no macro expands: left in, such a macro
@@ -141,7 +142,7 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
     Ok(Some(data))
 }
 
-fn read_settings(config: &Json, data: &mut Backup) {
+fn read_settings(config: &Json, ibus: bool, data: &mut Backup) {
     let mut found = BTreeMap::new();
     for spec in covered() {
         // Settings only Linux has are not counted: there are dozens.
@@ -158,10 +159,11 @@ fn read_settings(config: &Json, data: &mut Backup) {
         }
     }
     // Files from before these were split, read as Linux upgrades them. One switch covered both kinds of
-    // capitals there from settings version 6 to 14, whatever the file says of the other.
+    // capitals there from settings version 6 to 14, whatever the file says of the other, and in IBus
+    // files, which hold no version, until they have the other. A file from before both says nothing of lines.
     let version = config.get(keys::SETTINGS_VERSION).and_then(Json::scalar).and_then(|v| v.parse::<i32>().ok());
     if let Some(both) = found.get(CAPITALS).copied()
-        && (version.is_some_and(|v| (6..15).contains(&v)) || !found.contains_key(LINE_START))
+        && (version.is_some_and(|v| (6..15).contains(&v)) || (ibus && !found.contains_key(LINE_START)))
     {
         found.insert(LINE_START, both);
     }
@@ -451,29 +453,34 @@ mod tests {
 
     #[test]
     fn the_capital_switches_are_read_as_their_version_had_them() {
-        let read = |version: &str, sentences: &str, lines: &str| {
+        let read_as = |edition: &str, version: &str, sentences: &str, lines: &str| {
             let one = |name: &str, v: &str| if v.is_empty() { String::new() } else { format!("\"{name}\":\"{v}\",") };
-            let d = config(&format!(
-                "{}{}{}\"ModernStyle\":\"False\"",
+            let d = read(&format!(
+                "{{\"meta\":{{\"version\":1,\"edition\":\"{edition}\"}},\"config\":{{{}{}{}\"ModernStyle\":\"False\"}}}}",
                 one("SettingsVersion", version),
                 one(CAPITALS, sentences),
                 one("CapitalizeStartOfText", lines)
-            ));
+            ))
+            .unwrap();
             // Over an account that had both on under the one switch.
             let mut there = Fake::installed();
             there.number(OLD_LINE_START, 1);
             restore(&mut there, &mut { d }, &ABBREVIATIONS).unwrap();
             (crate::store::get(&there, CAPITALS), crate::store::get(&there, LINE_START))
         };
+        let fcitx5 = |version: &str, sentences: &str, lines: &str| read_as("fcitx5", version, sentences, lines);
         // Two switches, then one for both, then two again.
-        assert_eq!(read("5", "False", "True"), ("0", "1"));
-        assert_eq!(read("9", "True", "False"), ("1", "1"));
-        assert_eq!(read("14", "False", "True"), ("0", "0"));
-        assert_eq!(read("15", "True", "False"), ("1", "0"));
-        assert_eq!(read("15", "False", "True"), ("0", "1"));
-        // An edition with no second switch.
-        assert_eq!(read("", "True", ""), ("1", "1"));
-        assert_eq!(read("", "False", ""), ("0", "0"));
+        assert_eq!(fcitx5("5", "False", "True"), ("0", "1"));
+        assert_eq!(fcitx5("9", "True", "False"), ("1", "1"));
+        assert_eq!(fcitx5("14", "False", "True"), ("0", "0"));
+        assert_eq!(fcitx5("15", "True", "False"), ("1", "0"));
+        assert_eq!(fcitx5("15", "False", "True"), ("0", "1"));
+        // From before the second switch: lines stay as they are here, on.
+        assert_eq!(fcitx5("", "False", ""), ("0", "1"));
+        // IBus files hold no version.
+        assert_eq!(read_as("ibus", "", "True", ""), ("1", "1"));
+        assert_eq!(read_as("ibus", "", "False", ""), ("0", "0"));
+        assert_eq!(read_as("ibus", "", "True", "False"), ("1", "0"));
     }
 
     #[test]

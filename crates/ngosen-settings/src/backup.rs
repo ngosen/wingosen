@@ -293,7 +293,7 @@ impl Backup {
                     }
                 }
                 // Saved while one switch covered both.
-                if !settings.contains_key(LINE_START)
+                if !all.iter().any(|(name, _)| name == LINE_START)
                     && let Some(&both) = settings.get(CAPITALS)
                 {
                     settings.insert(LINE_START, both);
@@ -467,30 +467,32 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         let value = |v: &str| if spec.dword { Value::dword(v.parse().unwrap_or(0)) } else { Value::text(v) };
         if spec.name == CAPITALS {
             // Read together, so put back together.
-            let (sentences, mut lines) = (held(CAPITALS), held(LINE_START));
+            let (sentences, lines) = (held(CAPITALS), held(LINE_START));
             if sentences.is_none() && lines.is_none() {
                 continue;
             }
-            let sentences = match sentences {
-                Some(s) => s,
-                None => Some(crate::store::try_get(place, CAPITALS)?),
+            // One the file does not have stays as it is here.
+            let or_here = |held: Option<Option<&'static str>>, name| match held {
+                Some(v) => Ok::<_, Error>(v),
+                None => Ok(Some(crate::store::try_get(place, name)?)),
             };
-            if sentences == Some("1") && lines.flatten().is_none() {
+            let (sentences, mut lines) = (or_here(sentences, CAPITALS)?, or_here(lines, LINE_START)?);
+            if sentences == Some("1") && lines.is_none() {
                 // Unset, it would follow the other.
-                lines = Some(Some("0"));
+                lines = Some("0");
             }
             // One switch for both, already as the file has them: nothing to save.
             let number = |name| place.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
             if number(LINE_START)?.is_none()
                 && number(OLD_LINE_START)?.is_none()
-                && lines == Some(sentences)
+                && lines == sentences
                 && number(CAPITALS)?.map(|n| n.to_string()).as_deref() == sentences
             {
                 continue;
             }
             want(vec![
                 Step::new(place, Area::Main, CAPITALS, sentences.map(value), CAPITALS)?,
-                Step::new(place, Area::Main, LINE_START, lines.flatten().map(value), CAPITALS)?,
+                Step::new(place, Area::Main, LINE_START, lines.map(value), CAPITALS)?,
                 Step::new(place, Area::Main, OLD_LINE_START, None, CAPITALS)?,
             ]);
             continue;
@@ -858,6 +860,8 @@ pub mod tests {
             ("\"AutoCapitalizeAfterPunctuation\":null", ("0", "0")),
             ("\"AutoCapitalizeAfterPunctuation\":\"1\",\"CapitalizeLineStart\":null", ("1", "0")),
             ("\"CapitalizeLineStart\":\"0\"", ("1", "0")),
+            // A value of no use leaves the one here, which is on.
+            ("\"AutoCapitalizeAfterPunctuation\":\"0\",\"CapitalizeLineStart\":\"7\"", ("0", "1")),
         ] {
             let mut to = other();
             into(&mut to, &windows(&format!("\"version\":1,\"settings\":{{{part}}}"))).unwrap();

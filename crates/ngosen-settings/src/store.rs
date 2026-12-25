@@ -2,7 +2,7 @@
 //! tested on Linux.
 
 use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START};
-use crate::words::CAPITALS_COMMAND;
+use crate::words::{CAPITALS_COMMAND, ONE_CAPITALS_COMMAND};
 use std::io::{Error, ErrorKind, Result};
 
 const SZ: u32 = 1;
@@ -186,9 +186,10 @@ pub fn menu(reg: &mut dyn Registry, name: &str, value: Option<&str>) -> Result<V
         put(reg, &mut done, Area::Main, old, Some(Value::dword(!on as u32)))?;
         return Ok(done);
     }
-    if name == CAPITALS_COMMAND {
-        // One item for both: off when either is on.
-        let on = try_get(reg, CAPITALS)? == "1" || try_get(reg, LINE_START)? == "1";
+    if [CAPITALS_COMMAND, ONE_CAPITALS_COMMAND].contains(&name) {
+        // One item for both: off when either is on. The older menu shows only the first of them.
+        let lines = name == CAPITALS_COMMAND && try_get(reg, LINE_START)? == "1";
+        let on = lines || try_get(reg, CAPITALS)? == "1";
         let value = if on { "0" } else { "1" };
         return save(reg, &[(CAPITALS, value), (LINE_START, value)]);
     }
@@ -319,6 +320,13 @@ mod tests {
             menu(&mut reg, CAPITALS_COMMAND, None).unwrap();
             assert_eq!(both(&reg), ("1", "1"));
         }
+        // The menu of an app opened before the upgrade shows it off here.
+        let mut reg = Fake::default();
+        save(&mut reg, &[(LINE_START, "1")]).unwrap();
+        menu(&mut reg, ONE_CAPITALS_COMMAND, None).unwrap();
+        assert_eq!(both(&reg), ("1", "1"));
+        menu(&mut reg, ONE_CAPITALS_COMMAND, None).unwrap();
+        assert_eq!(both(&reg), ("0", "0"));
     }
 
     #[test]
