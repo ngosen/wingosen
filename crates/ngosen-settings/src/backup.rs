@@ -6,7 +6,7 @@
 
 use crate::apps;
 use crate::json::Json;
-use crate::keys::{self, CAPITALS, OLD_LINE_START, Spec};
+use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START, Spec};
 use crate::linux_backup;
 use crate::macros::Pair;
 use crate::store::{Area, Registry, Value};
@@ -189,8 +189,13 @@ impl Backup {
             }
             settings.insert(spec.name, value);
         }
-        if place.read(Area::Main, OLD_LINE_START)?.and_then(|v| v.as_dword()) == Some(1) {
-            settings.insert(CAPITALS, Some("1"));
+        let number = |name| place.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
+        if number(LINE_START)?.is_none() {
+            // One switch for both; never changed stays so.
+            if number(OLD_LINE_START)? == Some(1) {
+                settings.insert(CAPITALS, Some("1"));
+            }
+            settings.insert(LINE_START, settings[CAPITALS]);
         }
         let table = lines(place, Area::Macros, "Table")?;
         let pair = |l: &String| l.split_once('\t').map(|(k, t)| (k.to_string(), t.to_string()));
@@ -286,6 +291,12 @@ impl Backup {
                         }
                         _ => data.skipped += 1,
                     }
+                }
+                // Saved while one switch covered both.
+                if !all.iter().any(|(name, _)| name == LINE_START)
+                    && let Some(&both) = settings.get(CAPITALS)
+                {
+                    settings.insert(LINE_START, both);
                 }
             }
             _ => return Err(DAMAGED.into()),
@@ -452,13 +463,42 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         }
     };
     for spec in covered() {
-        let Some(value) = data.settings.as_ref().and_then(|s| s.get(spec.name)) else { continue };
-        let after = value.map(|v| if spec.dword { Value::dword(v.parse().unwrap_or(0)) } else { Value::text(v) });
-        let mut group = vec![Step::new(place, Area::Main, spec.name, after, spec.name)?];
+        let held = |name| data.settings.as_ref().and_then(|s| s.get(name).copied());
+        let value = |v: &str| if spec.dword { Value::dword(v.parse().unwrap_or(0)) } else { Value::text(v) };
         if spec.name == CAPITALS {
-            group.push(Step::new(place, Area::Main, OLD_LINE_START, None, CAPITALS)?);
+            // Read together, so put back together.
+            let (sentences, lines) = (held(CAPITALS), held(LINE_START));
+            if sentences.is_none() && lines.is_none() {
+                continue;
+            }
+            // One the file does not have stays as it is here.
+            let or_here = |held: Option<Option<&'static str>>, name| match held {
+                Some(v) => Ok::<_, Error>(v),
+                None => Ok(Some(crate::store::try_get(place, name)?)),
+            };
+            let (sentences, mut lines) = (or_here(sentences, CAPITALS)?, or_here(lines, LINE_START)?);
+            if sentences == Some("1") && lines.is_none() {
+                // Unset, it would follow the other.
+                lines = Some("0");
+            }
+            // One switch for both, already as the file has them: nothing to save.
+            let number = |name| place.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
+            if number(LINE_START)?.is_none()
+                && number(OLD_LINE_START)?.is_none()
+                && lines == sentences
+                && number(CAPITALS)?.map(|n| n.to_string()).as_deref() == sentences
+            {
+                continue;
+            }
+            want(vec![
+                Step::new(place, Area::Main, CAPITALS, sentences.map(value), CAPITALS)?,
+                Step::new(place, Area::Main, LINE_START, lines.map(value), CAPITALS)?,
+                Step::new(place, Area::Main, OLD_LINE_START, None, CAPITALS)?,
+            ]);
+            continue;
         }
-        want(group);
+        let Some(after) = held(spec.name).filter(|_| spec.name != LINE_START) else { continue };
+        want(vec![Step::new(place, Area::Main, spec.name, after.map(value), spec.name)?]);
     }
     let mut want_list = |area, name, after: &[String]| -> Result<()> {
         // No list and an empty one are the same to the input method.
@@ -728,6 +768,9 @@ pub mod tests {
             for value in &spec.values {
                 let mut one = Fake::installed();
                 one.set(spec.name, if spec.dword { Value::dword(value.parse().unwrap()) } else { Value::text(value) });
+                if spec.name == CAPITALS {
+                    one.number(LINE_START, value.parse().unwrap());
+                }
                 let mut to = Fake::installed();
                 into(&mut to, &file(&one)).unwrap();
                 assert!(to.same(&one), "{} = {value}", spec.name);
@@ -794,6 +837,36 @@ pub mod tests {
         both.number(OLD_LINE_START, 0);
         assert_eq!(undo(&mut both, &mut steps).unwrap(), 1);
         assert_eq!((both.dword(OLD_LINE_START), both.dword(CAPITALS)), (Some(0), Some(1)));
+    }
+
+    #[test]
+    fn the_capital_switches_come_back_as_they_were() {
+        let both = |s: &Fake| (crate::store::get(s, CAPITALS), crate::store::get(s, LINE_START));
+        for (sentences, lines) in [("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")] {
+            let mut one = Fake::installed();
+            crate::store::save(&mut one, &[(CAPITALS, sentences), (LINE_START, lines)]).unwrap();
+            // Over one switch for both, on and off.
+            for old in [0, 1] {
+                let mut to = Fake::installed();
+                to.number(OLD_LINE_START, old);
+                into(&mut to, &file(&one)).unwrap();
+                assert_eq!(both(&to), (sentences, lines));
+            }
+        }
+        // Files from up to 1.7, and one with the second alone.
+        for (part, want) in [
+            ("\"AutoCapitalizeAfterPunctuation\":\"1\"", ("1", "1")),
+            ("\"AutoCapitalizeAfterPunctuation\":\"0\"", ("0", "0")),
+            ("\"AutoCapitalizeAfterPunctuation\":null", ("0", "0")),
+            ("\"AutoCapitalizeAfterPunctuation\":\"1\",\"CapitalizeLineStart\":null", ("1", "0")),
+            ("\"CapitalizeLineStart\":\"0\"", ("1", "0")),
+            // A value of no use leaves the one here, which is on.
+            ("\"AutoCapitalizeAfterPunctuation\":\"0\",\"CapitalizeLineStart\":\"7\"", ("0", "1")),
+        ] {
+            let mut to = other();
+            into(&mut to, &windows(&format!("\"version\":1,\"settings\":{{{part}}}"))).unwrap();
+            assert_eq!(both(&to), want, "{part}");
+        }
     }
 
     #[test]

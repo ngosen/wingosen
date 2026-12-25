@@ -12,6 +12,8 @@
 # SwitchHotkey (REG_SZ, main key) is the user's own switch key as text, such as alt+z; the tray program holds it
 # and writes the chord Windows gave it to SwitchHotkeyHeld (crates/wingosen-typing/src/hotkey.rs).
 # InputMethod: Telex + VNI + VIQR, VIQR and Microsoft layout are no longer offered, only kept for those who have one.
+# CapitalizeLineStart: until it is written, AutoCapitalizeAfterPunctuation covers the start of a line too, as it did
+# up to 1.7 (crates/wingosen-typing/src/capital.rs). Linux calls it CapitalizeStartOfText, an older value here.
 # Convert*: the Linux names; ConvertCase 0 keep, 1 upper, 2 lower, 3 sentence, 4 title.
 # Log: 0 off, 1 events, 2 each key decision too; never the typed text.
 # name	type	default	values (| between them)
@@ -28,6 +30,7 @@ EnableDictionary	dword	0	1|0
 DoubleSpaceToPeriod	dword	0	1|0
 DoubleHyphenToEmDash	dword	0	1|0
 AutoCapitalizeAfterPunctuation	dword	0	1|0
+CapitalizeLineStart	dword	0	1|0
 LockWordKey	string	ctrl	ctrl|shift|off
 TrayIcon	string	colour	colour|letters|hidden
 Macros	dword	1	1|0
