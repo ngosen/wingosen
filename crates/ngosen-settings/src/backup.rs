@@ -58,6 +58,8 @@ pub struct Backup {
     pub learned: Option<String>,
     /// Entries of the file this version cannot use.
     pub skipped: usize,
+    /// Macros of a Linux edition left out because they are for typing English.
+    pub english_macros: usize,
     /// From a Linux edition: `words` join the ones here instead of replacing them, and `restore` counts
     /// how many were new in `added`.
     pub from_linux: bool,
@@ -117,9 +119,14 @@ fn usable_apps(all: &[Json], skipped: &mut usize) -> Vec<AppRule> {
 }
 
 /// The macros of a file; damaged when an entry is not one at all.
-pub fn macros(all: &[Json], key: &str, text: &str, skipped: &mut usize) -> std::result::Result<Vec<Pair>, String> {
+pub fn macros<'a>(
+    all: impl IntoIterator<Item = &'a Json>,
+    key: &str,
+    text: &str,
+    skipped: &mut usize,
+) -> std::result::Result<Vec<Pair>, String> {
     let part = |m: &Json, name: &str| m.get(name).and_then(Json::scalar).map(String::from);
-    let pairs: Option<Vec<Pair>> = all.iter().map(|m| Some((part(m, key)?, part(m, text)?))).collect();
+    let pairs: Option<Vec<Pair>> = all.into_iter().map(|m| Some((part(m, key)?, part(m, text)?))).collect();
     Ok(usable_macros(pairs.ok_or(DAMAGED)?, skipped))
 }
 

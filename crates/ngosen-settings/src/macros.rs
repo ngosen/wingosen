@@ -1,6 +1,7 @@
 //! The macro table (gõ tắt) and its files: Unikey's text file, which Ngó Sen on Linux reads too, one
 //! `key:text` per line under a header Unikey reads; and one `key<TAB>text` per line, which keeps every row.
-//! What a key and a text may be are the input method's own rules.
+//! EVKey's own file is read too, `key||text` per line under its header. What a key and a text may be are
+//! the input method's own rules.
 
 use std::collections::HashMap;
 use wingosen_typing::{
@@ -13,6 +14,10 @@ pub type Pair = (String, String);
 // Unikey reads the version from this line; 1 means UTF-8 text.
 const HEADER: &str = ";DO NOT DELETE THIS LINE*** version=1 ***";
 pub const FILE_NAME: &str = "ngosen-macros.txt";
+// EVKey reads Unikey's files but saves its own (evkmacro.txt), whose first line starts with this.
+const EVKEY_HEADER: &str = "\u{4}<<";
+// Ngó Sen on Linux names the keys that expand in one kind of typing only: `;ngosen english who usa`.
+const SCOPE_LINE: &str = ";ngosen";
 /// A full table at its longest lines, with room: a larger file is not a macro table.
 pub const MAX_IMPORT_BYTES: u64 = (MAX_ENTRIES * (4 * (MAX_WORD_CHARS + MAX_TEXT_CHARS) + 3) + 64 * 1024) as u64;
 
@@ -117,17 +122,52 @@ pub fn decode(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// The usable macros of a file, one per key (the later line wins, in the earlier one's place), and the
-/// numbers of the lines that hold none. Blank lines, comments and Unikey's header are neither.
-pub fn parse_file(text: &str) -> (Vec<Pair>, Vec<usize>) {
+/// EVKey keeps a macro's text on one line by writing U+FFFE for each line break in it. None for such a
+/// text, as a text here is one line.
+fn evkey_text(text: &str) -> Option<&str> {
+    (!text.contains('\u{fffe}')).then_some(text)
+}
+
+/// What a macro file holds.
+#[derive(Default)]
+pub struct Parsed {
+    /// The usable macros, one per key: the later line wins, in the earlier one's place.
+    pub found: Vec<Pair>,
+    /// The numbers of the lines that hold none. Blank lines, comments and headers are not counted.
+    pub skipped: Vec<usize>,
+    /// Macros left out because they are for typing English, where Windows uses another keyboard.
+    pub english: usize,
+}
+
+/// The keys a scope line of Ngó Sen on Linux names, and whether they are for English only.
+fn scope_line(line: &str) -> Option<(bool, impl Iterator<Item = &str>)> {
+    // With a colon in it, it is no scope line there either.
+    let mut words = line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains(':'))?.strip_prefix(' ')?.split_whitespace();
+    match words.next()? {
+        "english" => Some((true, words)),
+        "vietnamese" => Some((false, words)),
+        _ => None,
+    }
+}
+
+pub fn parse_file(text: &str) -> Parsed {
     let (mut found, mut skipped) = (Vec::<Pair>::new(), vec![]);
     let mut at = HashMap::new();
+    let mut english = HashMap::new();
+    let evkey = text.trim_start_matches('\u{feff}').starts_with(EVKEY_HEADER);
     // Lines break at CR and LF only: a text may hold U+2028, which the rules then refuse.
     let text = text.replace("\r\n", "\n");
     for (i, line) in text.split(['\n', '\r']).enumerate() {
         // Files joined together keep each one's byte order mark.
         let line = line.trim_start_matches('\u{feff}');
         let trimmed = line.trim();
+        if i == 0 && evkey {
+            continue;
+        }
+        if let Some((only, keys)) = scope_line(trimmed) {
+            english.extend(keys.map(|k| (k.to_lowercase(), only)));
+            continue;
+        }
         if trimmed.is_empty() || trimmed.starts_with([';', '#']) {
             continue;
         }
@@ -137,7 +177,12 @@ pub fn parse_file(text: &str) -> (Vec<Pair>, Vec<usize>) {
         }
         // No key holds a tab or a colon, so the first of them ends the key. The text stays as written:
         // spaces in it are the user's.
-        let (key, value) = line.split_once(['\t', ':']).unwrap_or(("", ""));
+        let parts = if evkey {
+            line.split_once("||").and_then(|(key, text)| Some((key, evkey_text(text)?)))
+        } else {
+            line.split_once(['\t', ':'])
+        };
+        let (key, value) = parts.unwrap_or(("", ""));
         let key = key.trim();
         if !valid_abbreviation(key) || !valid_text(value) {
             skipped.push(i + 1);
@@ -152,7 +197,9 @@ pub fn parse_file(text: &str) -> (Vec<Pair>, Vec<usize>) {
             }
         }
     }
-    (found, skipped)
+    let all = found.len();
+    found.retain(|p| english.get(&p.0.to_lowercase()) != Some(&true));
+    Parsed { english: all - found.len(), found, skipped }
 }
 
 /// What adding a file's macros to the user's gives.
@@ -192,8 +239,17 @@ pub fn take_from_file(own: &[Pair], differing: &[Pair]) -> Vec<Pair> {
     own.iter().map(|p| (p.0.clone(), text(p))).collect()
 }
 
-/// What to say of a file that was read: its name, what came of it and the lines it had nothing on.
-pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
+/// What to say of macros left out because they are for typing English.
+pub fn english_only(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        n => format!(" Bỏ qua {n} gõ tắt chỉ dùng khi gõ tiếng Anh: trên Windows, gõ tắt chỉ bung khi gõ tiếng Việt."),
+    }
+}
+
+/// What to say of a file that was read: its name, what came of it, the lines it had nothing on and how
+/// many macros in it are for typing English.
+pub fn imported(name: &str, m: &Merged, skipped: &[usize], english: usize) -> String {
     let mut said = if m.added > 0 {
         format!("Đã thêm {} gõ tắt từ “{name}”.", m.added)
     } else if m.differing.is_empty() && m.no_room == 0 {
@@ -208,9 +264,9 @@ pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
         said += &format!(" Bảng đã đủ {MAX_ENTRIES} gõ tắt: {} gõ tắt trong tệp chưa thêm được.", m.no_room);
     }
     if !skipped.is_empty() {
-        said += &format!(" Bỏ qua dòng không phải gõ tắt: {}.", some(skipped));
+        said += &format!(" Bỏ qua dòng không dùng được: {}.", some(skipped));
     }
-    said
+    said + &english_only(english)
 }
 
 pub fn keys(pairs: &[Pair]) -> Vec<&str> {
@@ -267,8 +323,34 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Vec<Pair> {
-        parse_file(text).0
+        parse_file(text).found
     }
+    fn lines(text: &str) -> (Vec<Pair>, Vec<usize>) {
+        let file = parse_file(text);
+        (file.found, file.skipped)
+    }
+
+    #[test]
+    fn a_file_evkey_saved_is_read() {
+        let head = "\u{feff}\u{4}<<Đây là dòng làm dấu Unicode, không được sửa hoặc xoá dòng này>>\u{4}\r\n";
+        let (found, skipped) = lines(&format!(
+            "{head}>=||≥\r\nweb||https://a.b/c||d\r\nsig||một\u{fffe}hai\r\nko||không\r\nhn:Hà Nội\r\n"
+        ));
+        assert_eq!(pairs(&found), ">==≥|web=https://a.b/c||d|ko=không");
+        // A text of two lines, and a line of another kind of file.
+        assert_eq!(skipped, [4, 6]);
+    }
+
+    #[test]
+    fn macros_for_typing_english_are_left_out() {
+        let file = parse_file(&unikey(
+            ";ngosen vietnamese ko\n;ngosen english USA >=\n;ngosen: english hn\n;ngosen other hn\nusa:United States\nko:không\n>=:≥\nhn:Hà Nội\n",
+        ));
+        assert_eq!((pairs(&file.found).as_str(), file.english, file.skipped.len()), ("ko=không|hn=Hà Nội", 2, 0));
+        let said = imported("a.txt", &merge(&[], &file.found), &file.skipped, file.english);
+        assert!(said.starts_with("Đã thêm 2 gõ tắt từ “a.txt”. Bỏ qua 2 gõ tắt chỉ dùng khi gõ tiếng Anh"), "{said}");
+    }
+
     #[test]
     fn the_longest_table_can_be_read_back() {
         let letters = ['ẩ', 'ẫ', 'ậ', 'ẳ', 'ẵ', 'ặ', 'ể', 'ễ', 'ệ', 'ổ'];
@@ -320,10 +402,10 @@ mod tests {
     #[test]
     fn lines_that_hold_no_macro_are_counted() {
         let (found, skipped) =
-            parse_file(&unikey("hn:Hà Nội\r\n; note\n# note\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n"));
+            lines(&unikey("hn:Hà Nội\r\n; note\n# note\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n"));
         assert_eq!(pairs(&found), "hn=Hà Nội|>==≥|g.h=GitHub");
         assert_eq!(skipped, [6, 7, 8]);
-        assert_eq!(parse_file("k:a\tb\n"), (vec![], vec![1]));
+        assert_eq!(lines("k:a\tb\n"), (vec![], vec![1]));
         assert_eq!(pairs(&parse("warn\tDO NOT DELETE THIS LINE\n")), "warn=DO NOT DELETE THIS LINE");
         assert_eq!(pairs(&parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")), "hn=Hà Nội");
     }
@@ -347,10 +429,10 @@ mod tests {
         assert_eq!(pairs(&m.differing), "VN=Viet Nam");
         assert_eq!(pairs(&take_from_file(&m.table, &m.differing)), "vn=Viet Nam|hn=Hà Nội|sg=Sài Gòn");
         assert_eq!(
-            imported("a.txt", &m, &[3, 4, 5, 6, 7, 8]),
-            "Đã thêm 1 gõ tắt từ “a.txt”. Giữ chữ của bạn ở chỗ tệp ghi khác: VN. Bỏ qua dòng không phải gõ tắt: 3, 4, 5, 6, 7 và 1 chỗ nữa."
+            imported("a.txt", &m, &[3, 4, 5, 6, 7, 8], 0),
+            "Đã thêm 1 gõ tắt từ “a.txt”. Giữ chữ của bạn ở chỗ tệp ghi khác: VN. Bỏ qua dòng không dùng được: 3, 4, 5, 6, 7 và 1 chỗ nữa."
         );
-        assert!(imported("a.txt", &merge(&own, &own), &[]).contains("bạn đã có mọi gõ tắt"));
+        assert!(imported("a.txt", &merge(&own, &own), &[], 0).contains("bạn đã có mọi gõ tắt"));
 
         let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
         let over = merge(&full, &parse("vn:a\nhn:b\nka:y\n"));

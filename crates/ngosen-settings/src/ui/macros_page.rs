@@ -160,7 +160,10 @@ pub fn import(hwnd: HWND) {
             ),
         );
     };
-    let (found, skipped) = macros::parse_file(&text);
+    let macros::Parsed { found, skipped, english } = macros::parse_file(&text);
+    if found.is_empty() && english > 0 {
+        return tell(hwnd, &format!("Không thêm gõ tắt nào từ “{name}”.{}", macros::english_only(english)));
+    }
     if found.is_empty() {
         return tell(
             hwnd,
@@ -172,7 +175,7 @@ pub fn import(hwnd: HWND) {
     // The table may have changed while the file was being picked.
     read();
     let merged = macros::merge(&table(), &found);
-    let said = macros::imported(&name, &merged, &skipped);
+    let said = macros::imported(&name, &merged, &skipped, english);
     if merged.added == 0 {
         tell(hwnd, &said);
     } else if !write(hwnd, &merged.table, &said) {

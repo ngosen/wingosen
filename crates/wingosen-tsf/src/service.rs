@@ -432,6 +432,8 @@ struct Inner {
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
+    /// Whether that field is for a password or a PIN.
+    password: bool,
     /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -638,6 +640,7 @@ impl TextService {
                 tap_clicks: 0,
                 keyboard_off: false,
                 private: None,
+                password: false,
                 button: None,
                 carry: None,
                 held: None,
@@ -903,6 +906,10 @@ fn reload_learned() {
 /// Input scopes that ask not to be learned from.
 static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
+
+/// Those of them for a password or a PIN.
+static PASSWORD_SCOPES: [InputScope; 5] =
+    [IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
 /// Input scopes auto capitals keep out of: passwords and PINs, and numbers,
 /// phone numbers and addresses, where a capital is not meant.
@@ -1187,11 +1194,20 @@ impl TextService_Impl {
         // A busy app may not answer at a word's first key: what it said last
         // stands. Never read is taken as private, for this key only.
         let Some(private) = self.private_field(ctx) else { return known.unwrap_or(true) };
+        // An Incognito field takes ordinary text: only a password or a PIN is typed as it is.
+        let password = private && self.field_has_scope(ctx, &PASSWORD_SCOPES) == Some(true);
+        self.inner.borrow_mut().password = password;
         let before = self.inner.borrow_mut().private.replace((id, private));
         if private && before != Some((id, true)) {
             config::log("guessing: off, the field asks not to be learned from");
         }
         private
+    }
+
+    /// Whether the field is for a password or a PIN and says so without
+    /// turning the keyboard off: no macro expands there.
+    fn password_here(&self, ctx: &ITfContext) -> bool {
+        self.private_here(ctx) && self.inner.borrow().password
     }
 
     /// Whether the field asks not to be learned from: input scope
@@ -1268,10 +1284,11 @@ impl TextService_Impl {
         // elsewhere Space drops no keys
         // and chat abbreviations stay as typed.
         {
+            let macros = !imm::writes_abbreviation() && !self.password_here(ctx);
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
-            word.set_macros_here(!imm::writes_abbreviation());
+            word.set_macros_here(macros);
         }
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();

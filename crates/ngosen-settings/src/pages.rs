@@ -658,7 +658,7 @@ fn quick(s: &State) -> Vec<Block> {
         all.push(Block::Offer(format!("Tệp ghi khác ở: {keys}."), "take-file", "Dùng chữ của tệp"));
     }
     all.push(if table.is_empty() {
-        note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey? Nhập tệp gõ tắt của nó (ukmacro.txt).")
+        note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey hay EVKey? Nhập tệp gõ tắt của nó (ukmacro.txt, evkmacro.txt).")
     } else if s.shown("macros").is_empty() {
         Block::Note(format!("Không có gõ tắt nào khớp “{}”.", s.text("macro-find").trim()))
     } else {

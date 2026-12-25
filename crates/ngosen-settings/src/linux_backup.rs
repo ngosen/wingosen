@@ -111,7 +111,11 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
         read_settings(config, &mut data);
     }
     if let Some(all) = list(root, "macros")? {
-        let usable = backup::macros(all, "Key", "Value", &mut data.skipped)?;
+        // Typing English there is another keyboard here, where no macro expands: left in, such a macro
+        // would expand while typing Vietnamese.
+        let english = |m: &&Json| m.get("Scope").and_then(Json::scalar) == Some("English");
+        data.english_macros = all.iter().filter(english).count();
+        let usable = backup::macros(all.iter().filter(|m| !english(m)), "Key", "Value", &mut data.skipped)?;
         // Empty there says nothing about the table here.
         data.macros = Some(usable).filter(|m| !m.is_empty());
     }
@@ -500,5 +504,14 @@ mod tests {
         ] {
             assert!(refused(&format!("{{{bad}}}")).contains("hỏng"), "{bad}");
         }
+    }
+
+    #[test]
+    fn macros_for_typing_english_are_left_out() {
+        let text = r#"{"meta":{"version":1},"macros":[{"Key":"who","Value":"World","Scope":"English"},
+            {"Key":"ko","Value":"không","Scope":"Vietnamese"},{"Key":"hn","Value":"Hà Nội"}]}"#;
+        let data = Backup::read(text.as_bytes(), &ABBREVIATIONS, BUNDLED).unwrap();
+        let keys: Vec<_> = data.macros.as_ref().unwrap().iter().map(|m| m.0.as_str()).collect();
+        assert_eq!((keys, data.english_macros, data.skipped), (vec!["ko", "hn"], 1, 0));
     }
 }
