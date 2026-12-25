@@ -1,7 +1,7 @@
 //! What a save writes and what Undo puts back. The registry itself is behind a trait, so this is
 //! tested on Linux.
 
-use crate::keys::{self, CAPITALS, OLD_LINE_START};
+use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START};
 use crate::words::CAPITALS_COMMAND;
 use std::io::{Error, ErrorKind, Result};
 
@@ -80,8 +80,10 @@ pub struct Change {
 pub fn try_get(reg: &dyn Registry, name: &str) -> Result<&'static str> {
     let dword = |name: &str| reg.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
     let Some(spec) = keys::spec(name) else { return Ok("") };
-    if name == CAPITALS && dword(OLD_LINE_START)? == Some(1) {
-        return Ok("1");
+    if [CAPITALS, LINE_START].contains(&name) {
+        let on = wingosen_typing::capital_options(dword(CAPITALS)?, dword(LINE_START)?, dword(OLD_LINE_START)?);
+        let on = if name == CAPITALS { on.after_punctuation } else { on.start_of_text };
+        return Ok(if on { "1" } else { "0" });
     }
     let stored = reg.read(Area::Main, name)?;
     let stored = stored.and_then(|v| if spec.dword { v.as_dword().map(|n| n.to_string()) } else { v.as_text() });
@@ -119,9 +121,20 @@ pub fn save(reg: &mut dyn Registry, values: &[(&str, &str)]) -> Result<Vec<Chang
         if try_get(reg, spec.name)? == *value {
             return Ok(());
         }
-        // The one switch alone decides from now on. First, so a failure leaves it on, not both off.
-        if spec.name == CAPITALS && reg.read(Area::Main, OLD_LINE_START)?.is_some() {
-            put(reg, &mut done, Area::Main, OLD_LINE_START, None)?;
+        // Each switch decides alone from now on: the other keeps what it was under the one switch.
+        if [CAPITALS, LINE_START].contains(&spec.name) {
+            let other = if spec.name == CAPITALS { LINE_START } else { CAPITALS };
+            let split = reg.read(Area::Main, LINE_START)?.and_then(|v| v.as_dword()).is_some();
+            if !split {
+                let was = Value::dword((try_get(reg, other)? == "1") as u32);
+                put(reg, &mut done, Area::Main, other, Some(was))?;
+            }
+            let new = Value::dword((*value == "1") as u32);
+            put(reg, &mut done, Area::Main, spec.name, Some(new))?;
+            if reg.read(Area::Main, OLD_LINE_START)?.is_some() {
+                put(reg, &mut done, Area::Main, OLD_LINE_START, None)?;
+            }
+            return Ok(());
         }
         let new = if spec.dword { Value::dword(value.parse().unwrap_or(0)) } else { Value::text(value) };
         put(reg, &mut done, Area::Main, spec.name, Some(new))
@@ -173,7 +186,12 @@ pub fn menu(reg: &mut dyn Registry, name: &str, value: Option<&str>) -> Result<V
         put(reg, &mut done, Area::Main, old, Some(Value::dword(!on as u32)))?;
         return Ok(done);
     }
-    let name = if name == CAPITALS_COMMAND { CAPITALS } else { name };
+    if name == CAPITALS_COMMAND {
+        // One item for both: off when either is on.
+        let on = try_get(reg, CAPITALS)? == "1" || try_get(reg, LINE_START)? == "1";
+        let value = if on { "0" } else { "1" };
+        return save(reg, &[(CAPITALS, value), (LINE_START, value)]);
+    }
     let value = match value {
         Some(v) => v,
         None if try_get(reg, name)? == "0" => "1",
@@ -279,7 +297,32 @@ mod tests {
     }
 
     #[test]
-    fn the_one_capital_switch_takes_the_old_value_with_it() {
+    fn a_capital_switch_saved_alone_leaves_the_other_as_it_was() {
+        let both = |reg: &Fake| (get(reg, CAPITALS), get(reg, LINE_START));
+        // As the one switch wrote them: both on, by either value.
+        for old in [CAPITALS, OLD_LINE_START] {
+            for (name, after) in [(CAPITALS, ("0", "1")), (LINE_START, ("1", "0"))] {
+                let mut reg = with(&[(old, Value::dword(1))]);
+                assert_eq!(both(&reg), ("1", "1"));
+                let done = save(&mut reg, &[(name, "0")]).unwrap();
+                assert_eq!(both(&reg), after, "{old}, {name}");
+                undo(&mut reg, &done).unwrap();
+                assert_eq!((both(&reg), reg.values.len()), (("1", "1"), 1));
+            }
+        }
+        for (name, after) in [(CAPITALS, ("1", "0")), (LINE_START, ("0", "1"))] {
+            let mut reg = Fake::default();
+            save(&mut reg, &[(name, "1")]).unwrap();
+            assert_eq!(both(&reg), after);
+            menu(&mut reg, CAPITALS_COMMAND, None).unwrap();
+            assert_eq!(both(&reg), ("0", "0"));
+            menu(&mut reg, CAPITALS_COMMAND, None).unwrap();
+            assert_eq!(both(&reg), ("1", "1"));
+        }
+    }
+
+    #[test]
+    fn the_capital_switches_take_the_old_value_with_them() {
         let mut reg = with(&[(OLD_LINE_START, Value::dword(1)), ("SettingsVersion", Value::dword(1))]);
         assert_eq!(get(&reg, CAPITALS), "1");
         let done = save(&mut reg, &[(CAPITALS, "0")]).unwrap();

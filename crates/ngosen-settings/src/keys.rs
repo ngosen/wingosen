@@ -21,11 +21,12 @@ pub static ALL: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         .collect()
 });
 
-/// One switch for capitals after a sentence and at the start of a line, as on Linux
-/// (ngosen/ngosen#1426).
+/// Capitals after a sentence. Until LINE_START is written it covers the start of a line too, as the
+/// input method reads it (`wingosen_typing::capital_options`).
 pub const CAPITALS: &str = "AutoCapitalizeAfterPunctuation";
-/// The second switch before; at 1 it still turns capitals on, as the input method reads it, until
-/// the one switch is saved.
+/// Capitals at the start of a line. A name of its own: OLD_LINE_START means both here.
+pub const LINE_START: &str = "CapitalizeLineStart";
+/// The second switch of the first versions; at 1 it turns both on until LINE_START is written.
 pub const OLD_LINE_START: &str = "CapitalizeStartOfText";
 /// Set by the installer once these two are written out: unset before that means on
 /// (wingosen-tsf, config::default_was_on).

@@ -2117,9 +2117,10 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(menu, macros, MENU_MACROS, w!("Gõ tắt"));
         let cap_macros = if wingosen_typing::capitalize_macros(sys::dword(w!("CapitalizeMacros"))) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, cap_macros, MENU_CAP_MACROS, w!("Viết hoa theo chữ tắt"));
-        // One switch, read as the DLL reads it.
+        // Read as the DLL reads them: one item for both.
         let capitals = wingosen_typing::capital_options(
             sys::dword(w!("AutoCapitalizeAfterPunctuation")),
+            sys::dword(w!("CapitalizeLineStart")),
             sys::dword(w!("CapitalizeStartOfText")),
         )
         .any();

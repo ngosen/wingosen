@@ -726,10 +726,16 @@ fn quick(s: &State) -> Vec<Block> {
         ),
         row("Hai dấu cách ra dấu chấm", "Gõ hai dấu cách liền nhau để kết câu.", "xong␣␣ → xong. ", Side::Toggle("DoubleSpaceToPeriod")),
         row(
-            "Tự viết hoa đầu câu và đầu dòng",
-            "Chữ đầu tiên sau . ! ? và dấu cách, sau Enter, hoặc ở đầu ô trống tự viết hoa. Đầu ô chỉ ở ô cho đọc được chữ.",
+            "Tự viết hoa đầu câu",
+            "Chữ đầu tiên sau . ! ? và dấu cách hoặc Enter.",
             "xong. roi → xong. Roi",
             Side::Toggle(keys::CAPITALS),
+        ),
+        row(
+            "Tự viết hoa đầu dòng",
+            "Chữ đầu tiên sau Enter hoặc ở đầu ô trống. Đầu ô chỉ ở ô cho đọc được chữ. Nên tắt nếu tên đăng nhập bị viết hoa.",
+            "xin → Xin",
+            Side::Toggle(keys::LINE_START),
         )
         .last(),
     ]);

@@ -64,12 +64,12 @@ pub fn label(name: &str) -> &str {
         "CapitalizeMacros" => "Viết hoa theo chữ tắt",
         CAPITALS_COMMAND => "Tự viết hoa",
         keys::CAPITALS => "Viết hoa sau dấu câu",
-        keys::OLD_LINE_START => "Viết hoa đầu dòng",
+        keys::LINE_START | keys::OLD_LINE_START => "Viết hoa đầu dòng",
         _ => name,
     }
 }
 
-/// The menu command for the one capital switch. The two setting names are the commands of an input
+/// The menu command for both capital switches. The two setting names are the commands of an input
 /// method from before the merge, still loaded in apps opened before an upgrade: its menu shows two
 /// items, so each flips its own value.
 pub const CAPITALS_COMMAND: &str = "Capitals";

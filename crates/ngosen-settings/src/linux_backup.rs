@@ -3,7 +3,7 @@
 
 use crate::backup::{self, Backup, DAMAGED, NEWER, SPELLED_OUT, covered, is_learned, take_kept};
 use crate::json::Json;
-use crate::keys::{CAPITALS, OLD_LINE_START, Spec};
+use crate::keys::{self, CAPITALS, LINE_START, Spec};
 use std::collections::{BTreeMap, BTreeSet};
 use wingosen_typing::dictionary_word;
 
@@ -32,6 +32,7 @@ fn linux_name(name: &str) -> &str {
         "LockWordKey" => "LockWordModifier",
         "TrayIcon" => "TrayIconKind",
         "ConvertHotkey" => "ConvertKey",
+        LINE_START => "CapitalizeStartOfText",
         same => same,
     }
 }
@@ -147,9 +148,13 @@ fn read_settings(config: &Json, data: &mut Backup) {
             None => data.skipped += 1,
         }
     }
-    // Files from before these were split, read as Linux upgrades them.
-    if config.get(OLD_LINE_START).and_then(Json::scalar).and_then(switch) == Some("1") {
-        found.insert(CAPITALS, "1");
+    // Files from before these were split, read as Linux upgrades them. One switch covered both kinds of
+    // capitals there from settings version 6 to 14, whatever the file says of the other.
+    let version = config.get(keys::SETTINGS_VERSION).and_then(Json::scalar).and_then(|v| v.parse::<i32>().ok());
+    if let Some(both) = found.get(CAPITALS).copied()
+        && (version.is_some_and(|v| (6..15).contains(&v)) || !found.contains_key(LINE_START))
+    {
+        found.insert(LINE_START, both);
     }
     if config.get("FixTypos").is_none()
         && let Some(guess) = found.get("GuessDiacritics").copied()
@@ -262,6 +267,7 @@ mod tests {
     use super::*;
     use crate::backup::tests::{ABBREVIATIONS, Fake};
     use crate::backup::{restore, undo};
+    use crate::keys::OLD_LINE_START;
     use wingosen_typing::MAX_DICTIONARY_WORDS;
 
     const SAMPLE: &str = include_str!("../samples/linux-fcitx5-1.19.0.json");
@@ -336,7 +342,7 @@ mod tests {
             (Some(3), Some(2), Some(1))
         );
         assert_eq!((there.dword(CAPITALS), there.dword(OLD_LINE_START)), (Some(1), None));
-        assert_eq!(data.summary(), "26 cài đặt, 4 gõ tắt, thêm 2 chữ của tôi");
+        assert_eq!(data.summary(), "27 cài đặt, 4 gõ tắt, thêm 2 chữ của tôi");
         assert_eq!(undo(&mut there, &mut steps).unwrap(), 0);
         assert!(there.same(&was));
     }
@@ -346,8 +352,8 @@ mod tests {
         let mut data = read(include_str!("../samples/linux-ibus-1.10.1.json")).unwrap();
         assert!(data.words.is_none() && data.macros.is_none() && data.learned.is_none() && data.skipped == 0);
         let set: Vec<_> = data.settings.as_ref().unwrap().iter().filter(|s| s.1.is_some()).map(|s| *s.0).collect();
-        assert_eq!(set, ["AutoCapitalizeAfterPunctuation", "ChatShorthand", "FixTypos"]);
-        assert_eq!(data.summary(), "23 cài đặt");
+        assert_eq!(set, ["AutoCapitalizeAfterPunctuation", "CapitalizeLineStart", "ChatShorthand", "FixTypos"]);
+        assert_eq!(data.summary(), "24 cài đặt");
         let mut there = mine();
         restore(&mut there, &mut data, &ABBREVIATIONS).unwrap();
         assert_eq!((there.lines("DictionaryWords").len(), there.lines("Table").len()), (2, 1));
@@ -413,8 +419,8 @@ mod tests {
             "\"GuessDiacritics\":\"False\",\"CapitalizeStartOfText\":\"True\",\"AutoCapitalizeAfterPunctuation\":\"False\"",
         );
         assert_eq!(
-            (setting(&old, "FixTypos"), setting(&old, "GuessDiacritics"), setting(&old, CAPITALS)),
-            (Some(Some("0")), Some(None), Some(Some("1")))
+            (setting(&old, "FixTypos"), setting(&old, "GuessDiacritics")),
+            (Some(Some("0")), Some(None))
         );
         assert_eq!(
             setting(&config("\"GuessDiacritics\":\"True\",\"FixTypos\":\"False\""), "GuessDiacritics"),
@@ -432,6 +438,33 @@ mod tests {
             setting(&config("\"MacroSkipTriggerModifier\":\"Shift\",\"LockWordModifier\":\"Ctrl\""), "LockWordKey"),
             Some(None)
         );
+    }
+
+    #[test]
+    fn the_capital_switches_are_read_as_their_version_had_them() {
+        let read = |version: &str, sentences: &str, lines: &str| {
+            let one = |name: &str, v: &str| if v.is_empty() { String::new() } else { format!("\"{name}\":\"{v}\",") };
+            let d = config(&format!(
+                "{}{}{}\"ModernStyle\":\"False\"",
+                one("SettingsVersion", version),
+                one(CAPITALS, sentences),
+                one("CapitalizeStartOfText", lines)
+            ));
+            // Over an account that had both on under the one switch.
+            let mut there = Fake::installed();
+            there.number(OLD_LINE_START, 1);
+            restore(&mut there, &mut { d }, &ABBREVIATIONS).unwrap();
+            (crate::store::get(&there, CAPITALS), crate::store::get(&there, LINE_START))
+        };
+        // Two switches, then one for both, then two again.
+        assert_eq!(read("5", "False", "True"), ("0", "1"));
+        assert_eq!(read("9", "True", "False"), ("1", "1"));
+        assert_eq!(read("14", "False", "True"), ("0", "0"));
+        assert_eq!(read("15", "True", "False"), ("1", "0"));
+        assert_eq!(read("15", "False", "True"), ("0", "1"));
+        // An edition with no second switch.
+        assert_eq!(read("", "True", ""), ("1", "1"));
+        assert_eq!(read("", "False", ""), ("0", "0"));
     }
 
     #[test]
