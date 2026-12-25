@@ -210,3 +210,38 @@ fn listed_words_go_on_as_on_linux() {
         assert!(wrong.is_empty(), "{method}: {} {wrong:#?}", wrong.len());
     }
 }
+
+#[test]
+fn a_macro_text_is_no_macro_of_its_own() {
+    let _turn = turn("Telex");
+    set_macros(true, true, vec!["sig\tRegards".into(), "regards\tBest regards".into()]);
+    assert_eq!(typed("sig < "), "Regards ");
+    set_macros(false, false, vec![]);
+}
+
+#[test]
+fn the_same_word_elsewhere_is_read_from_its_letters() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = "first abcdefghijklmnopqrstuvwxyz ".to_string();
+    type_in(&mut w, &mut doc, "ddaay ");
+    // The caret moved with no key.
+    let mut other = "other abcdefghijklmnopqrstuvwxyz đây".to_string();
+    type_in(&mut w, &mut other, "s");
+    assert_eq!(other, "other abcdefghijklmnopqrstuvwxyz days");
+    type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "first abcdefghijklmnopqrstuvwxyz days");
+}
+
+#[test]
+fn a_space_chromium_shows_as_a_no_break_space_is_one() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay ");
+    for _ in 0..2 {
+        w.sync_text("đây\u{a0}");
+    }
+    type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "đấy");
+}

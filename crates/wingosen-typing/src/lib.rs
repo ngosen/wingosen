@@ -344,6 +344,11 @@ struct Ended {
     fixed_start: bool,
     found_start: bool,
     joined: bool,
+    /// What stood before the word, as `Word::lead`.
+    lead: String,
+    /// The word is not the one its keys typed (a macro's text), or was read from the field: no
+    /// macro of its own expands from it.
+    rewritten: bool,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -779,6 +784,14 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
+        // Chromium shows a Space as U+00A0 until more text follows it.
+        let plain;
+        let text = if text.contains('\u{a0}') {
+            plain = as_typed(text);
+            &plain
+        } else {
+            text
+        };
         if self.broken.is_some()
             && let Some(lead) = text.strip_suffix(self.shown.as_str())
             && lead.chars().rev().take(LEAD_CHARS).eq(self.lead.chars())
@@ -890,7 +903,10 @@ impl Word {
             t.edit_dropped();
             self.lead_note = "word end typed by the app, its change dropped";
         }
-        let word = self.ended_word(&part, self.committed.clone(), self.fixed_start, self.found_start, self.joined);
+        let mut word = self.ended_word(&part, self.committed.clone(), self.fixed_start, self.found_start, self.joined);
+        if let Some(word) = &mut word {
+            word.rewritten = self.rebuilt;
+        }
         self.word_ended(&ended);
         self.ended = word;
         true
@@ -902,7 +918,8 @@ impl Word {
         let (end, _) = commit.char_indices().next_back()?;
         let word = commit[..end].to_owned();
         let whole = !word.is_empty() && word.chars().all(is_word_char) && !self.private;
-        whole.then_some(Ended { word, start, fixed_start, found_start, joined })
+        let lead = self.lead.clone();
+        whole.then_some(Ended { word, start, fixed_start, found_start, joined, lead, rewritten: false })
     }
 
     /// Backspace took the key that ended the last word off the field: the engine takes the word
@@ -917,14 +934,21 @@ impl Word {
         if !text.chars().rev().take(LEAD_CHARS - 1).eq(self.lead.chars().skip(1)) {
             return false;
         }
-        let Some(Ended { word, start, fixed_start, found_start, joined }) = self.ended.take() else { return false };
+        let Some(Ended { word, start, fixed_start, found_start, joined, lead, rewritten }) = self.ended.take() else {
+            return false;
+        };
         let shown = format!("{start}{word}");
         if trailing_word(text) != Some(shown.as_str()) {
             return false;
         }
         // Set before the engine is used: a change to what decides the macros afterwards would
         // give them again and lose the word reopened.
-        self.lead = text[..text.len() - shown.len()].chars().rev().take(LEAD_CHARS).collect();
+        let before: String = text[..text.len() - shown.len()].chars().rev().take(LEAD_CHARS).collect();
+        if before != lead {
+            // The same word somewhere else.
+            return false;
+        }
+        self.lead = before;
         self.before = None;
         self.shown = shown;
         self.committed = start;
@@ -932,7 +956,7 @@ impl Word {
         self.found_start = found_start;
         self.joined = joined;
         self.literal = false;
-        self.rebuilt = false;
+        self.rebuilt = rewritten;
         self.locked = None;
         self.announced = None;
         self.end_peeked = None;
@@ -1903,7 +1927,7 @@ impl Word {
             return &self.out;
         }
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
-        let (found_start, joined) = (self.found_start, self.joined);
+        let (found_start, joined, rebuilt) = (self.found_start, self.joined, self.rebuilt);
         if !self.literal {
             self.steps += 1;
             // Asked before the key: a bracket that undoes itself ends no word, though once
@@ -1957,7 +1981,10 @@ impl Word {
                 if self.follows_sentence() && ends && self.typing().preedit().is_empty() {
                     let ended = std::mem::take(&mut self.out);
                     let word = ended.strip_prefix(start.as_str()).unwrap_or_default();
-                    let word = self.ended_word(word, start.clone(), fixed_start, found_start, joined);
+                    let mut word = self.ended_word(word, start.clone(), fixed_start, found_start, joined);
+                    if let Some(word) = &mut word {
+                        word.rewritten = rebuilt || before.strip_prefix(start.as_str()) != Some(word.word.as_str());
+                    }
                     self.word_ended(&ended);
                     self.ended = word;
                     self.out = ended;
