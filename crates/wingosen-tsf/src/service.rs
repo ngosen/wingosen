@@ -2601,7 +2601,9 @@ impl TextService_Impl {
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
                     }
-                    if back && plan == Plan::Pass && self.inner.borrow().word.follows_sentence() {
+                    // One that shows its text is read once the character is gone.
+                    let read = self.inner.borrow().shows_text == Some(ctx_id(ctx));
+                    if back && plan == Plan::Pass && !read && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
                         // Đoán dấu guesses no longer ends there.
                         self.inner.borrow_mut().word.moved();
