@@ -432,8 +432,8 @@ struct Inner {
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
-    /// Whether that field is for a password or a PIN.
-    password: bool,
+    /// Whether a field is for a password or a PIN, see `password_here`.
+    password: Option<(usize, bool)>,
     /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -640,7 +640,7 @@ impl TextService {
                 tap_clicks: 0,
                 keyboard_off: false,
                 private: None,
-                password: false,
+                password: None,
                 button: None,
                 carry: None,
                 held: None,
@@ -1194,9 +1194,6 @@ impl TextService_Impl {
         // A busy app may not answer at a word's first key: what it said last
         // stands. Never read is taken as private, for this key only.
         let Some(private) = self.private_field(ctx) else { return known.unwrap_or(true) };
-        // An Incognito field takes ordinary text: only a password or a PIN is typed as it is.
-        let password = private && self.field_has_scope(ctx, &PASSWORD_SCOPES) == Some(true);
-        self.inner.borrow_mut().password = password;
         let before = self.inner.borrow_mut().private.replace((id, private));
         if private && before != Some((id, true)) {
             config::log("guessing: off, the field asks not to be learned from");
@@ -1205,9 +1202,21 @@ impl TextService_Impl {
     }
 
     /// Whether the field is for a password or a PIN and says so without
-    /// turning the keyboard off: no macro expands there.
-    fn password_here(&self, ctx: &ITfContext) -> bool {
-        self.private_here(ctx) && self.inner.borrow().password
+    /// turning the keyboard off: no macro expands there. An Incognito field
+    /// takes ordinary text and is not one. Read again at each key that may
+    /// expand one, as a host may change the scope without a new context.
+    /// What was read last stands when it cannot be read; a field never read
+    /// is an ordinary one, or macros would stop in an app that fails here.
+    fn password_here(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let id = ctx_id(ctx);
+        let known = self.inner.borrow().password.filter(|(seen, _)| *seen == id).map(|(_, password)| password);
+        let expands = vk == VK_RETURN.0 as usize || (is_printable(vk) && letter_for(vk).is_none());
+        if known.is_some() && !expands {
+            return known == Some(true);
+        }
+        let Some(password) = self.field_has_scope(ctx, &PASSWORD_SCOPES) else { return known == Some(true) };
+        self.inner.borrow_mut().password = Some((id, password));
+        password
     }
 
     /// Whether the field asks not to be learned from: input scope
@@ -1284,7 +1293,7 @@ impl TextService_Impl {
         // elsewhere Space drops no keys
         // and chat abbreviations stay as typed.
         {
-            let macros = !imm::writes_abbreviation() && !self.password_here(ctx);
+            let macros = !imm::writes_abbreviation() && !self.password_here(ctx, vk);
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
@@ -5846,6 +5855,7 @@ impl TextService_Impl {
             inner.retoned = None;
             inner.retone_plan = None;
             inner.private = None;
+            inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
                 after.moved();
