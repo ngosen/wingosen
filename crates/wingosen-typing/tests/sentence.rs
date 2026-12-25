@@ -119,3 +119,16 @@ fn a_name_and_a_mix_up_inside_a_sentence() {
     type_in(&mut w, &mut doc, "nay Choor ");
     assert_eq!(doc, "cho toi chỗ nay Chổ ");
 }
+
+#[test]
+fn new_dictionary_words_reach_a_sentence_in_progress() {
+    let _turn = turn();
+    wingosen_typing::set_dictionary_words(&[]);
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "tooi");
+    std::thread::spawn(|| wingosen_typing::set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    type_in(&mut w, &mut doc, ". rose ");
+    wingosen_typing::set_dictionary_words(&[]);
+    assert_eq!(doc, "tôi. roé ");
+}

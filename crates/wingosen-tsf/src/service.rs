@@ -2916,6 +2916,8 @@ impl TextService_Impl {
         }
         if vk == VK_BACK.0 as usize && r.after > 0 {
             r.after -= 1;
+            // The engine's sentence holds a separator the text no longer does.
+            inner.word.moved();
             return Some(Plan::Pass);
         }
         if let Some(ch) = letter
@@ -2935,8 +2937,13 @@ impl TextService_Impl {
             inner.replay = Some(replay);
             return Some(Plan::Recall);
         }
-        if letter.is_none() && is_printable(vk) && typed_char(vk).is_some() {
+        if letter.is_none()
+            && is_printable(vk)
+            && let Some(c) = typed_char(vk)
+        {
             r.after += 1;
+            // A period here ends the sentence too.
+            inner.word.app_typed_end(c);
             return Some(Plan::Pass);
         }
         inner.recall = None;
@@ -7610,7 +7617,10 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let read_nothing = caret
                 && before.is_empty()
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
-            if read_nothing && composes && is_transitory(ctx) && inner.word.follows_sentence() {
+            // With no store to lose a run from, only a field known to hide its text keeps it:
+            // one that shows text and reads empty was cleared.
+            let keeps = inner.guess_here || inner.hidden.contains(&id);
+            if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
             }

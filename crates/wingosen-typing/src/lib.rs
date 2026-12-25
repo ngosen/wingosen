@@ -833,6 +833,12 @@ impl Word {
     /// the field shows it: the next word goes on with the sentence.
     fn word_ended(&mut self, ended: &str) {
         self.typing().end_word();
+        // Newer lists wait for a reset where a store follows a run; with none, the sentence only
+        // tells which words are English, so the next word takes them up. Not while Backspace may
+        // bring back what this word end did.
+        if self.guess.is_none() && self.back.is_none() && !self.fixed && self.lists_built != lists::lists_generation() {
+            self.typing = None;
+        }
         self.walled = if self.guess_writes { self.walled.saturating_sub(1) } else { 1 };
         self.between_words(ended);
     }
