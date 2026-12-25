@@ -141,11 +141,29 @@ fn tray_icon_values_mean_what_the_window_says() {
     assert!(tray_letters(Some("Letters")));
     assert_eq!(tray_letters(None), tray_letters(Some(&k.default)));
     assert!(!tray_letters(Some("hidden")));
-    assert!(tray_hidden(Some("hidden")));
-    assert!(tray_hidden(Some("Hidden")));
-    assert!(!tray_hidden(Some("colour")));
-    assert!(!tray_hidden(Some("letters")));
-    assert_eq!(tray_hidden(None), tray_hidden(Some(&k.default)));
+    assert!(tray_hidden(Some("hidden"), false));
+    assert!(!tray_hidden(Some("hidden"), true), "ENG for both: the icon stays");
+    assert!(tray_hidden(Some("Hidden"), false));
+    assert!(!tray_hidden(Some("colour"), false));
+    assert!(!tray_hidden(Some("letters"), false));
+    assert_eq!(tray_hidden(None, false), tray_hidden(Some(&k.default), false));
+}
+
+#[test]
+fn the_taskbar_shows_one_v() {
+    use wingosen_typing::mode_button_wanted as button;
+    // Windows 11: the icon on the taskbar, or the button in its place.
+    assert!(!button(false, false, true, true));
+    assert!(button(false, false, false, true), "the icon is still behind the arrow");
+    assert!(button(false, false, true, false), "the program does not start with Windows");
+    // Windows 10: the icon, wherever it is.
+    assert!(!button(true, false, false, true));
+    assert!(button(true, false, false, false), "the program is not running");
+    // Hidden: VIE alone.
+    for windows_10 in [false, true] {
+        assert!(!button(windows_10, true, true, true));
+        assert!(!button(windows_10, true, false, false));
+    }
 }
 
 #[test]

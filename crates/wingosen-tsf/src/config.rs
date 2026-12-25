@@ -693,8 +693,8 @@ pub fn tray_letters() -> bool {
 }
 
 /// TrayIcon=hidden: neither the background program's icon nor the V button.
-pub fn tray_hidden() -> bool {
-    wingosen_typing::tray_hidden(string_value(&w!("TrayIcon")).as_deref())
+pub fn tray_hidden(english: bool) -> bool {
+    wingosen_typing::tray_hidden(string_value(&w!("TrayIcon")).as_deref(), english)
 }
 
 /// Where Đoán dấu keeps what it learned, as Linux names it. Packaged apps

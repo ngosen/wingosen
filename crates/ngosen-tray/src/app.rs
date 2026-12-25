@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    DispatchMessageW, GetMessageTime, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, GetPropW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -223,7 +223,8 @@ struct App {
     place_tries: u32,
     threads: Threads,
     icons: Option<Icons>,
-    /// TrayIcon=hidden: no icon, everything else goes on.
+    /// TrayIcon=hidden, and Ngo Sen listed under Vietnamese: no icon,
+    /// everything else goes on.
     hidden: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
@@ -273,6 +274,12 @@ struct App {
     ending: Option<bool>,
     /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
     given: Option<(Instant, Option<u32>)>,
+    /// That switch, with Ngo Sen listed under English: an app may take it back.
+    held: state::Held,
+    /// The window that switch was for.
+    held_in: HWND,
+    /// When Windows was last asked to switch, in ms.
+    asked_at: u64,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
     /// SwitchHotkey as last acted on, whether Windows gave the chord or not.
@@ -383,6 +390,7 @@ pub fn main() {
         // user's (Windows 10, 2026-12-24). 0x3FF is the first an app may ask.
         let _ = windows::Win32::System::Threading::SetProcessShutdownParameters(0x3FF, 0);
     }
+    let home = home_language();
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -390,10 +398,10 @@ pub fn main() {
             place_tries: 0,
             threads: Threads::default(),
             icons: None,
-            hidden: icon_hidden(),
+            hidden: icon_hidden(home),
             shown: None,
             removed: sys::ngosen_listed() == Some(false),
-            home: home_language(),
+            home,
             last_app: HWND::default(),
             fg_pid: 0,
             switched_in_shell: None,
@@ -414,6 +422,9 @@ pub fn main() {
             sign_in: Default::default(),
             ending: None,
             given: None,
+            held: Default::default(),
+            held_in: HWND::default(),
+            asked_at: 0,
             watch_tries: 0,
             hotkey: None,
             warned: Vec::new(),
@@ -860,7 +871,7 @@ impl App {
 
     /// Follows TrayIcon as soon as it is saved.
     fn follow_hidden(&mut self) {
-        let hidden = icon_hidden();
+        let hidden = icon_hidden(self.home);
         if hidden == self.hidden {
             return;
         }
@@ -1247,7 +1258,11 @@ impl App {
             return;
         }
         self.threads.set(tid, pid, on);
-        sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
+        // When it was sent: starting the settings window can hold this program
+        // up for longer than an app takes to go back.
+        let now = unsafe { GetTickCount64() };
+        let now = now.saturating_sub((now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32) as u64);
+        sys::log(&format!("tray: thread {tid} of {pid} {}, front {} at {now} ms", if on { "on" } else { "off" }, self.fg_pid));
         self.catch_up(pid);
         let front = unsafe { GetForegroundWindow() };
         let in_shell = shell_window(front);
@@ -1270,9 +1285,34 @@ impl App {
             }
             self.show(false);
         }
+        // The settings window comes after a double-click.
+        let there = typing_process(front);
+        if (there == pid || sys::process_name(there).is_some_and(|n| n.eq_ignore_ascii_case("NgoSen.Settings.exe")))
+            && let Some(layout) = self.held.taken_back(pid, on, now)
+        {
+            self.switch_again(!on, layout);
+        }
         if !on {
             unsafe { SetTimer(Some(self.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
         }
+    }
+
+    /// Back in front after a click on the icon, an app under Windows 11 first
+    /// follows the switch, then returns to the keyboard it had before the click.
+    /// In the Windows style `switch_to` waits for that by the layout, which is
+    /// the same for both keyboards under English.
+    fn switch_again(&mut self, on: bool, layout: Option<u32>) {
+        let done = if on {
+            profiles::activate_ngosen(self.home).map(|_| None)
+        } else {
+            profiles::activate_other(layout, self.home)
+        };
+        if let Ok(Some(hkl)) = done
+            && !hkl.is_invalid()
+        {
+            ask_field(self.held_in, hkl);
+        }
+        sys::log(&format!("tray: the app went back, switched again to {on}: {done:?}"));
     }
 
     /// The thread's window closed with Ngo Sen on.
@@ -1414,11 +1454,14 @@ impl App {
     fn list_changed(&mut self) {
         let told = sys::dword(REMOVAL_TOLD) == Some(1);
         let news = state::list_news(sys::ngosen_listed(), told);
-        let home = home_language();
+        // Off the list there is no language to read: the last one stays, and
+        // with it the old style's icon, to tell of the removal.
+        let home = if matches!(news, Some(ListNews::Listed)) { home_language() } else { self.home };
         if home != self.home {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
             self.home = home;
+            self.follow_hidden();
             self.shown = None;
             self.show(true);
         }
@@ -1576,8 +1619,8 @@ fn notice_corner() -> Option<Corner> {
     Corner::from_setting(sys::string(w!("SwitchNotice")).as_deref())
 }
 
-fn icon_hidden() -> bool {
-    wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref())
+fn icon_hidden(home: u16) -> bool {
+    wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref(), home != state::LANG_VI)
 }
 
 /// The version of this program.
@@ -1749,7 +1792,21 @@ fn toggle() {
     }) else {
         return;
     };
-    switch_to(last, !on, None);
+    if switch_to(last, !on, None) {
+        expect_back(last);
+    }
+}
+
+/// After a click on the icon, whose switch the app in `window` may take back.
+fn expect_back(window: HWND) {
+    with(|app| {
+        if let Some((_, layout)) = app.given
+            && app.home != state::LANG_VI
+        {
+            app.held = state::Held::new(typing_process(window), app.on, layout, app.asked_at);
+            app.held_in = window;
+        }
+    });
 }
 
 /// `double_click` on Windows 10, where the app takes the front again while the
@@ -1803,7 +1860,9 @@ fn put_back(hwnd: HWND) {
 }
 
 fn put_keyboard_back(window: HWND, b: &Before) {
-    switch_to(window, b.on, (!b.on).then_some(b.layout));
+    if switch_to(window, b.on, (!b.on).then_some(b.layout)) {
+        expect_back(window);
+    }
     with(|app| {
         // Past this time nothing would settle it again (TIMER_UNLOCK).
         if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
@@ -1844,6 +1903,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         app.sign_in = Default::default();
         // An earlier one from the settings window no longer counts.
         app.asked = None;
+        app.held = Default::default();
         app.back = None;
         let shell = app.shell_switched().and_then(|w| app.keyboard_in(w)).map(|(_, _, hkl)| hkl);
         app.switched_in_shell = None;
@@ -1865,7 +1925,11 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         }
         sys::log(&format!("tray: switched in the taskbar before, app there after {} ms", since.elapsed().as_millis()));
     }
-    let home = with(|app| app.home).unwrap_or(state::LANG_VI);
+    let home = with(|app| {
+        app.asked_at = unsafe { GetTickCount64() };
+        app.home
+    })
+    .unwrap_or(state::LANG_VI);
     let switched =
         if on { profiles::activate_other(layout, home) } else { profiles::activate_ngosen(home).map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, app in front {back}, switched {switched:?}"));

@@ -69,7 +69,7 @@ END
         return;
     }
     if dll {
-        // The DLL is registered as the keyboard's icon file: without one, Windows' keyboard lists show a blank tile.
+        // For the file itself: the keyboard is registered without an icon (register.rs).
         let icon = format!("{}/../../settings/ngosen.ico", std::env::var("CARGO_MANIFEST_DIR").unwrap());
         println!("cargo:rerun-if-changed={icon}");
         let text = std::fs::read_to_string(&rc).unwrap();
