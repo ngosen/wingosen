@@ -166,7 +166,7 @@ fn read_settings(config: &Json, ibus: bool, data: &mut Backup) {
     // files, which hold no version, until they have the other. A file from before both says nothing of lines.
     let version = config.get(keys::SETTINGS_VERSION).and_then(Json::scalar).and_then(|v| v.parse::<i32>().ok());
     if let Some(both) = found.get(CAPITALS).copied()
-        && (version.is_some_and(|v| (6..15).contains(&v)) || (ibus && !found.contains_key(LINE_START)))
+        && (version.is_some_and(|v| (6..15).contains(&v)) || (ibus && config.get(linux_name(LINE_START)).is_none()))
     {
         found.insert(LINE_START, both);
     }
@@ -483,6 +483,8 @@ mod tests {
         // IBus files hold no version.
         assert_eq!(read_as("ibus", "", "True", ""), ("1", "1"));
         assert_eq!(read_as("ibus", "", "False", ""), ("0", "0"));
+        // One of no use leaves lines as they are here, on.
+        assert_eq!(read_as("ibus", "", "False", "Maybe"), ("0", "1"));
         assert_eq!(read_as("ibus", "", "True", "False"), ("1", "0"));
     }
 
