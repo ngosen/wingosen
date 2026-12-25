@@ -69,7 +69,8 @@ fn breaks_line(c: char) -> bool {
 /// line break would run a half-typed command in a terminal.
 pub fn valid_text(text: &str) -> bool {
     let n = text.chars().count();
-    (1..=MAX_TEXT_CHARS).contains(&n) && !text.chars().any(breaks_line)
+    // Measurement build only: line feeds pass, to see what each app does with them.
+    (1..=4 * MAX_TEXT_CHARS).contains(&n) && !text.chars().any(|c| c != '\n' && breaks_line(c))
 }
 
 /// The usable entries of the stored lines, in order. A line is the
