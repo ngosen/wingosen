@@ -135,7 +135,10 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
         take_kept(&kept, abbreviations, &mut data);
     }
     if data.is_empty() {
-        return Err("Tệp này của Ngó Sen trên Linux, không có gì bản Windows dùng được. Chưa đổi gì.".into());
+        return Err(format!(
+            "Tệp này của Ngó Sen trên Linux, không có gì bản Windows dùng được. Chưa đổi gì.{}",
+            crate::macros::english_only(data.english_macros)
+        ));
     }
     Ok(Some(data))
 }
@@ -525,5 +528,7 @@ mod tests {
         assert!(read(&text.replace("\"Value\":\"World\",", "")).is_err());
         assert!(read(&text.replace("\"English\"", "\"Englsh\"")).is_err());
         assert!(read(&text.replace("\"English\"", "\"Both\"")).is_ok());
+        let only = r#"{"meta":{"version":1},"macros":[{"Key":"who","Value":"World","Scope":"English"}]}"#;
+        assert!(read(only).unwrap_err().contains("Bỏ qua 1 gõ tắt chỉ dùng khi gõ tiếng Anh"));
     }
 }
