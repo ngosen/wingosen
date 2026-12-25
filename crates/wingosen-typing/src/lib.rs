@@ -440,17 +440,55 @@ impl Word {
     /// At the first key after a reset, where the engine has forgotten the
     /// sentence anyway: lists another thread published since (the words read
     /// at activation, or changed in the settings) are taken up.
+    ///
+    /// Inside a sentence too with no store: there the sentence only tells
+    /// which words are English, and the word before is enough for that.
     fn take_up_new_lists(&mut self) {
         // Only while no word was read back into the engine since: one at the
         // caret (a click into a word) lives in that engine and must stay.
-        if std::mem::take(&mut self.at_reset)
+        let at_reset = std::mem::take(&mut self.at_reset);
+        if (at_reset || self.guess.is_none())
             && !self.can_take_back()
             && self.shown.is_empty()
             && self.committed.is_empty()
+            && self.typing.is_some()
             && self.lists_built != lists::lists_generation()
         {
             self.typing = None;
+            if !at_reset {
+                self.give_word_before();
+            }
         }
+    }
+
+    /// Gives a new engine the word before the caret and what ended it, as
+    /// the field shows them.
+    fn give_word_before(&mut self) {
+        let before: String = self.lead.chars().rev().collect();
+        let ends: Vec<char> = self.lead.chars().take_while(|c| !is_word_char(*c)).collect();
+        let word: String = {
+            let word: Vec<char> = self.lead.chars().skip(ends.len()).take_while(|c| is_word_char(*c)).collect();
+            word.into_iter().rev().collect()
+        };
+        if word.is_empty() || ends.is_empty() {
+            return;
+        }
+        let t = self.typing();
+        // Nothing expands or is counted: the field has the word already.
+        t.set_macros(None);
+        t.set_shorthand(None);
+        t.rebuild(&word);
+        for end in ends.into_iter().rev() {
+            t.key(Key::Char(end));
+            t.take_commit();
+            t.take_dropped_word();
+            if t.take_change().is_some() {
+                t.edit_dropped();
+            }
+            t.end_word();
+        }
+        self.macros_given = None;
+        self.before = Some(before);
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -569,6 +607,11 @@ impl Word {
     /// mistyped words, or both. Taken up at the next key.
     pub fn set_guess_options(&mut self, options: GuessOptions) {
         self.options = options;
+    }
+
+    /// Whether Đoán dấu has a store here.
+    pub fn guesses(&self) -> bool {
+        self.guess.is_some()
     }
 
     /// Whether the engine follows the sentence across word ends, with a store or without: the
@@ -833,12 +876,6 @@ impl Word {
     /// the field shows it: the next word goes on with the sentence.
     fn word_ended(&mut self, ended: &str) {
         self.typing().end_word();
-        // Newer lists wait for a reset where a store follows a run; with none, the sentence only
-        // tells which words are English, so the next word takes them up. Not while Backspace may
-        // bring back what this word end did.
-        if self.guess.is_none() && self.back.is_none() && !self.fixed && self.lists_built != lists::lists_generation() {
-            self.typing = None;
-        }
         self.walled = if self.guess_writes { self.walled.saturating_sub(1) } else { 1 };
         self.between_words(ended);
     }
@@ -1613,6 +1650,10 @@ impl Word {
     /// False where there is no sentence to keep or the engine shows more.
     fn erased_word(&mut self) -> bool {
         if !self.follows_sentence() || self.literal || !self.committed.is_empty() || self.shown.chars().count() != 1 {
+            return false;
+        }
+        // Nothing before the word: the next one begins the text.
+        if self.guess.is_none() && self.lead.is_empty() {
             return false;
         }
         let t = self.typing();

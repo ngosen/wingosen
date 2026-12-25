@@ -123,12 +123,33 @@ fn a_name_and_a_mix_up_inside_a_sentence() {
 #[test]
 fn new_dictionary_words_reach_a_sentence_in_progress() {
     let _turn = turn();
+    // Published before `later` is typed; the sentence goes on.
+    for (first, later, text) in [
+        ("tooi", ". rose ", "tôi. roé "),
+        ("tooi ", "rose ", "tôi roé "),
+        ("I think ", "this ", "I think this "),
+        ("I think", " this ", "I think this "),
+        // A comma ends the run of English words, new list or not.
+        ("I think, ", "this ", "I think, thí "),
+        ("tooi ", "this ", "tôi thí "),
+    ] {
+        wingosen_typing::set_dictionary_words(&[]);
+        let mut w = Word::new();
+        let mut doc = String::new();
+        type_in(&mut w, &mut doc, first);
+        std::thread::spawn(|| wingosen_typing::set_dictionary_words(&["roé".to_string()])).join().unwrap();
+        type_in(&mut w, &mut doc, later);
+        assert_eq!(doc, text, "{first:?} then {later:?}");
+    }
     wingosen_typing::set_dictionary_words(&[]);
+}
+
+#[test]
+fn a_field_erased_to_nothing_begins_again() {
+    let _turn = turn();
     let mut w = Word::new();
+    w.set_fix_misspellings(true);
     let mut doc = String::new();
-    type_in(&mut w, &mut doc, "tooi");
-    std::thread::spawn(|| wingosen_typing::set_dictionary_words(&["roé".to_string()])).join().unwrap();
-    type_in(&mut w, &mut doc, ". rose ");
-    wingosen_typing::set_dictionary_words(&[]);
-    assert_eq!(doc, "tôi. roé ");
+    type_in(&mut w, &mut doc, "a <<Choor ");
+    assert_eq!(doc, "Chỗ ");
 }
