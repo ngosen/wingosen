@@ -84,6 +84,9 @@ fn a_word_goes_on_from_its_keys() {
         // English words take letters.
         ("down <s", "downs"),
         ("issue <s", "issues"),
+        // The horn taken back gives the word as typed.
+        ("coongj <w", "cựng"),
+        ("coongj <ww", "coongjw"),
     ] {
         assert_eq!(typed(keys), text, "{keys}");
         assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
