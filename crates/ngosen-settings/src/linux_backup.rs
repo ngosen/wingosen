@@ -114,6 +114,8 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
         // Typing English there is another keyboard here, where no macro expands: left in, such a macro
         // would expand while typing Vietnamese.
         let english = |m: &&Json| m.get("Scope").and_then(Json::scalar) == Some("English");
+        // A damaged entry stops the whole file, whichever kind it is.
+        backup::macros(all, "Key", "Value", &mut 0)?;
         data.english_macros = all.iter().filter(english).count();
         let usable = backup::macros(all.iter().filter(|m| !english(m)), "Key", "Value", &mut data.skipped)?;
         // Empty there says nothing about the table here.
@@ -513,5 +515,6 @@ mod tests {
         let data = Backup::read(text.as_bytes(), &ABBREVIATIONS, BUNDLED).unwrap();
         let keys: Vec<_> = data.macros.as_ref().unwrap().iter().map(|m| m.0.as_str()).collect();
         assert_eq!((keys, data.english_macros, data.skipped), (vec!["ko", "hn"], 1, 0));
+        assert!(read(&text.replace("\"Value\":\"World\",", "")).is_err());
     }
 }

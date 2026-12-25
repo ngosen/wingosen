@@ -137,6 +137,8 @@ pub struct Parsed {
     pub skipped: Vec<usize>,
     /// Macros left out because they are for typing English, where Windows uses another keyboard.
     pub english: usize,
+    /// EVKey's own file, whose lines hold `||` and not a colon.
+    pub evkey: bool,
 }
 
 /// The keys a scope line of Ngó Sen on Linux names, and whether they are for English only.
@@ -199,7 +201,7 @@ pub fn parse_file(text: &str) -> Parsed {
     }
     let all = found.len();
     found.retain(|p| english.get(&p.0.to_lowercase()) != Some(&true));
-    Parsed { english: all - found.len(), found, skipped }
+    Parsed { english: all - found.len(), found, skipped, evkey }
 }
 
 /// What adding a file's macros to the user's gives.
@@ -245,6 +247,20 @@ pub fn english_only(count: usize) -> String {
         0 => String::new(),
         n => format!(" Bỏ qua {n} gõ tắt chỉ dùng khi gõ tiếng Anh: trên Windows, gõ tắt chỉ bung khi gõ tiếng Việt."),
     }
+}
+
+/// What to say of a file that holds nothing to add.
+pub fn nothing_in(name: &str, file: &Parsed) -> String {
+    if file.english == 0 && (!file.evkey || file.skipped.is_empty()) {
+        return format!(
+            "Không thấy gõ tắt nào trong “{name}”. Mỗi dòng cần chữ tắt, dấu hai chấm rồi chữ thay, ví dụ hn:Hà Nội."
+        );
+    }
+    let mut said = format!("Không thêm gõ tắt nào từ “{name}”.");
+    if !file.skipped.is_empty() {
+        said += &format!(" Bỏ qua dòng không dùng được: {}.", some(&file.skipped));
+    }
+    said + &english_only(file.english)
 }
 
 /// What to say of a file that was read: its name, what came of it, the lines it had nothing on and how
@@ -339,6 +355,9 @@ mod tests {
         assert_eq!(pairs(&found), ">==≥|web=https://a.b/c||d|ko=không");
         // A text of two lines, and a line of another kind of file.
         assert_eq!(skipped, [4, 6]);
+        let none = parse_file(&format!("{head}sig||một\u{fffe}hai\r\n"));
+        assert_eq!(nothing_in("e.txt", &none), "Không thêm gõ tắt nào từ “e.txt”. Bỏ qua dòng không dùng được: 2.");
+        assert!(nothing_in("e.txt", &parse_file("hello\n")).contains("hn:Hà Nội"));
     }
 
     #[test]
