@@ -435,8 +435,8 @@ struct Inner {
     /// The field that showed more than the text last committed: read empty,
     /// it was cleared. Chromium's may show that text for a moment.
     shows_text: Option<usize>,
-    /// A letter stood after the caret where the word being composed, or the last one, began.
-    letter_after: bool,
+    /// The letter after the caret where the word being composed, or the last one, began.
+    letter_after: Option<char>,
     /// Whether a field is for a password or a PIN, see `password_here`.
     password: Option<(usize, bool)>,
     /// The V button in the taskbar.
@@ -646,7 +646,7 @@ impl TextService {
                 keyboard_off: false,
                 private: None,
                 shows_text: None,
-                letter_after: false,
+                letter_after: None,
                 password: None,
                 button: None,
                 carry: None,
@@ -5141,7 +5141,7 @@ impl TextService_Impl {
                             inner.word.moved();
                         }
                     }
-                    let letter_after = edit::char_after(&sel, ec)?.is_some_and(is_word_char);
+                    let letter_after = edit::char_after(&sel, ec)?.filter(|c| is_word_char(*c));
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
                     let mode = this.inner.borrow().mode;
@@ -5909,7 +5909,7 @@ impl TextService_Impl {
             inner.retone_plan = None;
             inner.private = None;
             inner.shows_text = None;
-            inner.letter_after = false;
+            inner.letter_after = None;
             inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
@@ -6198,7 +6198,7 @@ fn composition_joins_letters(ec: u32, comp: &ITfComposition, prefix: &str) -> Re
     Ok(rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
 }
 
-fn word_to_recompose(ec: u32, sel: &ITfRange, letter_after: bool, inner: &Inner) -> Result<Option<String>> {
+fn word_to_recompose(ec: u32, sel: &ITfRange, letter_after: Option<char>, inner: &Inner) -> Result<Option<String>> {
     if !edit::is_empty(sel, ec)? {
         config::detail("composition: selection not empty, no word picked up");
         return Ok(None);
@@ -6208,9 +6208,9 @@ fn word_to_recompose(ec: u32, sel: &ITfRange, letter_after: bool, inner: &Inner)
         return Ok(None);
     };
     // VS Code may still report a letter it has just replaced after the caret:
-    // a word taken up again ends at the caret when none stood there as it began.
-    let ends_here = !inner.letter_after && trailing_word(&text).is_some_and(|w| inner.word.has_reopened(w));
-    if letter_after && !ends_here {
+    // a word taken up again ends at the caret unless that letter stood there as it began.
+    let ends_here = inner.letter_after != letter_after && trailing_word(&text).is_some_and(|w| inner.word.has_reopened(w));
+    if letter_after.is_some() && !ends_here {
         config::detail("composition: letter after the caret, no word picked up");
         return Ok(None);
     }
