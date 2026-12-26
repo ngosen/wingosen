@@ -1,8 +1,124 @@
 //! The UniKey style's own Vietnamese and English: Windows keeps one keyboard, and Ngó Sen passes
 //! every key while the mode is English.
 
+use crate::MAX_TAP_MS;
+
 /// The SwitchTapTaken setting while ngosen-tray holds Ctrl+Shift, turned off in Windows.
 pub const CTRL_SHIFT_TAKEN: &str = "ctrl-shift";
+const ALT_SHIFT_TAKEN: &str = "alt-shift";
+
+/// Windows' value for no key.
+pub const NO_KEY: &str = "3";
+
+/// A key of Windows that ngosen-tray takes over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchKey {
+    CtrlShift,
+    AltShift,
+}
+
+impl SwitchKey {
+    /// As SwitchTapTaken keeps it.
+    pub fn saved(self) -> &'static str {
+        match self {
+            SwitchKey::CtrlShift => CTRL_SHIFT_TAKEN,
+            SwitchKey::AltShift => ALT_SHIFT_TAKEN,
+        }
+    }
+
+    /// As Windows keeps it under Keyboard Layout\Toggle.
+    pub fn windows(self) -> &'static str {
+        match self {
+            SwitchKey::AltShift => "1",
+            SwitchKey::CtrlShift => "2",
+        }
+    }
+}
+
+/// The key the user chose, from Windows' value and SwitchTapTaken. While Windows has a key, that one
+/// was chosen since, and what was taken before no longer counts.
+pub fn users_key(windows: &str, taken: Option<&str>) -> Option<SwitchKey> {
+    let all = [SwitchKey::CtrlShift, SwitchKey::AltShift];
+    if windows == NO_KEY {
+        all.into_iter().find(|k| taken == Some(k.saved()))
+    } else {
+        all.into_iter().find(|k| k.windows() == windows)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Ctrl,
+    Alt,
+    Shift,
+}
+
+/// Recognizes a tap of a `SwitchKey` from every key pressed in the session.
+#[derive(Debug)]
+pub struct SwitchTap {
+    key: SwitchKey,
+    held: [bool; 3],
+    /// Both keys were down at once.
+    both: bool,
+    spoiled: bool,
+    started_ms: u64,
+}
+
+impl SwitchTap {
+    pub fn new(key: SwitchKey) -> Self {
+        Self { key, held: [false; 3], both: false, spoiled: false, started_ms: 0 }
+    }
+
+    /// The two keys are held and nothing else was pressed yet.
+    pub fn armed(&self) -> bool {
+        self.both && !self.spoiled
+    }
+
+    /// Lets go of keys that Windows says are up: a release over an administrator's window is not
+    /// seen here.
+    pub fn check(&mut self, down: impl Fn(Held) -> bool) {
+        for key in [Held::Ctrl, Held::Alt, Held::Shift] {
+            self.held[key as usize] &= down(key);
+        }
+    }
+
+    pub fn down(&mut self, key: Held, now_ms: u64) {
+        if self.held == [false; 3] {
+            self.both = false;
+            self.spoiled = false;
+            self.started_ms = now_ms;
+        }
+        self.held[key as usize] = true;
+        let first = if self.key == SwitchKey::CtrlShift { Held::Ctrl } else { Held::Alt };
+        if key != first && key != Held::Shift {
+            self.spoiled = true;
+        }
+        self.both |= self.held[first as usize] && self.held[Held::Shift as usize];
+    }
+
+    /// Another key, or a mouse click.
+    pub fn other(&mut self) {
+        self.spoiled = true;
+    }
+
+    /// Whether this release completes a tap.
+    pub fn up(&mut self, key: Held, now_ms: u64) -> bool {
+        if !std::mem::take(&mut self.held[key as usize]) || self.held != [false; 3] {
+            return false;
+        }
+        std::mem::take(&mut self.both) && !self.spoiled && now_ms.saturating_sub(self.started_ms) <= MAX_TAP_MS
+    }
+}
+
+/// How long a window must have been in front for its report to tell of a switch made in it: one that
+/// just came forward catches up with the session's keyboard and reports too.
+const IN_FRONT_MS: u64 = 500;
+
+/// Whether an app's report that Ngó Sen is on means the user came back to it with Win+Space, which
+/// asks for Vietnamese: from another keyboard, in the window in front.
+pub fn back_from_other_keyboard(was_on: Option<bool>, on: bool, in_front_ms: u64, own_switch: bool) -> bool {
+    on && was_on == Some(false) && in_front_ms >= IN_FRONT_MS && !own_switch
+}
 
 /// What the input method knows when Ctrl+Shift was tapped in an app.
 #[derive(Clone, Copy, Debug, Default)]
@@ -38,7 +154,69 @@ pub fn tap_goes(t: Tapped) -> TapGoes {
 
 #[cfg(test)]
 mod tests {
+    use super::Held::{Alt, Ctrl, Shift};
     use super::*;
+
+    fn tap(key: SwitchKey, steps: &[(&str, Held, u64)]) -> bool {
+        let mut t = SwitchTap::new(key);
+        let mut done = false;
+        for &(what, key, ms) in steps {
+            match what {
+                "down" => t.down(key, ms),
+                "up" => done |= t.up(key, ms),
+                _ => t.other(),
+            }
+        }
+        done
+    }
+
+    #[test]
+    fn either_key_may_go_first() {
+        for (a, b) in [(Ctrl, Shift), (Shift, Ctrl)] {
+            assert!(tap(SwitchKey::CtrlShift, &[("down", a, 0), ("down", b, 20), ("up", a, 60), ("up", b, 80)]));
+        }
+        assert!(tap(SwitchKey::AltShift, &[("down", Alt, 0), ("down", Shift, 20), ("up", Shift, 60), ("up", Alt, 80)]));
+    }
+
+    #[test]
+    fn a_shortcut_a_click_or_a_long_hold_is_no_tap() {
+        let down = [("down", Ctrl, 0), ("down", Shift, 20)];
+        assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("other", Ctrl, 30), ("up", Shift, 60), ("up", Ctrl, 80)]].concat()));
+        assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("down", Alt, 30), ("up", Alt, 40), ("up", Shift, 60), ("up", Ctrl, 80)]].concat()));
+        assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("up", Shift, 60), ("up", Ctrl, MAX_TAP_MS + 1)]].concat()));
+        assert!(!tap(SwitchKey::AltShift, &[&down[..], &[("up", Shift, 60), ("up", Ctrl, 80)]].concat()));
+        assert!(!tap(SwitchKey::CtrlShift, &[("down", Ctrl, 0), ("up", Ctrl, 60), ("down", Shift, 70), ("up", Shift, 90)]));
+    }
+
+    #[test]
+    fn a_release_that_was_not_seen_does_not_stick() {
+        let mut t = SwitchTap::new(SwitchKey::CtrlShift);
+        t.down(Alt, 0);
+        t.check(|_| false);
+        t.down(Ctrl, 5000);
+        t.check(|k| k == Ctrl);
+        t.down(Shift, 5020);
+        assert!(!t.up(Shift, 5060));
+        assert!(t.up(Ctrl, 5080));
+    }
+
+    #[test]
+    fn the_users_key_is_windows_own_unless_it_was_taken() {
+        assert_eq!(users_key("2", None), Some(SwitchKey::CtrlShift));
+        assert_eq!(users_key("3", Some("alt-shift")), Some(SwitchKey::AltShift));
+        assert_eq!(users_key("3", None), None);
+        assert_eq!(users_key("1", Some("ctrl-shift")), Some(SwitchKey::AltShift));
+        assert_eq!(users_key("4", Some("ctrl-shift")), None);
+    }
+
+    #[test]
+    fn win_space_back_to_ngosen_asks_for_vietnamese() {
+        assert!(back_from_other_keyboard(Some(false), true, 2000, false));
+        // An app just opened, one just brought forward, and this program's own switch.
+        assert!(!back_from_other_keyboard(None, true, 2000, false));
+        assert!(!back_from_other_keyboard(Some(false), true, 100, false));
+        assert!(!back_from_other_keyboard(Some(false), true, 2000, true));
+    }
 
     #[test]
     fn an_app_the_program_can_hear_says_nothing() {

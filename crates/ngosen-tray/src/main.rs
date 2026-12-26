@@ -20,6 +20,10 @@ mod fetch;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
+mod keywatch;
+#[cfg(windows)]
+mod mode;
+#[cfg(windows)]
 mod notice;
 #[cfg(windows)]
 mod profiles;

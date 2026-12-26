@@ -19,6 +19,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use wingosen_typing::hotkey::Hotkey;
+use wingosen_typing::own_mode::{self, NO_KEY};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, HKL, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
     UnregisterHotKey,
@@ -34,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     RemovePropW, SetForegroundWindow, SetPropW, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_INPUT,
     WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
     ChangeWindowMessageFilterEx, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -44,7 +45,7 @@ use crate::icons::{Icons, Look};
 use crate::state::{self, Clicks, Corner, ListNews, Lock, Selected, Switches, Threads};
 use crate::update::{self, Version};
 use crate::rivals::Why;
-use crate::{fetch, methods, notice, profiles, rivals, savelog, sys};
+use crate::{fetch, keywatch, methods, mode, notice, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -71,6 +72,17 @@ const MSG_SET_TYPING: u32 = WM_APP + 0x105;
 /// From the DLL: another program just rewrote a word typed in the thread in
 /// wParam. Must match wingosen-tsf's tray.rs.
 const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
+/// From the DLL: Ctrl+Shift was tapped in an app run as administrator, whose keys Windows hides from
+/// this program. Must match wingosen-tsf's tray.rs, as the next two.
+const MSG_APP_SWITCH_TAP: u32 = WM_APP + 0x107;
+/// From the DLL: the thread in wParam follows the UniKey style's mode.
+const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
+/// Set on this window while it wants `MSG_APP_SWITCH_TAP`.
+const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
+/// The switch key taken from Windows while this program runs (`own_mode::SwitchKey::saved`).
+const TAKEN: PCWSTR = w!("SwitchTapTaken");
+/// 1 while the UniKey style types English, for the next start.
+const ENGLISH: PCWSTR = w!("OwnModeEnglish");
 /// Saves asked for closer together than this are dropped: the message may
 /// come from any app, and each save writes a file.
 const SAVE_GAP: Duration = Duration::from_secs(3);
@@ -233,6 +245,16 @@ struct App {
     removed: bool,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
+    /// The UniKey style's own mode is English; the keyboard says nothing of it.
+    english: bool,
+    /// Whether the keyboard typed with is Ngo Sen, whatever the mode; `on` in the Windows style.
+    ours: bool,
+    /// Listens for the switch key taken from Windows, in the UniKey style.
+    keys: Option<keywatch::KeyWatch>,
+    /// Since when `last_app` is in front.
+    front_since: Instant,
+    /// When this program last asked for Ngo Sen's keyboard.
+    asked_ours: Option<Instant>,
     /// The last window typed in, outside the taskbar and this program: a
     /// click on the icon makes the taskbar the foreground window.
     last_app: HWND,
@@ -384,6 +406,8 @@ pub fn main() {
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_OVERWRITTEN, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_APP_SWITCH_TAP, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_FOLLOWS_MODE, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
         // Told of a sign-out before the apps: as they close, windows left in
         // another keyboard come to the front and are read instead of the
@@ -402,6 +426,11 @@ pub fn main() {
             shown: None,
             removed: sys::ngosen_listed() == Some(false),
             home,
+            english: false,
+            ours: false,
+            keys: None,
+            front_since: Instant::now(),
+            asked_ours: None,
             last_app: HWND::default(),
             fg_pid: 0,
             switched_in_shell: None,
@@ -472,6 +501,7 @@ pub fn main() {
         app.add_icon();
         app.watch_lock();
         app.follow_hotkey();
+        app.enter_style();
         app.signed_in();
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
@@ -538,6 +568,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         MSG_ENDED => {
             with(|app| app.ended(wparam.0 as u32));
             LRESULT(0)
+        }
+        MSG_FOLLOWS_MODE => {
+            with(|app| app.threads.follows(wparam.0 as u32, process_of_thread(wparam.0 as u32)));
+            LRESULT(0)
+        }
+        MSG_APP_SWITCH_TAP => {
+            // Any app may post it: only while asked for.
+            if with(|app| app.keys.is_some()).unwrap_or(false) {
+                hotkey_pressed();
+            }
+            LRESULT(0)
+        }
+        WM_INPUT => {
+            let now = unsafe { GetTickCount64() };
+            if with(|app| app.keys.as_mut().is_some_and(|k| k.input(lparam, now))).unwrap_or(false) {
+                hotkey_pressed();
+            }
+            // Windows frees the input there.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         MSG_OVERWRITTEN => {
             with(|app| app.overwritten());
@@ -700,10 +749,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         // Vietnamese keyboard, which the layout does not tell.
                         // By the layout: the reports may be out of date.
                         let hkl = app.field().2;
-                        let off = !app.on
+                        let off = !app.ours
                             || (app.home == state::LANG_VI && hkl != 0 && (hkl & 0xFFFF) as u16 != state::LANG_VI);
                         if app.lock.settled() && off {
-                            let done = profiles::activate_ngosen(app.home);
+                            let done = app.keyboard_ours();
                             sys::log(&format!("tray: unlock settled without Ngo Sen, back to it: {done:?}"));
                         }
                     });
@@ -767,6 +816,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.show(true);
                 app.follow_corner();
                 app.follow_hotkey();
+                app.follow_switch_key();
             });
             LRESULT(0)
         }
@@ -800,6 +850,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY => {
             with(|app| {
+                app.leave_style();
                 app.end_notice();
                 app.remove_icon();
             });
@@ -989,13 +1040,117 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
+        !self.english && self.on_ours(report, hkl)
+    }
+
+    /// Whether a field with this report and layout is on Ngo Sen, whatever the mode. Under English
+    /// the layout does not tell: an app that has not reported yet is on the session's keyboard.
+    fn on_ours(&self, report: Option<state::Report>, hkl: u32) -> bool {
+        if self.home != state::LANG_VI && report.is_none() {
+            return !self.removed && (hkl & 0xFFFF) as u16 == self.home && self.ours;
+        }
         types_ngosen(report, hkl, !self.removed, self.home)
+    }
+
+    /// As `typing_on_in`, whatever the mode.
+    fn ours_in(&self, window: HWND) -> bool {
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| self.on_ours(self.threads.latest(tid, pid), hkl))
+    }
+
+    /// Switches the session to Ngo Sen.
+    fn keyboard_ours(&mut self) -> windows_core::Result<()> {
+        self.asked_ours = Some(Instant::now());
+        let done = profiles::activate_ngosen(self.home);
+        self.ours |= done.is_ok();
+        done
+    }
+
+    /// The UniKey style begins: the mode as it was left, on Ngo Sen's keyboard. Nothing to do in
+    /// the Windows style.
+    fn enter_style(&mut self) {
+        self.follow_switch_key();
+        if self.home == state::LANG_VI || self.removed {
+            return;
+        }
+        self.english = sys::dword(ENGLISH) == Some(1);
+        let told = mode::set_english(self.english);
+        // At sign-in `signed_in` does it, once the desktop is up.
+        let done = (std::env::args().nth(1).as_deref() != Some(SIGN_IN)).then(|| self.keyboard_ours());
+        sys::log(&format!("tray: own mode, English {}, told {told:?}, keyboard {done:?}", self.english));
+    }
+
+    /// The UniKey style ends, or this program does: Windows has its key back, and Ngo Sen types
+    /// Vietnamese wherever it is chosen.
+    fn leave_style(&mut self) {
+        self.give_key_back();
+        if std::mem::take(&mut self.english) {
+            let told = mode::set_english(false);
+            sys::log(&format!("tray: own mode left, told {told:?}"));
+        }
+    }
+
+    /// In the UniKey style, takes over the key that Windows switches keyboards with, so that it
+    /// switches the mode instead.
+    fn follow_switch_key(&mut self) {
+        let windows = sys::windows_layout_key();
+        let taken = sys::string(TAKEN);
+        let key = own_mode::users_key(&windows, taken.as_deref());
+        let Some(key) = key.filter(|_| self.home != state::LANG_VI && !self.removed) else {
+            self.give_key_back();
+            return;
+        };
+        if self.keys.as_ref().is_none_or(|k| k.key() != key) {
+            self.keys = None;
+            self.keys = keywatch::KeyWatch::start(self.hwnd, key);
+            sys::log(&format!("tray: listening for {key:?}: {}", self.keys.is_some()));
+            if self.keys.is_none() {
+                self.give_key_back();
+                return;
+            }
+        }
+        if windows != NO_KEY {
+            // First, so that the key is never lost: Windows' own value goes away next.
+            sys::set_string(TAKEN, key.saved());
+            if sys::string(TAKEN).as_deref() != Some(key.saved()) || !sys::set_windows_layout_key(NO_KEY) {
+                sys::log("tray: the switch key could not be taken from Windows");
+                self.keys = None;
+                sys::set_string(TAKEN, "");
+                return;
+            }
+        }
+        if !sys::elevated() {
+            let _ = unsafe { SetPropW(self.hwnd, ASKS_FOR_TAPS, Some(HANDLE(1 as *mut _))) };
+        }
+    }
+
+    fn give_key_back(&mut self) {
+        self.keys = None;
+        let _ = unsafe { RemovePropW(self.hwnd, ASKS_FOR_TAPS) };
+        let Some(taken) = sys::string(TAKEN).filter(|t| !t.is_empty()) else { return };
+        let windows = sys::windows_layout_key();
+        if windows == NO_KEY
+            && let Some(key) = own_mode::users_key(&windows, Some(&taken))
+        {
+            let done = sys::set_windows_layout_key(key.windows());
+            sys::log(&format!("tray: {key:?} given back to Windows: {done}"));
+            if !done {
+                return;
+            }
+        }
+        sys::set_string(TAKEN, "");
+    }
+
+    fn set_english(&mut self, english: bool) -> windows_core::Result<()> {
+        mode::set_english(english)?;
+        self.english = english;
+        sys::set_dword(ENGLISH, english as u32);
+        Ok(())
     }
 
     /// As `typing_on`, for a window that may no longer be in front. A window
     /// that closed types nothing.
     fn typing_on_in(&self, window: HWND) -> bool {
-        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl, !self.removed, self.home))
+        !self.english && self.ours_in(window)
     }
 
     /// The thread, process and layout of a window's field.
@@ -1041,7 +1196,9 @@ impl App {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
-        let on = state::shows_on(report, hkl, !self.removed, self.home);
+        let seen = state::shows_on(report, hkl, !self.removed, self.home);
+        self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
+        let on = self.ours && !self.english;
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
@@ -1061,16 +1218,16 @@ impl App {
         if self.removed {
             return;
         }
-        let settled = on && (self.home != state::LANG_VI || (hkl & 0xFFFF) as u16 == state::LANG_VI);
+        let settled = seen && (self.home != state::LANG_VI || (hkl & 0xFFFF) as u16 == state::LANG_VI);
         if self.sign_in.seen(tid != 0, settled) {
             self.lock.settled();
         }
         // Not before a window is there: switched while Windows still brings the
         // desktop up, the session went back to English (Windows 11, 2026-12-24).
-        if tid != 0 && hkl != 0 && self.lock.give_back(on, hkl, self.home) {
+        if tid != 0 && hkl != 0 && self.lock.give_back(seen, hkl, self.home) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
-            let done = profiles::activate_ngosen(self.home);
+            let done = self.keyboard_ours();
             if done.is_err() {
                 self.lock.not_given();
             }
@@ -1079,7 +1236,7 @@ impl App {
         }
         // Under English the plain Vietnamese entry is not Ngo Sen's neighbour.
         if self.home != state::LANG_VI || !state::on_plain_vietnamese(known, hkl) {
-            self.on_before_plain = on;
+            self.on_before_plain = seen;
         } else if !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
         }
@@ -1226,6 +1383,9 @@ impl App {
         if pid == std::process::id() || self.lock.locked() || lock_app(pid) {
             return;
         }
+        if hwnd != self.last_app {
+            self.front_since = Instant::now();
+        }
         self.last_app = hwnd;
         if !shell_window(hwnd) {
             self.switched_in_shell = None;
@@ -1257,6 +1417,7 @@ impl App {
         if pid == std::process::id() {
             return;
         }
+        let was_on = self.threads.latest(tid, pid).map(|r| r.on);
         self.threads.set(tid, pid, on);
         // When it was sent: starting the settings window can hold this program
         // up for longer than an app takes to go back.
@@ -1270,10 +1431,19 @@ impl App {
             // Back in an app, also when Windows did not tell so.
             self.switched_in_shell = None;
         } else if in_shell
-            && state::switched_in_shell(self.keyboard_in(front).is_some_and(|(t, ..)| t == tid), on, self.on)
+            && state::switched_in_shell(self.keyboard_in(front).is_some_and(|(t, ..)| t == tid), on && !self.english, self.on)
             && sys::one_keyboard_for_all()
         {
             self.switched_in_shell = Some(front);
+        }
+        let own_switch = self.asked_ours.is_some_and(|at| at.elapsed() < GIVEN_WAIT);
+        if self.english
+            && pid == self.fg_pid
+            && !in_shell
+            && own_mode::back_from_other_keyboard(was_on, on, self.front_since.elapsed().as_millis() as u64, own_switch)
+        {
+            let told = self.set_english(false);
+            sys::log(&format!("tray: back from another keyboard, Vietnamese: {told:?}"));
         }
         if pid == self.fg_pid || self.shell_switched().is_some_and(|w| self.keyboard_in(w).is_some_and(|(t, ..)| t == tid)) {
             self.tried = false;
@@ -1303,7 +1473,7 @@ impl App {
     /// the same for both keyboards under English.
     fn switch_again(&mut self, on: bool, layout: Option<u32>) {
         let done = if on {
-            profiles::activate_ngosen(self.home).map(|_| None)
+            self.keyboard_ours().map(|_| None)
         } else {
             profiles::activate_other(layout, self.home)
         };
@@ -1351,6 +1521,10 @@ impl App {
         // app has closed, which would read the lock screen's keyboard.
         if unsafe { IsWindow(Some(self.last_app)) }.as_bool() || self.shell_switched().is_some() {
             self.show(false);
+        }
+        if self.home != state::LANG_VI {
+            // The mode is kept by itself: only the keyboard may be lost.
+            return self.lock.left_on(self.ours);
         }
         // A double-click still waiting: the keyboard before it is the user's.
         let on = self.back.and_then(|(before, _)| before).map_or(self.on, |b| b.on);
@@ -1407,6 +1581,8 @@ impl App {
         // An app may have refused, or this is the only message sent.
         let on = self.ending.take().unwrap_or_else(|| self.users_state());
         if ends {
+            // The next sign-in may come without this program.
+            self.give_key_back();
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
             sys::log(&format!("tray: session ends, Ngo Sen on {on}"));
         }
@@ -1460,7 +1636,9 @@ impl App {
         if home != self.home {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
+            self.leave_style();
             self.home = home;
+            self.enter_style();
             self.follow_hidden();
             self.shown = None;
             self.show(true);
@@ -1472,6 +1650,7 @@ impl App {
             self.removed = removed;
             self.shown = None;
             self.tried = false;
+            self.follow_switch_key();
             self.show(true);
         }
         match news {
@@ -1896,6 +2075,56 @@ fn double_click(before: Option<Before>) {
 /// (the usual other keyboard when None). False when there was nothing to
 /// switch to or Windows refused.
 fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
+    if with(|app| app.home != state::LANG_VI).unwrap_or(false) { switch_mode(last, to_ngosen) } else { switch_keyboard(last, to_ngosen, layout) }
+}
+
+/// The UniKey style: Ngo Sen stays the keyboard and types English itself.
+fn switch_mode(last: HWND, vietnamese: bool) -> bool {
+    let told = with(|app| {
+        app.lock.settled();
+        app.sign_in = Default::default();
+        app.asked = None;
+        app.held = Default::default();
+        app.back = None;
+        app.switched_in_shell = None;
+        // The mode is known at once; only a switch of the keyboard takes an app time.
+        app.given = None;
+        app.set_english(!vietnamese)
+    });
+    let Some(Ok(())) = told else {
+        sys::log(&format!("tray: own mode not switched: {told:?}"));
+        return false;
+    };
+    // An app that did not reopen since an update does not know the mode.
+    let deaf = !vietnamese
+        && with(|app| app.keyboard_in(last).is_some_and(|(tid, pid, _)| app.threads.deaf(tid, pid))).unwrap_or(false);
+    if deaf {
+        return switch_keyboard(last, false, None);
+    }
+    give_focus(last);
+    with(|app| {
+        // From another keyboard, Vietnamese brings Ngo Sen back too.
+        let back = vietnamese.then(|| app.keyboard_ours());
+        sys::log(&format!("tray: own mode, Vietnamese {vietnamese}, keyboard {back:?}"));
+        if vietnamese {
+            app.asked_at = unsafe { GetTickCount64() };
+            app.given = Some((Instant::now(), None));
+        }
+        app.tried = true;
+        app.on = vietnamese;
+        app.set_icon(vietnamese);
+        app.tell_settings(0);
+        let switch = app.switches.news(vietnamese);
+        if switch {
+            // No app reports a switch of the mode.
+            unsafe { SetTimer(Some(app.hwnd), TIMER_SETTLED, SETTLE_MS, None) };
+        }
+    });
+    sys::trim_memory();
+    true
+}
+
+fn switch_keyboard(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     let on = !to_ngosen;
     // The user's own switch: an unlock no longer takes it back.
     let in_shell = with(|app| {
@@ -1953,6 +2182,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             // The app confirms once it has the focus again.
             app.tried = true;
             app.on = !on;
+            app.ours = !on;
             app.set_icon(!on);
             app.tell_settings(0);
         });
@@ -1971,7 +2201,9 @@ fn exit() {
         app.lock.settled();
         app.sign_in = Default::default();
         app.back = None;
-        (app.hwnd, app.typing_on(), app.last_app)
+        // The UniKey style leaves Ngo Sen's keyboard too: without this program it types Vietnamese.
+        let on = if app.home == state::LANG_VI { app.typing_on() } else { app.ours };
+        (app.hwnd, on, app.last_app)
     }) else {
         return;
     };
@@ -1979,7 +2211,7 @@ fn exit() {
     if !on {
         give_focus(last);
     }
-    if !on || switch_to(last, false, None) {
+    if !on || switch_keyboard(last, false, None) {
         // Not before the app in front types English (TIMER_EXIT).
         with(|app| {
             app.exiting = Some((last, Instant::now()));
@@ -2014,7 +2246,12 @@ fn exit_when_off(hwnd: HWND) {
     let Some(Some((on, late, steady))) = with(|app| {
         let (window, since) = app.exiting?;
         // That app, and the one the user may have gone to meanwhile.
-        let on = app.typing_on_in(window) || app.typing_on();
+        let on = if app.home == state::LANG_VI {
+            app.typing_on_in(window) || app.typing_on()
+        } else {
+            app.show(false);
+            app.ours_in(window) || app.ours
+        };
         app.off_since = if on { None } else { app.off_since.or(Some(Instant::now())) };
         let steady = app.off_since.is_some_and(|t| t.elapsed() >= EXIT_STEADY);
         Some((on, since.elapsed() >= EXIT_WAIT, steady))

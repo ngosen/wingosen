@@ -24,6 +24,8 @@ pub struct Report {
 pub struct Threads {
     map: HashMap<u32, Entry>,
     seq: u64,
+    /// Threads whose input method follows the UniKey style's mode, and their processes.
+    follow: HashMap<u32, u32>,
 }
 
 struct Entry {
@@ -36,6 +38,16 @@ impl Threads {
     pub fn set(&mut self, tid: u32, pid: u32, on: bool) {
         self.seq += 1;
         self.map.insert(tid, Entry { pid, on, seq: self.seq });
+    }
+
+    pub fn follows(&mut self, tid: u32, pid: u32) {
+        self.follow.insert(tid, pid);
+    }
+
+    /// Whether an app still runs an input method from before the mode, loaded before an update: it
+    /// goes on typing Vietnamese whatever the mode says.
+    pub fn deaf(&self, tid: u32, pid: u32) -> bool {
+        self.latest(tid, pid).is_some_and(|r| r.on) && !self.follow.values().any(|&p| p == pid)
     }
 
     /// Ngo Sen's state in the app typed in: the latest report from any of its
@@ -79,6 +91,7 @@ impl Threads {
     /// thread ends.
     pub fn retain(&mut self, mut alive: impl FnMut(u32) -> bool) {
         self.map.retain(|&tid, _| alive(tid));
+        self.follow.retain(|&tid, _| alive(tid));
     }
 }
 
