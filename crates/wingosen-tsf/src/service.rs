@@ -4279,15 +4279,21 @@ impl TextService_Impl {
         }
     }
 
-    /// In English, a key that would overtake Vietnamese ones an app that was busy has yet to take.
-    fn english_queued(&self, ctx: Option<&ITfContext>, vk: usize) -> Option<Queued> {
-        if !self.has_queue(ctx?) || modifier_down() {
-            return None;
+    /// In English every key is left to the app, but for one that would overtake Vietnamese ones the
+    /// app has yet to take.
+    fn english_plan(&self, ctx: Option<&ITfContext>, vk: usize) -> Plan {
+        // Shift+Space may be an editor command, as at a word end.
+        if vk == 0x20 && key_down(VK_SHIFT.0) {
+            return Plan::Pass;
+        }
+        let behind = self.keep_behind(vk, Plan::Pass);
+        if behind != Plan::Pass || modifier_down() || !ctx.is_some_and(|ctx| self.has_queue(ctx)) {
+            return behind;
         }
         if vk == VK_BACK.0 as usize {
-            return Some(Queued::Back);
+            return Plan::Queue(Queued::Back);
         }
-        typed_char(vk).map(Queued::English)
+        typed_char(vk).map_or(Plan::Pass, |c| Plan::Queue(Queued::English(c)))
     }
 
     fn has_queue(&self, ctx: &ITfContext) -> bool {
@@ -6552,7 +6558,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if self.inner.borrow().english {
                 self.tap_down(wparam.0);
-                return Ok(self.english_queued(pic.as_ref(), wparam.0).is_some().into());
+                return Ok((self.english_plan(pic.as_ref(), wparam.0) != Plan::Pass).into());
             }
             self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
@@ -6591,8 +6597,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.inner.borrow().english {
                 // Ctrl and Shift come here without OnTestKeyDown.
                 self.tap_down(wparam.0);
-                let sent = match (pic.as_ref(), self.english_queued(pic.as_ref(), wparam.0)) {
-                    (Some(ctx), Some(key)) => self.queue_key(ctx, key),
+                let sent = match (pic.as_ref(), self.english_plan(pic.as_ref(), wparam.0)) {
+                    (Some(ctx), Plan::Queue(key)) => self.queue_key(ctx, key),
+                    (_, Plan::Behind(c)) => self.queue_keys(0, &c.to_string()),
                     _ => false,
                 };
                 return Ok(sent.into());
