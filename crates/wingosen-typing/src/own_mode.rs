@@ -152,6 +152,9 @@ pub struct Tapped {
     pub sandboxed: bool,
     /// Windows' own Ctrl+Shift is off, held by the program.
     pub taken: bool,
+    /// No plain keyboard is on in the same language, and Ctrl+Shift does not switch languages: Windows does
+    /// nothing with it.
+    pub alone: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +162,7 @@ pub enum TapGoes {
     /// The program sees the tap itself, or Windows switches.
     Nowhere,
     ToTray,
-    /// The program ended without giving the key back: the mode is switched from here.
+    /// The program is gone and Windows does not switch: the mode is switched from here.
     ToMode,
 }
 
@@ -167,7 +170,7 @@ pub fn tap_goes(t: Tapped) -> TapGoes {
     if t.tray {
         return if t.tray_asks && t.elevated { TapGoes::ToTray } else { TapGoes::Nowhere };
     }
-    if t.taken && !t.sandboxed { TapGoes::ToMode } else { TapGoes::Nowhere }
+    if (t.taken || t.alone) && !t.sandboxed { TapGoes::ToMode } else { TapGoes::Nowhere }
 }
 
 #[cfg(test)]
@@ -276,6 +279,14 @@ mod tests {
     fn without_the_program_windows_keeps_its_key() {
         assert_eq!(tap_goes(Tapped::default()), TapGoes::Nowhere);
         assert_eq!(tap_goes(Tapped { elevated: true, ..Default::default() }), TapGoes::Nowhere);
+    }
+
+    #[test]
+    fn alone_the_app_switches_without_the_program() {
+        let t = Tapped { alone: true, ..Default::default() };
+        assert_eq!(tap_goes(t), TapGoes::ToMode);
+        assert_eq!(tap_goes(Tapped { tray: true, ..t }), TapGoes::Nowhere);
+        assert_eq!(tap_goes(Tapped { sandboxed: true, ..t }), TapGoes::Nowhere);
     }
 
     #[test]

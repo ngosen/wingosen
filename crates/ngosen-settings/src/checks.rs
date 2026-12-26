@@ -41,7 +41,7 @@ pub fn all() -> Vec<Check> {
     let works = registered.ok && listed.ok;
     let mut all = vec![registered, listed, switch_key(), tray(), app_containers(), Check::other_apps(&typing_apps())];
     // Under English, a Vietnamese keyboard of Windows is another language and not in the way.
-    if switching::style(&languages()) != Some(Style::English) {
+    if !switching::style(&languages()).is_some_and(Style::own_mode) {
         let at = all.len() - 1;
         all.insert(at, no_other_keyboard(works));
     }
@@ -130,6 +130,9 @@ fn in_keyboard_list(installed: bool) -> Check {
     let listed = in_user_list();
     let on = if listed { profile_enabled() } else { Some(false) };
     let (detail, report) = match on {
+        Some(true) if switching::style(&languages()) == Some(Style::Alone) => {
+            ("Là bàn phím duy nhất cho tiếng Anh và tiếng Việt.", "in the keyboard list, alone")
+        }
         Some(true) => ("Chọn được bằng Win+Space hoặc ở thanh tác vụ.", "in the keyboard list"),
         Some(false) if !listed => (
             "Đã bị gỡ khỏi danh sách bàn phím của Windows, nên không chọn được. Mục Vietnamese của Windows chứa cả Ngó Sen: bỏ mục đó là mất Ngó Sen.",
@@ -170,9 +173,10 @@ fn switch_key() -> Check {
             let own = own.map(|k| k.label()).unwrap_or_default();
             if lost {
                 format!(
-                    "{own} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác ở trang Gõ chữ. Win+Space vẫn đổi được."
+                    "{own} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác ở trang Gõ chữ.{}",
+                    if style == Some(Style::Alone) { "" } else { " Win+Space vẫn đổi được." }
                 )
-            } else if style == Some(Style::English) {
+            } else if style.is_some_and(Style::own_mode) {
                 format!("Bấm {own} để đổi V / E khi biểu tượng Ngó Sen đang chạy.")
             } else {
                 format!(
@@ -180,6 +184,17 @@ fn switch_key() -> Check {
                 )
             }
         }
+        (Key::None, Some(Style::Alone)) => {
+            "Bấm biểu tượng V / E cạnh đồng hồ để đổi. Chọn thêm phím ở trang Gõ chữ.".to_string()
+        }
+        (key, Some(Style::Alone)) if sys::tray_window().is_null() => {
+            let other = match key {
+                Key::CtrlShift => "",
+                _ => " Phím đã chọn cần biểu tượng Ngó Sen đang chạy.",
+            };
+            format!("Bấm Ctrl+Shift để đổi V / E.{other}")
+        }
+        (key, Some(Style::Alone)) => format!("Bấm {} để đổi V / E.", key.name()),
         (Key::None, _) => "Chỉ Win+Space đổi giữa tiếng Anh và Ngó Sen. Chọn thêm phím ở trang Gõ chữ.".to_string(),
         // Without the tray program Windows has its key back, and moves between keyboards with it.
         (key, Some(Style::English)) if sys::tray_window().is_null() => {
@@ -191,12 +206,16 @@ fn switch_key() -> Check {
         (key, _) => format!("Bấm {} để đổi giữa tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name()),
     };
     // Windows 10 lists the plain keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
-    let detail = if style != Some(Style::English) && sys::windows10() {
+    let detail = if !style.is_some_and(Style::own_mode) && sys::windows10() {
         detail + " Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay."
     } else {
         detail
     };
-    let style = if style == Some(Style::English) { "keyboards of one language" } else { "languages" };
+    let style = match style {
+        Some(Style::Alone) => "the own mode, no other English keyboard",
+        Some(Style::English) => "keyboards of one language",
+        _ => "languages",
+    };
     Check::new("Phím đổi tiếng Anh và tiếng Việt", true, detail, format!("{} switches {style}", key.name()))
 }
 
@@ -337,7 +356,9 @@ const REMOVED_VIETNAMESE: i32 = 4;
 /// language first; a Vietnamese left empty goes, an English one gets its own keyboard back. English is
 /// the first of the user's languages the input method is registered under, or English (United States)
 /// added last, which the uninstaller takes away again. Back under Vietnamese is as ADD above. The list
-/// is read back: Windows 11 can drop an entry written with other changes. No double quotes.
+/// is read back: Windows 11 can drop an entry written with other changes. Alone, the plain
+/// keyboards of that English go off too and are saved for the way back and the uninstaller. Another
+/// English keeps its own: Windows puts one back into a language left with none. No double quotes.
 const SWITCH: &str = r"
 $ErrorActionPreference = 'Stop'
 $was = $null
@@ -345,12 +366,29 @@ $added = $false
 try {
     $suffix = '{suffix}'
     $to = '{to}'
+    $settings = 'HKCU:\Software\NgoSen'
     $saveKey = 'HKCU:\Software\NgoSen\WindowsInputMethods'
+    $plain = '^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{8}$'
+    $kept = @()
+    $want = @()
+    $off = @()
     $restored = $false
     $code = 0
     if ($to -ne 'keep') {
         $was = Get-WinUserLanguageList
         $list = Get-WinUserLanguageList
+        # The English keyboards taken off for Ngo Sen alone, back in their languages.
+        $kept = @((Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
+        $before = [string](Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglishDefault
+        foreach ($k in $kept) {
+            $tag, $t, $at = $k.Split('=')
+            $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
+            # A layout uninstalled since would not be taken.
+            if (-not $lang -or -not (Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $t.Split(':')[1]))) { continue }
+            # Where it was: the first one is the language's own.
+            if ($lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Insert([Math]::Min([int]$at, $lang.InputMethodTips.Count), $t) }
+            $want += $t
+        }
         foreach ($lang in @($list)) {
             $ours = @($lang.InputMethodTips | Where-Object { $_ -ilike ('*' + $suffix) })
             if ($ours.Count -eq 0) { continue }
@@ -378,7 +416,7 @@ try {
             foreach ($b in $back) { $lang.InputMethodTips.Add($b) }
             $restored = $true
         }
-        if ($to -eq 'en') {
+        if ($to -ne 'vi') {
             $id = $null
             $en = $null
             foreach ($lang in $list) {
@@ -394,7 +432,22 @@ try {
                 $added = $true
             }
             $tip = $id + $suffix
+            if ($to -eq 'en' -and @($en.InputMethodTips | Where-Object { $_ -match $plain }).Count -eq 0) {
+                # Another input method kept this language from getting one above.
+                $own = '0000' + $id
+                if (-not (Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $own))) { $own = '00000409' }
+                $en.InputMethodTips.Add($id + ':' + $own)
+            }
             $en.InputMethodTips.Add($tip)
+            if ($to -eq 'alone') {
+                $all = @($en.InputMethodTips)
+                foreach ($t in @($all | Where-Object { $_ -match $plain })) {
+                    [void]$en.InputMethodTips.Remove($t)
+                    $off += $en.LanguageTag + '=' + $t + '=' + [Array]::IndexOf($all, $t)
+                }
+                # Before the list changes, or they could be lost.
+                Set-ItemProperty $settings 'RemovedEnglish' ([string[]]$off) -Type MultiString
+            }
             Set-WinUserLanguageList $list -Force
         } else {
             $tip = '042A' + $suffix
@@ -427,12 +480,16 @@ try {
         }
         foreach ($try in 1..3) {
             $now = Get-WinUserLanguageList
-            if (@($now | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -ieq $tip }).Count -gt 0) { break }
+            $there = @($now | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -ieq $tip }).Count -gt 0
+            $left = @($now | Where-Object { $_.InputMethodTips -icontains $tip } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
+            $all = @($now | ForEach-Object { $_.InputMethodTips })
+            $lost = @($want | Where-Object { $all -inotcontains $_ })
+            if ($there -and $(if ($to -eq 'alone') { $left.Count -eq 0 } else { $lost.Count -eq 0 })) { break }
             if ($try -eq 3) { throw 'not kept' }
             Set-WinUserLanguageList $list -Force
         }
         $added = $false
-        if ($to -eq 'en') {
+        if ($to -ne 'vi') {
             # The US layout Ngo Sen typed on stays behind as the entry Vietnamese - US: as
             # Remove-LeftoverLayout and Hide-DummyLayout in installer/common.ps1.
             $layouts = 'HKCU:\Keyboard Layout'
@@ -466,6 +523,16 @@ try {
         if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
         $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
+        if ($to -eq 'alone') {
+            if ($default -and @($off -ilike ('*=' + $default + '=*')).Count -gt 0) {
+                Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
+                $gone = $true
+            }
+        } elseif ($before -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $before) {
+            # The default from before Ngo Sen was alone, unless the user picked one since.
+            Set-WinDefaultInputMethodOverride -InputTip $before
+            $default = ''
+        }
         if ($gone -or ($default -ilike ('*' + $suffix) -and $default -ine $tip)) { Set-WinDefaultInputMethodOverride -InputTip $tip }
     }
     $toggle = 'HKCU:\Keyboard Layout\Toggle'
@@ -484,18 +551,30 @@ try {
         if ($null -eq $old) { $old = '' }
         Set-ItemProperty $savedKey $name ([string]$old) -Type String
     }
-    Remove-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' -ErrorAction SilentlyContinue
+    # Written over, not removed first: the tray program watches it, and would give the key back.
+    if ('{taken}') { Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' '{taken}' -Type String }
+    else { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' -ErrorAction SilentlyContinue }
     Set-ItemProperty $toggle 'Language Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Layout Hotkey' '{layout}' -Type String
     # The installer leaves the keys alone from now on.
     if (-not (Test-Path 'HKCU:\Software\NgoSen')) { New-Item 'HKCU:\Software\NgoSen' -Force | Out-Null }
     Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchKeyChosen' 1 -Type DWord
+    # Last: a failure above puts the old list back, which still needs these.
+    if ($to -ne 'keep' -and $to -ne 'alone') { Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
     exit $code
 } catch {
     try { if ($was) { Set-WinUserLanguageList $was -Force } } catch {}
     # English that did not get into the list is not ours to remove later.
     if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
+    if ($off.Count -gt 0) {
+        Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue
+        # The list put back above still lacks the ones taken off before, and any Windows did not take.
+        $now = @(try { Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } } catch {})
+        $kept = @($kept) + @($off | Where-Object { $kept -inotcontains $_ -and $now -inotcontains $_.Split('=')[1] })
+        if ($kept.Count -gt 0) { Set-ItemProperty $settings 'RemovedEnglish' ([string[]]$kept) -Type MultiString }
+        if ($before) { Set-ItemProperty $settings 'RemovedEnglishDefault' $before -Type String }
+    }
     exit 1
 }";
 
@@ -505,9 +584,11 @@ pub fn set_switching(now: Style, to: Option<Style>, key: Key) -> bool {
     let style = to.unwrap_or(now);
     let (language, layout) = toggles();
     let (language, layout) = switching::values(style, key, &language, &layout);
+    let (layout, taken) = if style == Style::Alone { (own_mode::NO_KEY, key.taken()) } else { (layout, "") };
     let to = match to {
         Some(Style::Windows) => "vi",
         Some(Style::English) => "en",
+        Some(Style::Alone) => "alone",
         None => "keep",
     };
     let english = wingosen_typing::ENGLISH_PROFILE_LANGUAGES.map(|id| format!("{id:04X}")).join(" ");
@@ -516,7 +597,8 @@ pub fn set_switching(now: Style, to: Option<Style>, key: Key) -> bool {
         .replace("{to}", to)
         .replace("{english}", &english)
         .replace("{language}", language)
-        .replace("{layout}", layout);
+        .replace("{layout}", layout)
+        .replace("{taken}", taken);
     let code = run_script(&script);
     if code == Some(ADDED_VIETNAMESE) && stock_layout_loaded() {
         registry::create_volatile(SIGN_IN);

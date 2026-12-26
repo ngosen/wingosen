@@ -867,7 +867,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY => {
             with(|app| {
-                app.leave_style();
+                app.leave_style(true);
                 app.end_notice();
                 app.remove_icon();
             });
@@ -1098,6 +1098,11 @@ impl App {
             return;
         }
         self.english = sys::dword(ENGLISH) == Some(1);
+        // Alone, the input method went on switching while this program was away.
+        if starting && profiles::alone(self.home) {
+            self.english = mode::english().unwrap_or(self.english);
+            sys::set_dword(ENGLISH, self.english as u32);
+        }
         let told = mode::set_english(self.english);
         // At sign-in `signed_in` does it, once the desktop is up.
         let signing_in = starting && std::env::args().nth(1).as_deref() == Some(SIGN_IN);
@@ -1107,7 +1112,13 @@ impl App {
 
     /// The UniKey style ends, or this program does: Windows has its key back, and Ngo Sen types
     /// Vietnamese wherever it is chosen.
-    fn leave_style(&mut self) {
+    fn leave_style(&mut self, ending: bool) {
+        // Alone, the input method goes on switching in the apps: the mode stays, and so does the key,
+        // which Windows would otherwise swallow with nothing to switch to.
+        if ending && profiles::alone(self.home) {
+            self.keys = None;
+            return;
+        }
         self.give_key_back();
         if std::mem::take(&mut self.english) {
             let told = mode::set_english(false);
@@ -1129,6 +1140,11 @@ impl App {
         let taken = sys::string(TAKEN);
         let key = own_mode::users_key(&windows, taken.as_deref());
         let Some(key) = key.filter(|_| self.home != state::LANG_VI && !self.removed) else {
+            // The settings window just moved it under English and saved the key as taken: `list_changed`
+            // follows.
+            if !self.removed && home_language() != self.home {
+                return;
+            }
             self.give_key_back();
             return;
         };
@@ -1175,6 +1191,11 @@ impl App {
             }
         }
         sys::set_string(TAKEN, "");
+    }
+
+    /// Whether that window's app does not know the UniKey style's mode.
+    fn deaf_in(&self, window: HWND) -> bool {
+        self.keyboard_in(window).is_some_and(|(tid, pid, _)| self.threads.deaf(tid, pid))
     }
 
     fn set_english(&mut self, english: bool) -> windows_core::Result<()> {
@@ -1619,7 +1640,9 @@ impl App {
         if ends {
             // The next sign-in may come without this program.
             self.session_over = true;
-            self.give_key_back();
+            if !profiles::alone(self.home) {
+                self.give_key_back();
+            }
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
             sys::log(&format!("tray: session ends, Ngo Sen on {on}"));
         }
@@ -1673,7 +1696,7 @@ impl App {
         if home != self.home {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
-            self.leave_style();
+            self.leave_style(false);
             self.home = home;
             self.enter_style(false);
             self.follow_hidden();
@@ -2154,8 +2177,13 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
     };
     // An app that did not reopen since an update does not know the mode.
     let deaf = !vietnamese
-        && with(|app| app.keyboard_in(last).is_some_and(|(tid, pid, _)| app.threads.deaf(tid, pid))).unwrap_or(false);
+        && with(|app| app.deaf_in(last)).unwrap_or(false);
     if deaf {
+        // Alone, another keyboard need not be an English one.
+        if with(|app| profiles::alone(app.home)) == Some(true) {
+            message(REOPEN_APP, MB_ICONWARNING);
+            return false;
+        }
         return switch_keyboard(last, false, None);
     }
     give_focus(last);
@@ -2275,6 +2303,23 @@ fn exit() {
     }) else {
         return;
     };
+    if with(|app| profiles::alone(app.home)) == Some(true) {
+        // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once, but for
+        // one still open since before an update.
+        if with(|app| app.deaf_in(last)) == Some(true) {
+            message(REOPEN_APP, MB_ICONWARNING);
+            return;
+        }
+        let told = with(|app| app.set_english(true));
+        sys::log(&format!("tray: exit with Ngo Sen alone, English told {told:?}"));
+        if !matches!(told, Some(Ok(()))) {
+            message("Chưa thoát được: không chuyển được sang tiếng Anh. Hãy thử lại.", MB_ICONWARNING);
+            return;
+        }
+        give_focus(last);
+        close_for_good(hwnd);
+        return;
+    }
     // The menu took the front; left there, it would fall to any window.
     if !on {
         give_focus(last);
@@ -2539,6 +2584,8 @@ fn save_log() {
     }
     SAVING.set(false);
 }
+
+const REOPEN_APP: &str = "App này mở từ trước khi cập nhật Ngó Sen nên chưa đổi sang tiếng Anh được. Hãy đóng app rồi mở lại.";
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Ngó Sen"), MB_OK | MB_SETFOREGROUND | icon) };

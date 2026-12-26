@@ -612,6 +612,20 @@ function Remove-TipFromUser {
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     $restore = @()
     if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
+    # The English keyboards the settings window took off for Ngo Sen alone,
+    # first: a language left empty would get its default one instead.
+    $english = @((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
+    $englishDefault = [string](Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglishDefault
+    $back = @()
+    foreach ($e in $english) {
+        $tag, $t, $at = $e.Split('=')
+        $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
+        if ($lang -and (Test-InputMethodPresent $t) -and $lang.InputMethodTips -inotcontains $t) {
+            $lang.InputMethodTips.Insert([Math]::Min([int]$at, $lang.InputMethodTips.Count), $t)
+            $back += $t
+            $changed = $true
+        }
+    }
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
@@ -645,7 +659,20 @@ function Remove-TipFromUser {
     foreach ($r in $restore) {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
-    if ($changed) { Set-WinUserLanguageList $list -Force }
+    # Windows can drop a keyboard from a list written at once: checked before the record of it goes.
+    $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ })
+    $lost = @()
+    if ($changed) {
+        foreach ($try in 1..3) {
+            Set-WinUserLanguageList $list -Force
+            $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
+            $lost = @($wanted | Where-Object { $now -inotcontains $_ })
+            if ($lost.Count -eq 0) { break }
+        }
+    }
+    if ($lost.Count -gt 0) {
+        Write-Warning "Windows did not take these keyboards back: $($lost -join ', '). Add them in Settings, Time & language."
+    }
     Remove-LeftoverLayout
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
@@ -653,11 +680,14 @@ function Remove-TipFromUser {
         if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
             ($restore -icontains $saved.Default)) {
             Set-WinDefaultInputMethodOverride -InputTip $saved.Default
+        } elseif ($englishDefault -and @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -icontains $englishDefault) {
+            Set-WinDefaultInputMethodOverride -InputTip $englishDefault
         } else {
             Remove-ItemProperty $UserProfileKey 'InputMethodOverride' -ErrorAction SilentlyContinue
         }
     }
     if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+    if ($lost.Count -eq 0) { Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
 }
 
 # Deletes a file now, or at the next restart when a running app still has it loaded.

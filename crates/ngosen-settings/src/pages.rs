@@ -136,6 +136,9 @@ impl State {
         }
         if id == SWITCH_KEY {
             let mut all: Vec<String> = choices(id).iter().map(|s| s.to_string()).collect();
+            if self.style == Some(Style::Alone) {
+                all[Key::ALL.len() - 1] = "Chỉ bấm biểu tượng V / E".into();
+            }
             all.push("Alt+Z (như UniKey)".into());
             all.extend(self.own_key.filter(|k| *k != ALT_Z).map(|k| k.label()));
             all.push("Phím khác…".into());
@@ -435,17 +438,28 @@ fn typing(s: &State) -> Vec<Block> {
         _ if s.style.is_none() => NOT_LISTED.to_string(),
         Some(key) if s.own_key_lost => {
             format!(
-                "{} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác, hoặc dùng Win+Space.",
-                key.label()
+                "{} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác, hoặc {}.",
+                key.label(),
+                if s.style == Some(Style::Alone) { "bấm biểu tượng V / E" } else { "dùng Win+Space" }
             )
         }
         Some(key) if !s.starts => {
             format!(
-                "{} sẽ không chạy sau khi mở máy, vì biểu tượng Ngó Sen không tự bật. Bật lại ở dòng Khởi động cùng Windows, hoặc dùng Win+Space.",
-                key.label()
+                "{} sẽ không chạy sau khi mở máy, vì biểu tượng Ngó Sen không tự bật. Bật lại ở dòng Khởi động cùng Windows, hoặc dùng {}.",
+                key.label(),
+                if s.style == Some(Style::Alone) { "Ctrl+Shift" } else { "Win+Space" }
             )
         }
+        // Win+Space has no other keyboard to go to.
+        Some(_) if s.style == Some(Style::Alone) => {
+            "Cần biểu tượng Ngó Sen đang chạy. Khi không có thì dùng Ctrl+Shift.".to_string()
+        }
         Some(_) => "Cần biểu tượng Ngó Sen đang chạy. Win+Space lúc nào cũng được.".to_string(),
+        None if s.style == Some(Style::Alone) => match s.switch_key {
+            Key::CtrlShift => "Bấm biểu tượng V / E cạnh đồng hồ cũng đổi được.",
+            _ => "Bấm biểu tượng V / E cạnh đồng hồ cũng đổi được. Khi biểu tượng không chạy thì dùng Ctrl+Shift.",
+        }
+        .to_string(),
         None if s.style != Some(Style::English) && s.switch_key == Key::AltShift => {
             "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây.".to_string()
         }
@@ -481,6 +495,9 @@ fn typing(s: &State) -> Vec<Block> {
         Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
         Some(Style::English) => {
             "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
+        Some(Style::Alone) => {
+            "Như Kiểu UniKey, và bỏ bàn phím tiếng Anh của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì bàn phím đó trở lại."
         }
         Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
     };
@@ -635,7 +652,9 @@ fn advanced(s: &State) -> Vec<Block> {
             row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
         ],
     );
-    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
+    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::Alone) {
+        "Vẫn hiện: chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
+    } else if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
         "Vẫn hiện: ở Kiểu UniKey, Windows luôn báo ENG, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
     } else if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
@@ -1154,6 +1173,14 @@ mod tests {
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
             ("Chỉ Win+Space", "Kiểu UniKey")
         );
+        s.style = Some(Style::Alone);
+        assert_eq!(
+            (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
+            ("Chỉ bấm biểu tượng V / E", "Chỉ Ngó Sen")
+        );
+        assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím tiếng Anh"));
+        s.style = Some(Style::English);
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.
         s.fixing = true;
