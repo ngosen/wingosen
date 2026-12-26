@@ -265,3 +265,33 @@ fn an_english_word_ended_again_is_still_english() {
     assert_eq!(typed("issue this "), "issue this ");
     assert_eq!(typed("issue < this "), "issue this ");
 }
+
+#[test]
+fn a_reopened_word_is_told_from_one_read_from_the_text() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay ");
+    assert!(w.can_reopen());
+    type_in(&mut w, &mut doc, "<");
+    assert!(w.has_reopened("đây") && !w.has_reopened("đâ") && !w.can_reopen());
+    type_in(&mut w, &mut doc, "s");
+    assert!(!w.has_reopened("đấy"));
+    w.moved();
+    w.sync_text("đây");
+    assert!(!w.has_reopened("đây"));
+}
+
+#[test]
+fn a_space_the_app_types_after_a_reopened_word_ends_it() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "issue <");
+    // A composition field: the Space goes to the app, and the text is read after it.
+    w.app_typed_end(' ');
+    w.sync_text("issue ");
+    let mut doc = "issue ".to_string();
+    type_in(&mut w, &mut doc, "this ");
+    assert_eq!(doc, "issue this ");
+}

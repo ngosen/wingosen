@@ -435,6 +435,8 @@ struct Inner {
     /// The field that showed more than the text last committed: read empty,
     /// it was cleared. Chromium's may show that text for a moment.
     shows_text: Option<usize>,
+    /// Backspace went over the last word end, and the field has shown no text since.
+    erased_unread: bool,
     /// Whether a field is for a password or a PIN, see `password_here`.
     password: Option<(usize, bool)>,
     /// The V button in the taskbar.
@@ -644,6 +646,7 @@ impl TextService {
                 keyboard_off: false,
                 private: None,
                 shows_text: None,
+                erased_unread: false,
                 password: None,
                 button: None,
                 carry: None,
@@ -2541,6 +2544,10 @@ impl TextService_Impl {
         if !composing && let Some(plan) = self.recall_plan(ctx, vk, plain_letter) {
             return plan;
         }
+        if std::mem::take(&mut self.inner.borrow_mut().erased_unread) {
+            // The field shows no text: what the Backspace left is not known.
+            self.inner.borrow_mut().word.moved();
+        }
         if self.uses_composition(ctx) {
             return match letter {
                 Some(ch) if !read_only(ctx) => {
@@ -2605,8 +2612,14 @@ impl TextService_Impl {
                     let read = self.inner.borrow().shows_text == Some(ctx_id(ctx));
                     if back && plan == Plan::Pass && !read && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
-                        // Đoán dấu guesses no longer ends there.
-                        self.inner.borrow_mut().word.moved();
+                        // Đoán dấu guesses no longer ends there. Over the end of
+                        // the last word, the field may show that word next.
+                        let mut inner = self.inner.borrow_mut();
+                        if inner.word.can_reopen() {
+                            inner.erased_unread = true;
+                        } else {
+                            inner.word.moved();
+                        }
                     }
                     plan
                 }
@@ -5172,10 +5185,12 @@ impl TextService_Impl {
                             }
                         };
                         let mut inner = this.inner.borrow_mut();
+                        let reopened = inner.reseed.is_none()
+                            && seed.as_deref().is_some_and(|w| inner.word.has_reopened(w));
                         if inner.reseed.is_none() && seed.is_none() {
                             // A word typed afresh: the sentence goes on.
                             inner.word.reset_word();
-                        } else {
+                        } else if !reopened {
                             inner.word.reset();
                         }
                         inner.composition = Some(c.clone());
@@ -5873,6 +5888,7 @@ impl TextService_Impl {
             inner.retone_plan = None;
             inner.private = None;
             inner.shows_text = None;
+            inner.erased_unread = false;
             inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
@@ -7657,6 +7673,9 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
             if before.split_whitespace().nth(1).is_some() {
                 inner.shows_text = Some(id);
+            }
+            if !before.is_empty() {
+                inner.erased_unread = false;
             }
             let keeps = inner.word.guesses() || inner.shows_text != Some(id);
             if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {

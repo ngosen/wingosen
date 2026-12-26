@@ -292,6 +292,8 @@ pub struct Word {
     /// The word the last word end left, for Backspace over that end to type on from its keys
     /// (`reopens`). Gone with the next word or a reset.
     ended: Option<Ended>,
+    /// The word was taken up again with its keys (`reopens`), and no key came since.
+    reopened: bool,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -437,6 +439,7 @@ impl Word {
             lead_counts: String::new(),
             app_typed: None,
             ended: None,
+            reopened: false,
             end_note: "",
             guess_writes: true,
             moves: false,
@@ -970,7 +973,8 @@ impl Word {
         self.steps = 1;
         let t = self.typing();
         t.reopen_committed(&word);
-        if t.preedit() != word {
+        self.reopened = t.preedit() == word;
+        if !self.reopened {
             let shown = std::mem::take(&mut self.shown);
             self.resync(&shown);
         }
@@ -1003,6 +1007,7 @@ impl Word {
         self.end_peeked = None;
         self.app_typed = None;
         self.ended = None;
+        self.reopened = false;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -1057,6 +1062,17 @@ impl Word {
         std::mem::take(&mut self.end_note)
     }
 
+    /// Whether a Backspace over the last word end can still bring its word back with its keys.
+    pub fn can_reopen(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    /// Whether the word is `word`, taken up again with its keys: reading it afresh from the text
+    /// would lose them.
+    pub fn has_reopened(&self, word: &str) -> bool {
+        self.reopened && self.shown == word
+    }
+
     /// The word the tracker believes is before the caret.
     pub fn shown(&self) -> &str {
         &self.shown
@@ -1092,6 +1108,7 @@ impl Word {
         self.end_peeked = None;
         self.app_typed = None;
         self.ended = None;
+        self.reopened = false;
     }
 
     /// Forgets the word, as a composition ending or starting at the caret
@@ -1445,6 +1462,12 @@ impl Word {
     /// expected. Nothing is written for it. Anything else (a digit) ends the
     /// sentence.
     pub fn app_typed_end(&mut self, end: char) {
+        if self.reopened && self.is_word_end(end) && !self.end_changes(end) {
+            let shown = self.shown.clone();
+            self.type_key(end, &shown);
+            self.app_typed = Some(end);
+            return;
+        }
         if !self.follows_sentence() || !self.shown.is_empty() || end.is_alphabetic() {
             return;
         }
@@ -1901,6 +1924,7 @@ impl Word {
     fn rebuilds(&mut self, word: &str) -> bool {
         self.steps = 1;
         self.keys = None;
+        self.reopened = false;
         let follows = self.follows_sentence();
         let t = self.typing();
         // Rebuilding the word being typed keeps the sentence being guessed.
@@ -1918,6 +1942,7 @@ impl Word {
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.take_up_new_lists();
         self.sync(before);
+        self.reopened = false;
         // The engine types this key: the field will not show it as the app's.
         self.announced = None;
         self.back = None;
