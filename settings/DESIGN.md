@@ -49,7 +49,7 @@ Linux; `ui/` places, draws and answers for it.
   heading. Text beside a control is at most 560px wide. Headings are 16px over a hairline.
 - A button is filled (`btn`), a field is not, so the two are told apart before their words are read. One that cannot be
   used has only an outline. A key to press is drawn as a key. The page in use has a bar at its left in the pane.
-- Window 1040×780 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
+- Window 1040×800 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   236px: the wordmark, then each page with its icon. It keeps its width in a small window.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
   (what few people change), Theo từng app, then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
