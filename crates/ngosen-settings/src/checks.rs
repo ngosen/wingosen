@@ -379,6 +379,7 @@ try {
         $list = Get-WinUserLanguageList
         # The English keyboards taken off for Ngo Sen alone, back in their languages.
         $kept = @((Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
+        $before = [string](Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglishDefault
         foreach ($k in $kept) {
             $tag, $t, $at = $k.Split('=')
             $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
@@ -522,9 +523,8 @@ try {
         if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
         $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
-        $before = [string](Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglishDefault
         if ($to -eq 'alone') {
-            if ($default -and ($off -ilike ('*=' + $default)).Count -gt 0) {
+            if ($default -and @($off -ilike ('*=' + $default + '=*')).Count -gt 0) {
                 Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
                 $gone = $true
             }
@@ -551,8 +551,9 @@ try {
         if ($null -eq $old) { $old = '' }
         Set-ItemProperty $savedKey $name ([string]$old) -Type String
     }
-    Remove-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' -ErrorAction SilentlyContinue
+    # Written over, not removed first: the tray program watches it, and would give the key back.
     if ('{taken}') { Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' '{taken}' -Type String }
+    else { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' -ErrorAction SilentlyContinue }
     Set-ItemProperty $toggle 'Language Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Layout Hotkey' '{layout}' -Type String
@@ -566,7 +567,12 @@ try {
     try { if ($was) { Set-WinUserLanguageList $was -Force } } catch {}
     # English that did not get into the list is not ours to remove later.
     if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
-    if ($off.Count -gt 0 -and $kept.Count -eq 0) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
+    if ($off.Count -gt 0) {
+        Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue
+        # The list put back above still lacks the ones taken off before.
+        if ($kept.Count -gt 0) { Set-ItemProperty $settings 'RemovedEnglish' ([string[]]$kept) -Type MultiString }
+        if ($before) { Set-ItemProperty $settings 'RemovedEnglishDefault' $before -Type String }
+    }
     exit 1
 }";
 

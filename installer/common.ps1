@@ -670,6 +670,9 @@ function Remove-TipFromUser {
             if ($lost.Count -eq 0) { break }
         }
     }
+    if ($lost.Count -gt 0) {
+        Write-Warning "Windows did not take these keyboards back: $($lost -join ', '). Add them in Settings, Time & language."
+    }
     Remove-LeftoverLayout
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
