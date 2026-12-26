@@ -569,7 +569,9 @@ try {
     if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
     if ($off.Count -gt 0) {
         Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue
-        # The list put back above still lacks the ones taken off before.
+        # The list put back above still lacks the ones taken off before, and any Windows did not take.
+        $now = @(try { Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } } catch {})
+        $kept = @($kept) + @($off | Where-Object { $kept -inotcontains $_ -and $now -inotcontains $_.Split('=')[1] })
         if ($kept.Count -gt 0) { Set-ItemProperty $settings 'RemovedEnglish' ([string[]]$kept) -Type MultiString }
         if ($before) { Set-ItemProperty $settings 'RemovedEnglishDefault' $before -Type String }
     }

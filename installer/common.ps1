@@ -680,7 +680,7 @@ function Remove-TipFromUser {
         if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
             ($restore -icontains $saved.Default)) {
             Set-WinDefaultInputMethodOverride -InputTip $saved.Default
-        } elseif ($englishDefault -and @($list | ForEach-Object { $_.InputMethodTips }) -icontains $englishDefault) {
+        } elseif ($englishDefault -and @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -icontains $englishDefault) {
             Set-WinDefaultInputMethodOverride -InputTip $englishDefault
         } else {
             Remove-ItemProperty $UserProfileKey 'InputMethodOverride' -ErrorAction SilentlyContinue
