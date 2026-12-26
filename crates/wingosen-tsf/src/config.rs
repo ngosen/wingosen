@@ -695,6 +695,11 @@ pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
 }
 
+/// Whether ngosen-tray turned Windows' Ctrl+Shift off, to switch itself.
+pub fn ctrl_shift_taken() -> bool {
+    string_value(&w!("SwitchTapTaken")).as_deref() == Some(wingosen_typing::own_mode::CTRL_SHIFT_TAKEN)
+}
+
 /// TrayIcon=hidden: neither the background program's icon nor the V button.
 pub fn tray_hidden(english: bool) -> bool {
     wingosen_typing::tray_hidden(string_value(&w!("TrayIcon")).as_deref(), english)

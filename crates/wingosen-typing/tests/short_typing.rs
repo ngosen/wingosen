@@ -129,7 +129,7 @@ fn backspace_brings_back_the_short_word_a_stray_key_broke() {
             // The word goes on as before the stray key.
             ("", "fairb<<", "phả"),
             ("", "fairb<<i ", "phải "),
-            ("", "casb<kg< ", "cách "),
+            ("", "casv<kg< ", "cách "),
             ("", "fairb<b", "fairb"),
             ("", "fairn<ness", "fairness"),
             // The second key was no short word's: the app deletes.

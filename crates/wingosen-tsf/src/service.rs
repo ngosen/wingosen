@@ -49,6 +49,7 @@ use crate::imm;
 use crate::in_place::{How, InPlace, Rewrite};
 use crate::repost;
 use crate::sta::Sta;
+use wingosen_typing::own_mode::{self, TapGoes};
 
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
@@ -307,6 +308,8 @@ enum Queued {
     Letter(char),
     /// Space, a digit or punctuation.
     Text(char),
+    /// Any character typed in English behind Vietnamese keys still queued.
+    English(char),
     Back,
     /// A tap of the lock key, kept in order with the letters around it.
     Lock,
@@ -327,6 +330,10 @@ struct Inner {
     thread_mgr_cookie: Option<u32>,
     /// Our sink on the compartment the settings window bumps after a change.
     settings_watch: Option<(ITfCompartment, u32)>,
+    /// Our sink on the mode ngosen-tray sets in the UniKey style.
+    mode_watch: Option<(ITfCompartment, u32)>,
+    /// The UniKey style in English: every key goes to the app untouched.
+    english: bool,
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
     /// What Đoán dấu does, from the settings, see `config::guess_options`.
@@ -606,6 +613,8 @@ impl TextService {
                 tid: 0,
                 thread_mgr_cookie: None,
                 settings_watch: None,
+                mode_watch: None,
+                english: false,
                 edit_sink: None,
                 word: Word::new(),
                 guess: wingosen_typing::GuessOptions { marks: false, fixing: wingosen_typing::Fixing::Off },
@@ -1144,34 +1153,38 @@ impl TextService_Impl {
         let changed = off != std::mem::replace(&mut self.inner.borrow_mut().keyboard_off, off);
         if changed {
             config::log(if off { "keys: the field or the app's rule turned the keyboard off, passed as typed" } else { "keys: the keyboard is on again" });
-            // As at a focus change: the word as shown stays, and nothing typed
-            // before the switch is joined, rewritten or taken back after it.
-            // The composition may belong to a context under this one.
-            self.end_any_composition(None);
-            let mut inner = self.inner.borrow_mut();
-            inner.after_commit = false;
-            inner.set_lock_boundary(false);
-            inner.word.forget_take_back();
-            inner.back_at = None;
-            inner.window_back_at = None;
-            inner.retoned = None;
-            inner.retone_plan = None;
-            inner.word.reset();
-            inner.tail.reset();
-            inner.composition = None;
-            inner.adopt = None;
-            // Keys passed through moved the caret where it cannot be followed.
-            inner.recall = None;
-            // A letter watched before the switch is not replayed after it.
-            inner.watch_letter = None;
-            inner.watch_raw.clear();
-            inner.symbols.forget();
-            inner.vanished = None;
-            inner.vanished_word = None;
-            inner.seed_next = None;
-            own_forget(&mut inner);
+            self.leave_typed_text();
         }
         off
+    }
+
+    /// As at a focus change: the word as shown stays, and nothing typed
+    /// before the switch is joined, rewritten or taken back after it.
+    /// The composition may belong to a context under this one.
+    fn leave_typed_text(&self) {
+        self.end_any_composition(None);
+        let mut inner = self.inner.borrow_mut();
+        inner.after_commit = false;
+        inner.set_lock_boundary(false);
+        inner.word.forget_take_back();
+        inner.back_at = None;
+        inner.window_back_at = None;
+        inner.retoned = None;
+        inner.retone_plan = None;
+        inner.word.reset();
+        inner.tail.reset();
+        inner.composition = None;
+        inner.adopt = None;
+        // Keys passed through moved the caret where it cannot be followed.
+        inner.recall = None;
+        // A letter watched before the switch is not replayed after it.
+        inner.watch_letter = None;
+        inner.watch_raw.clear();
+        inner.symbols.forget();
+        inner.vanished = None;
+        inner.vanished_word = None;
+        inner.seed_next = None;
+        own_forget(&mut inner);
     }
 
     /// Whether an address is typed here: input scope IS_URL. In Incognito and
@@ -4323,6 +4336,23 @@ impl TextService_Impl {
         }
     }
 
+    /// In English every key is left to the app, but for one that would overtake Vietnamese ones the
+    /// app has yet to take.
+    fn english_plan(&self, ctx: Option<&ITfContext>, vk: usize) -> Plan {
+        // Shift+Space may be an editor command, as at a word end.
+        if vk == 0x20 && key_down(VK_SHIFT.0) {
+            return Plan::Pass;
+        }
+        let behind = self.keep_behind(vk, Plan::Pass);
+        if behind != Plan::Pass || modifier_down() || !ctx.is_some_and(|ctx| self.has_queue(ctx)) {
+            return behind;
+        }
+        if vk == VK_BACK.0 as usize {
+            return Plan::Queue(Queued::Back);
+        }
+        typed_char(vk).map_or(Plan::Pass, |c| Plan::Queue(Queued::English(c)))
+    }
+
     fn has_queue(&self, ctx: &ITfContext) -> bool {
         self.inner.borrow().queued.is_some_and(|(id, n)| id == ctx_id(ctx) && n > 0)
     }
@@ -4401,6 +4431,7 @@ impl TextService_Impl {
         }
         let off = keyboard_disabled(ctx);
         let (delete, insert) = match key {
+            Queued::English(c) => (0, c.to_string()),
             // The field turned the keyboard off before the app let this key
             // in: it goes in as typed, rewriting nothing.
             Queued::Text(c) | Queued::Letter(c) if off => (0, c.to_string()),
@@ -6584,7 +6615,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             // Taken first: a borrow in the loop head would live through the loop.
             let watches = {
                 let mut inner = self.inner.borrow_mut();
-                [inner.settings_watch.take()]
+                [inner.settings_watch.take(), inner.mode_watch.take()]
             };
             for watch in watches {
                 if let Some((comp, cookie)) = watch
@@ -6652,6 +6683,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
+                self.follow_mode();
                 self.fit_button();
                 crate::tray::tell(true);
                 crate::logwin::open();
@@ -6726,6 +6758,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if let Some(eaten) = self.key_in_paste(wparam.0, lparam, false) {
                 return Ok(eaten.into());
             }
+            if self.inner.borrow().english {
+                self.tap_down(wparam.0);
+                return Ok((self.english_plan(pic.as_ref(), wparam.0) != Plan::Pass).into());
+            }
             self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
@@ -6762,6 +6798,16 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if let Some(eaten) = self.key_in_paste(wparam.0, lparam, true) {
                 return Ok(eaten.into());
+            }
+            if self.inner.borrow().english {
+                // Ctrl and Shift come here without OnTestKeyDown.
+                self.tap_down(wparam.0);
+                let sent = match (pic.as_ref(), self.english_plan(pic.as_ref(), wparam.0)) {
+                    (Some(ctx), Plan::Queue(key)) => self.queue_key(ctx, key),
+                    (_, Plan::Behind(c)) => self.queue_keys(0, &c.to_string()),
+                    _ => false,
+                };
+                return Ok(sent.into());
             }
             // Not every app tests a key first; seen twice, a key counts once.
             self.watch_overwrite(wparam.0);
@@ -7033,6 +7079,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::no_scan_code(l) {
                 crate::convert_key::paste::came_up(w.0);
             }
+            if self.inner.borrow().english {
+                self.tap_up(pic.as_ref(), w.0);
+                return Ok(false.into());
+            }
             if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
@@ -7045,6 +7095,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnKeyUp", || {
             if imm::no_scan_code(l) {
                 crate::convert_key::paste::came_up(w.0);
+            }
+            if self.inner.borrow().english {
+                self.tap_up(pic.as_ref(), w.0);
+                return Ok(false.into());
             }
             if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
@@ -7092,11 +7146,16 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
         guard("OnChange", || {
             if !guid.is_null() && unsafe { *guid } == SETTINGS_COMPARTMENT {
                 self.reload_settings();
+            } else if !guid.is_null() && unsafe { *guid } == MODE_COMPARTMENT {
+                self.follow_mode();
             }
             Ok(())
         })
     }
 }
+
+/// 1 while the UniKey style types English. Must match ngosen-tray's mode.rs.
+const MODE_COMPARTMENT: GUID = GUID::from_u128(0x7d0e3a94_52c6_4b1f_8e27_c41b96f0da35);
 
 /// The settings window bumps this global compartment after it saves a
 /// setting; every process reads its settings again (measured 2026-12-09,
@@ -7251,27 +7310,81 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 impl TextService_Impl {
-    /// Subscribes to the settings window's bump.
+    /// Subscribes to the settings window's bump and to the mode.
     fn watch_settings(&self, tm: &ITfThreadMgr) {
-        let got = (|| -> Result<(ITfCompartment, u32)> {
-            let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(&SETTINGS_COMPARTMENT)? };
-            let sink: ITfCompartmentEventSink = self.to_interface();
-            let unknown: IUnknown = sink.cast()?;
-            let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
-            Ok((comp, cookie))
-        })();
-        match got {
+        match self.watch_compartment(tm, &SETTINGS_COMPARTMENT) {
             Ok(w) => self.inner.borrow_mut().settings_watch = Some(w),
             Err(e) => config::log(&format!("settings: compartment unavailable: {e:?}")),
         }
+        match self.watch_compartment(tm, &MODE_COMPARTMENT) {
+            Ok(w) => self.inner.borrow_mut().mode_watch = Some(w),
+            Err(e) => config::log(&format!("mode: compartment unavailable: {e:?}")),
+        }
+    }
+
+    /// The mode changed, or this thread just started. Under Vietnamese, Windows' own keyboards
+    /// switch and the mode says nothing.
+    fn follow_mode(&self) {
+        let value = {
+            let inner = self.inner.borrow();
+            inner.mode_watch.as_ref().and_then(|(comp, _)| unsafe { comp.GetValue() }.ok())
+        };
+        let set = value.is_some_and(|v| i32::try_from(&v) == Ok(1));
+        let english = set && crate::tray::under_english();
+        // Also when nothing changes here: the thread's service before this one may have left it.
+        crate::langbar::set_english(english);
+        if english == std::mem::replace(&mut self.inner.borrow_mut().english, english) {
+            return;
+        }
+        self.leave_typed_text();
+        let mut inner = self.inner.borrow_mut();
+        forget_kept_words(&mut inner);
+        inner.word.reset();
+        inner.tested = None;
+        inner.swallow = None;
+        inner.tap.reset();
+        inner.slash.moved();
+        inner.quick.forget();
+        inner.capital.forget();
+        drop(inner);
+        self.preserve_convert_key();
+        let button = self.inner.borrow().button.clone();
+        if let Some(button) = button {
+            button.redraw_icon();
+        }
+        config::log(if english { "mode: English" } else { "mode: Vietnamese" });
+    }
+
+    /// Switches the mode for every app, in place of ngosen-tray.
+    fn switch_mode(&self) {
+        let (mode, tid, english) = {
+            let inner = self.inner.borrow();
+            (inner.mode_watch.as_ref().map(|(comp, _)| comp.clone()), inner.tid, inner.english)
+        };
+        let Some(mode) = mode else { return };
+        let value = windows::Win32::System::Variant::VARIANT::from(i32::from(!english));
+        if let Err(e) = unsafe { mode.SetValue(tid, &value) } {
+            config::log(&format!("mode: not switched: {e:?}"));
+        }
+    }
+
+    fn watch_compartment(&self, tm: &ITfThreadMgr, id: &GUID) -> Result<(ITfCompartment, u32)> {
+        let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(id)? };
+        let sink: ITfCompartmentEventSink = self.to_interface();
+        let unknown: IUnknown = sink.cast()?;
+        let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
+        Ok((comp, cookie))
     }
 
     fn unwatch_settings(&self) {
-        let watch = self.inner.borrow_mut().settings_watch.take();
-        if let Some((comp, cookie)) = watch
-            && let Ok(source) = comp.cast::<ITfSource>()
-        {
-            let _ = unsafe { source.UnadviseSink(cookie) };
+        let watches = {
+            let mut inner = self.inner.borrow_mut();
+            [inner.settings_watch.take(), inner.mode_watch.take()]
+        };
+        for (comp, cookie) in watches.into_iter().flatten() {
+            if let Ok(source) = comp.cast::<ITfSource>() {
+                let _ = unsafe { source.UnadviseSink(cookie) };
+            }
         }
     }
 
@@ -7489,8 +7602,16 @@ impl TextService_Impl {
         // Ctrl+Shift (Tap::CtrlShift) is Windows' switch between its
         // keyboards: not a lock tap. The lock rewrites the word: never in a
         // field that turned the keyboard off.
+        if tap == Tap::CtrlShift && crate::tray::under_english() {
+            match own_mode::tap_goes(crate::tray::tapped()) {
+                TapGoes::Nowhere => {}
+                TapGoes::ToTray => crate::tray::tell_switch_tap(),
+                TapGoes::ToMode => self.switch_mode(),
+            }
+        }
         if let Tap::Single(key) = tap
             && Some(key) == lock_key
+            && !self.inner.borrow().english
             && !ctx.is_some_and(keyboard_disabled)
         {
             self.lock_word(ctx);
@@ -7787,11 +7908,12 @@ impl TextService_Impl {
     }
 
     /// Keeps the conversion hotkey from the app, or gives back the one kept
-    /// before, on activation and when the settings change.
+    /// before, on activation and when the settings or the mode change.
     fn preserve_convert_key(&self) {
         let (tm, tid, want, had) = {
             let inner = self.inner.borrow();
-            (inner.thread_mgr.clone(), inner.tid, inner.convert_key, inner.convert_preserved)
+            // In English every key is the app's.
+            (inner.thread_mgr.clone(), inner.tid, inner.convert_key.filter(|_| !inner.english), inner.convert_preserved)
         };
         if want == had {
             return;
