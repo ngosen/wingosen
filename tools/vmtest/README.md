@@ -21,7 +21,6 @@ way (an underline flash, a word erased and retyped).
 | `latency.py` | key-to-screen latency and flicker, one key at a time |
 | `correct.py` | types whole sentences, compares the field text |
 | `walk.py` | walks the settings window in Rust: saves, Undo, keys, typing, the tray menu's commands |
-| `notice.py` | when the corner notice of a switch between Vietnamese and English comes, where and for how long |
 
 `vm.py` (VM access), `apps.py` (how each app is opened and focused), `ime.py`
 (input method state, checked by typing "aa1"), `cases.py` (what is typed),

@@ -47,21 +47,6 @@ static OFF_COLOUR: [&[u8]; 6] = icon_set!("off");
 static OFF_WHITE: [&[u8]; 6] = icon_set!("off-white");
 static OFF_BLACK: [&[u8]; 6] = icon_set!("off-black");
 
-/// The colour icon the switch notice shows, `size` pixels wide; the caller
-/// destroys it.
-pub fn notice_icon(on: bool, legacy: bool, size: i32) -> HICON {
-    static V64: &[u8] = aligned!("../../wingosen-tsf/icons/v-64.png");
-    static V64_LEGACY: &[u8] = aligned!("../../wingosen-tsf/icons/v-legacy-64.png");
-    static E64: &[u8] = aligned!("../../wingosen-tsf/icons/e-64.png");
-    let (set, large) = match (on, legacy) {
-        (true, false) => (&V_COLOUR, V64),
-        (true, true) => (&V_COLOUR_LEGACY, V64_LEGACY),
-        (false, _) => (&E_COLOUR, E64),
-    };
-    let png = SIZES.iter().position(|&s| s >= size).map_or(large, |i| set[i]);
-    unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) }.unwrap_or_default()
-}
-
 /// What the icons are drawn for: TrayIcon=letters, a light taskbar and the
 /// small icon size, which follows the screen's scale.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -49,6 +49,7 @@ use crate::imm;
 use crate::in_place::{How, InPlace, Rewrite};
 use crate::repost;
 use crate::sta::Sta;
+use wingosen_typing::own_mode::{self, TapGoes};
 
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
@@ -164,6 +165,20 @@ enum Plan {
     /// `Symbol` where edits outside a composition are dropped (browsers,
     /// Electron): the key is composed over and its text committed.
     ComposedSymbol,
+    /// The end of a macro whose text is pasted (`Inner::paste_edit`): the
+    /// key goes behind the text.
+    Paste,
+}
+
+/// What `Plan::Paste` writes.
+struct PasteEdit {
+    ctx: usize,
+    /// Characters of the abbreviation.
+    erase: usize,
+    text: String,
+    /// What the key does when the text cannot be pasted; None when that would
+    /// type line breaks.
+    instead: Option<Plan>,
 }
 
 /// A focus change this soon after a letter is the app's doing, not the user's.
@@ -293,6 +308,8 @@ enum Queued {
     Letter(char),
     /// Space, a digit or punctuation.
     Text(char),
+    /// Any character typed in English behind Vietnamese keys still queued.
+    English(char),
     Back,
     /// A tap of the lock key, kept in order with the letters around it.
     Lock,
@@ -313,6 +330,10 @@ struct Inner {
     thread_mgr_cookie: Option<u32>,
     /// Our sink on the compartment the settings window bumps after a change.
     settings_watch: Option<(ITfCompartment, u32)>,
+    /// Our sink on the mode ngosen-tray sets in the UniKey style.
+    mode_watch: Option<(ITfCompartment, u32)>,
+    /// The UniKey style in English: every key goes to the app untouched.
+    english: bool,
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
     /// What Đoán dấu does, from the settings, see `config::guess_options`.
@@ -337,6 +358,9 @@ struct Inner {
     /// What follows the caret where suggestions are shown as text, see
     /// `config::suggests_after_caret`; None elsewhere.
     after_caret: Option<wingosen_typing::AfterCaret>,
+    /// When Firefox last showed a caret with nothing after it; None once a
+    /// key, a click or a switch may have moved it. See `unselected_suggestion`.
+    firefox_end: Option<std::time::Instant>,
     /// Contexts (by object address) that refused an in-place edit; they use a
     /// composition from then on.
     no_in_place: HashSet<usize>,
@@ -412,6 +436,7 @@ struct Inner {
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
     symbol_edit: Option<SymbolEdit>,
+    paste_edit: Option<PasteEdit>,
     /// Auto capitals: which are on, the keys followed, and whether the
     /// letter being planned is typed as a capital.
     capital_options: CapitalOptions,
@@ -432,6 +457,14 @@ struct Inner {
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
+    /// The field that showed more than the text last committed: read empty,
+    /// it was cleared. Chromium's may show that text for a moment.
+    shows_text: Option<usize>,
+    /// The letter after the caret where the word being composed, or the last one, began. The
+    /// outer None: it could not be read.
+    letter_after: Option<Option<char>>,
+    /// Whether a field is for a password or a PIN, see `password_here`.
+    password: Option<(usize, bool)>,
     /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -583,6 +616,8 @@ impl TextService {
                 tid: 0,
                 thread_mgr_cookie: None,
                 settings_watch: None,
+                mode_watch: None,
+                english: false,
                 edit_sink: None,
                 word: Word::new(),
                 guess: wingosen_typing::GuessOptions { marks: false, fixing: wingosen_typing::Fixing::Off },
@@ -596,6 +631,7 @@ impl TextService {
                 logging: false,
                 ignore_after_caret: false,
                 after_caret: None,
+                firefox_end: None,
                 no_in_place: HashSet::new(),
                 watch_letter: None,
                 vanished: None,
@@ -629,6 +665,7 @@ impl TextService {
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
                 symbol_edit: None,
+                paste_edit: None,
                 capital_options: CapitalOptions::default(),
                 capital: Capitalizer::default(),
                 capital_presses: None,
@@ -638,6 +675,9 @@ impl TextService {
                 tap_clicks: 0,
                 keyboard_off: false,
                 private: None,
+                shows_text: None,
+                letter_after: None,
+                password: None,
                 button: None,
                 carry: None,
                 held: None,
@@ -904,6 +944,10 @@ fn reload_learned() {
 static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
+/// Those of them for a password or a PIN.
+static PASSWORD_SCOPES: [InputScope; 5] =
+    [IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
+
 /// Input scopes auto capitals keep out of: passwords and PINs, and numbers,
 /// phone numbers and addresses, where a capital is not meant.
 static NO_RETYPE_SCOPES: [InputScope; 12] = [
@@ -1113,34 +1157,39 @@ impl TextService_Impl {
         let changed = off != std::mem::replace(&mut self.inner.borrow_mut().keyboard_off, off);
         if changed {
             config::log(if off { "keys: the field or the app's rule turned the keyboard off, passed as typed" } else { "keys: the keyboard is on again" });
-            // As at a focus change: the word as shown stays, and nothing typed
-            // before the switch is joined, rewritten or taken back after it.
-            // The composition may belong to a context under this one.
-            self.end_any_composition(None);
-            let mut inner = self.inner.borrow_mut();
-            inner.after_commit = false;
-            inner.set_lock_boundary(false);
-            inner.word.forget_take_back();
-            inner.back_at = None;
-            inner.window_back_at = None;
-            inner.retoned = None;
-            inner.retone_plan = None;
-            inner.word.reset();
-            inner.tail.reset();
-            inner.composition = None;
-            inner.adopt = None;
-            // Keys passed through moved the caret where it cannot be followed.
-            inner.recall = None;
-            // A letter watched before the switch is not replayed after it.
-            inner.watch_letter = None;
-            inner.watch_raw.clear();
-            inner.symbols.forget();
-            inner.vanished = None;
-            inner.vanished_word = None;
-            inner.seed_next = None;
-            own_forget(&mut inner);
+            self.leave_typed_text();
         }
         off
+    }
+
+    /// As at a focus change: the word as shown stays, and nothing typed
+    /// before the switch is joined, rewritten or taken back after it.
+    /// The composition may belong to a context under this one.
+    fn leave_typed_text(&self) {
+        self.end_any_composition(None);
+        let mut inner = self.inner.borrow_mut();
+        inner.firefox_end = None;
+        inner.after_commit = false;
+        inner.set_lock_boundary(false);
+        inner.word.forget_take_back();
+        inner.back_at = None;
+        inner.window_back_at = None;
+        inner.retoned = None;
+        inner.retone_plan = None;
+        inner.word.reset();
+        inner.tail.reset();
+        inner.composition = None;
+        inner.adopt = None;
+        // Keys passed through moved the caret where it cannot be followed.
+        inner.recall = None;
+        // A letter watched before the switch is not replayed after it.
+        inner.watch_letter = None;
+        inner.watch_raw.clear();
+        inner.symbols.forget();
+        inner.vanished = None;
+        inner.vanished_word = None;
+        inner.seed_next = None;
+        own_forget(&mut inner);
     }
 
     /// Whether an address is typed here: input scope IS_URL. In Incognito and
@@ -1192,6 +1241,24 @@ impl TextService_Impl {
             config::log("guessing: off, the field asks not to be learned from");
         }
         private
+    }
+
+    /// Whether the field is for a password or a PIN and says so without
+    /// turning the keyboard off: no macro expands there. An Incognito field
+    /// takes ordinary text and is not one. Read again at each key that may
+    /// expand one, as a host may change the scope without a new context.
+    /// What was read last stands when it cannot be read; a field never read
+    /// is an ordinary one, or macros would stop in an app that fails here.
+    fn password_here(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let id = ctx_id(ctx);
+        let known = self.inner.borrow().password.filter(|(seen, _)| *seen == id).map(|(_, password)| password);
+        let expands = vk == VK_RETURN.0 as usize || (is_printable(vk) && letter_for(vk).is_none());
+        if known.is_some() && !expands {
+            return known == Some(true);
+        }
+        let Some(password) = self.field_has_scope(ctx, &PASSWORD_SCOPES) else { return known == Some(true) };
+        self.inner.borrow_mut().password = Some((id, password));
+        password
     }
 
     /// Whether the field asks not to be learned from: input scope
@@ -1268,10 +1335,11 @@ impl TextService_Impl {
         // elsewhere Space drops no keys
         // and chat abbreviations stay as typed.
         {
+            let macros = !imm::writes_abbreviation() && !self.password_here(ctx, vk);
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
-            word.set_macros_here(!imm::writes_abbreviation());
+            word.set_macros_here(macros);
         }
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
@@ -1640,9 +1708,13 @@ impl TextService_Impl {
         }
         {
             let inner = self.inner.borrow();
-            if inner.as_keys || (inner.console && !self.console_on()) {
+            if inner.console && !self.console_on() {
                 return None;
             }
+        }
+        // `plan` read the password scope for this key; the private one may be from the word's start.
+        if self.inner.borrow().password == Some((ctx_id(ctx), true)) {
+            return None;
         }
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
@@ -1669,12 +1741,17 @@ impl TextService_Impl {
             return None;
         }
         let (lead, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+            .find_map(|k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)).map(|t| (run.len() - k.len(), t)))?;
         // A longer key may still be coming (`h2o.vn`). Not with a bracket
         // stepped over, which the run does not take.
         if let RunKey::Typed(c) = key
             && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
         {
+            return None;
+        }
+        let as_keys = self.inner.borrow().as_keys && !composed;
+        // Enter goes to the app at once there, as after a word.
+        if as_keys && end.is_none() && !wingosen_typing::pasted(&text) {
             return None;
         }
         // The field shows the letters as Vietnamese typing made them (`â1`
@@ -1704,13 +1781,23 @@ impl TextService_Impl {
             let shown = forms.into_iter().find(|f| wingosen_typing::at_word_start(&before, f))?;
             (Plan::WindowSymbol(hwnd.0 as usize), shown)
         } else {
-            if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
+            if self.has_queue(ctx) || (!composed && !as_keys && !self.sync_now(ctx)) {
                 return None;
             }
             let found = Rc::new(Cell::new(None));
             let found2 = found.clone();
             let ctx2 = ctx.clone();
             self.edit(ctx, false, move |ec| {
+                if as_keys {
+                    let units = forms.iter().map(|f| f.encode_utf16().count()).max().unwrap_or(0) + 1;
+                    if let Some(sel) = edit::selection(&ctx2, ec)?
+                        && edit::is_empty(&sel, ec)?
+                    {
+                        let before = edit::text_before(&sel, ec, units)?;
+                        found2.set(wingosen_typing::shown_late(&before, &forms).map(str::to_owned));
+                    }
+                    return Ok(());
+                }
                 for form in forms {
                     if symbol_at_caret(&ctx2, ec, &form)?.is_some() {
                         found2.set(Some(form));
@@ -2042,6 +2129,9 @@ impl TextService_Impl {
         if edit.ctx != ctx_id(ctx) {
             return false;
         }
+        if self.inner.borrow().as_keys {
+            return self.symbol_as_keys(&edit);
+        }
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
         let ctx2 = ctx.clone();
@@ -2070,6 +2160,29 @@ impl TextService_Impl {
             self.symbol_written(end);
         }
         done.get()
+    }
+
+    /// `symbol_write` for `as_keys`: sent straight to the window, as
+    /// `type_as_keys` does.
+    fn symbol_as_keys(&self, edit: &SymbolEdit) -> bool {
+        let (Some(hwnd), Some(_)) = (imm::focus(), edit.end) else { return false };
+        let to = edit.written();
+        imm::send_backspaces(hwnd, edit.key.encode_utf16().count());
+        imm::send_chars(hwnd, &to);
+        config::detail("as keys: symbol macro sent");
+        self.symbol_written(edit.end);
+        // The app may report the text between those keys too.
+        let mut inner = self.inner.borrow_mut();
+        let word = |shown: &str| trailing_word(shown).unwrap_or("").to_owned();
+        let ends = |s: &str| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect::<Vec<_>>();
+        for i in ends(&edit.key).into_iter().rev() {
+            own_set(&mut inner, word(&edit.key[..i]));
+        }
+        for i in ends(&to) {
+            own_set(&mut inner, word(&to[..i]));
+        }
+        inner.own_sent = Some(std::time::Instant::now());
+        true
     }
 
     /// `symbol_write` on a composition route: the open composition ends as
@@ -2369,6 +2482,18 @@ impl TextService_Impl {
         if std::mem::take(&mut self.inner.borrow_mut().window_back) {
             self.follow_window_backspace();
         }
+        if !composing && letter.is_none() && !is_toggle_or_shift(vk) {
+            let unread = self.inner.borrow().word.erase_unread() && self.uses_composition(ctx);
+            let mut inner = self.inner.borrow_mut();
+            if unread {
+                // The field showed nothing of what the last Backspace left. A
+                // letter reads it once more first (`type_in_composition`).
+                inner.word.moved();
+            }
+            if vk == VK_BACK.0 as usize {
+                inner.word.backspace();
+            }
+        }
         if vk == 0x08 && !composing && self.wants_window(ctx) {
             self.inner.borrow_mut().window_back = true;
         }
@@ -2567,10 +2692,16 @@ impl TextService_Impl {
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
                     }
-                    if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
+                    // One that shows its text is read once the character is gone.
+                    let read = self.inner.borrow().shows_text == Some(ctx_id(ctx));
+                    if back && plan == Plan::Pass && !read && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
-                        // Đoán dấu guesses no longer ends there.
-                        self.inner.borrow_mut().word.moved();
+                        // Đoán dấu guesses no longer ends there. Over the end of
+                        // the last word, the field may show that word next.
+                        let mut inner = self.inner.borrow_mut();
+                        if !inner.word.erase_unread() {
+                            inner.word.moved();
+                        }
                     }
                     plan
                 }
@@ -2916,6 +3047,8 @@ impl TextService_Impl {
         }
         if vk == VK_BACK.0 as usize && r.after > 0 {
             r.after -= 1;
+            // The engine's sentence holds a separator the text no longer does.
+            inner.word.moved();
             return Some(Plan::Pass);
         }
         if let Some(ch) = letter
@@ -2935,8 +3068,13 @@ impl TextService_Impl {
             inner.replay = Some(replay);
             return Some(Plan::Recall);
         }
-        if letter.is_none() && is_printable(vk) && typed_char(vk).is_some() {
+        if letter.is_none()
+            && is_printable(vk)
+            && let Some(c) = typed_char(vk)
+        {
             r.after += 1;
+            // A period here ends the sentence too.
+            inner.word.app_typed_end(c);
             return Some(Plan::Pass);
         }
         inner.recall = None;
@@ -4203,6 +4341,23 @@ impl TextService_Impl {
         }
     }
 
+    /// In English every key is left to the app, but for one that would overtake Vietnamese ones the
+    /// app has yet to take.
+    fn english_plan(&self, ctx: Option<&ITfContext>, vk: usize) -> Plan {
+        // Shift+Space may be an editor command, as at a word end.
+        if vk == 0x20 && key_down(VK_SHIFT.0) {
+            return Plan::Pass;
+        }
+        let behind = self.keep_behind(vk, Plan::Pass);
+        if behind != Plan::Pass || modifier_down() || !ctx.is_some_and(|ctx| self.has_queue(ctx)) {
+            return behind;
+        }
+        if vk == VK_BACK.0 as usize {
+            return Plan::Queue(Queued::Back);
+        }
+        typed_char(vk).map_or(Plan::Pass, |c| Plan::Queue(Queued::English(c)))
+    }
+
     fn has_queue(&self, ctx: &ITfContext) -> bool {
         self.inner.borrow().queued.is_some_and(|(id, n)| id == ctx_id(ctx) && n > 0)
     }
@@ -4281,10 +4436,12 @@ impl TextService_Impl {
         }
         let off = keyboard_disabled(ctx);
         let (delete, insert) = match key {
+            Queued::English(c) => (0, c.to_string()),
             // The field turned the keyboard off before the app let this key
             // in: it goes in as typed, rewriting nothing.
             Queued::Text(c) | Queued::Letter(c) if off => (0, c.to_string()),
             Queued::Back if empty => {
+                self.inner.borrow_mut().word.backspace();
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
@@ -4414,8 +4571,10 @@ impl TextService_Impl {
         let eaten2 = eaten.clone();
         let dropped = Rc::new(Cell::new(false));
         let dropped2 = dropped.clone();
+        let firefox = imm::focus().is_some_and(imm::is_mozilla);
+        let firefox_bar = firefox && self.field_has_scope(ctx, &URL_SCOPE) == Some(true);
         let granted = self.request(ctx, sync_flags(true), move |ec| {
-            let Some(sel) = edit::selection(&ctx2, ec)? else {
+            let Some(mut sel) = edit::selection(&ctx2, ec)? else {
                 config::log("in-place: no selection");
                 this.refuse_in_place(&ctx2);
                 return Ok(());
@@ -4434,12 +4593,20 @@ impl TextService_Impl {
                 // Space or punctuation replaces a selection: the app's job.
                 return Ok(());
             }
-            if !edit::is_empty(&sel, ec)? {
-                // A selection running to the end of the text is an inline
-                // suggestion (address bars). It is dropped in an edit of its
-                // own and the letter typed in a second one: Chromium applies
-                // both in one edit with a range one short and leaves the
-                // suggestion's last character behind.
+            // A selection running to the end of the text is an inline
+            // suggestion (address bars). Firefox fills it in again as soon as
+            // it is deleted, so there it goes in the same edit as the letter.
+            let mut suggestion = firefox && !edit::is_empty(&sel, ec)? && edit::char_after(&sel, ec)?.is_none();
+            if firefox_bar && this.unselected_suggestion(&sel, ec)? {
+                config::detail("in-place: suggestion not selected yet");
+                sel = edit::to_end(&sel, ec)?;
+                suggestion = true;
+            }
+            if !edit::is_empty(&sel, ec)? && !suggestion {
+                // Elsewhere it is dropped in an edit of its own and the
+                // letter typed in a second one: Chromium applies both in one
+                // edit with a range one short and leaves the suggestion's
+                // last character behind.
                 let recent = this.inner.borrow().dropped_at.is_some_and(|t| t.elapsed().as_millis() < 300);
                 if edit::char_after(&sel, ec)?.is_none() && !recent {
                     edit::clear(&sel, ec)?;
@@ -4512,7 +4679,13 @@ impl TextService_Impl {
             }
             let (del_chars, insert) = suffix_edit(replaced, &new);
             let delete = utf16_len_of_last_chars(replaced, del_chars);
-            if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
+            let written = if suggestion {
+                config::detail("in-place: suggestion replaced with the word");
+                edit::replace_with_selection(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION)
+            } else {
+                edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION)
+            };
+            if let Err(e) = written {
                 config::log(&format!("in-place edit failed: {e:?}"));
                 this.inner.borrow_mut().word.field_edit_failed();
                 this.refuse_in_place(&ctx2);
@@ -4575,6 +4748,24 @@ impl TextService_Impl {
             Granted::Busy => self.queue_key(ctx, Queued::Letter(ch)),
             Granted::Refused => false,
         }
+    }
+
+    /// Whether what follows the caret `sel` in Firefox's address bar is a
+    /// suggestion it has shown but not selected yet: text that came after a
+    /// caret at the end moments ago, with no key or click moving the caret
+    /// since. Anything else after the caret is the user's.
+    fn unselected_suggestion(&self, sel: &ITfRange, ec: u32) -> Result<bool> {
+        if !edit::is_empty(sel, ec)? {
+            return Ok(false);
+        }
+        let follows = edit::char_after(sel, ec)?.is_some();
+        let clicks = clicks_now();
+        let mut inner = self.inner.borrow_mut();
+        // Without the watch a click may have moved the caret unseen.
+        if clicks == CLICKS_UNKNOWN || inner.caret_gate.placed(clicks) {
+            inner.firefox_end = None;
+        }
+        Ok(follows && inner.firefox_end.is_some_and(|t| t.elapsed().as_millis() < 1000))
     }
 
     /// Enter in a context that takes in-place edits: the word is rewritten as
@@ -4722,10 +4913,11 @@ impl TextService_Impl {
             // tap of the lock key counts it as handled.
             // Delete and Ctrl+V may put a letter after the caret as well.
             let edits = wingosen_typing::shortcut_edits(vk, key_down(VK_CONTROL.0), key_down(VK_SHIFT.0));
-            if (wingosen_typing::moves_caret(vk) || edits || inner.caret_gate.placed(clicks_now()))
-                && let Some(after) = &mut inner.after_caret
-            {
-                after.moved();
+            if wingosen_typing::moves_caret(vk) || edits || inner.caret_gate.placed(clicks_now()) {
+                inner.firefox_end = None;
+                if let Some(after) = &mut inner.after_caret {
+                    after.moved();
+                }
             }
             // A key claimed for a retone: `write_retone` notes what it typed.
             if !std::mem::take(&mut inner.retone_claimed) && !still && !is_toggle_or_shift(vk) {
@@ -5068,6 +5260,18 @@ impl TextService_Impl {
                     // back to it (Backspace, arrows, Home/End) lands on it.
                     // Only where composition is the chosen mode: contexts
                     // that fell back to it may not report their text.
+                    if this.inner.borrow().word.erase_unread() {
+                        let text = edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default();
+                        let mut inner = this.inner.borrow_mut();
+                        if !text.is_empty() {
+                            sync_word(&mut inner, &text);
+                        }
+                        if inner.word.erase_unread() {
+                            // The field does not show what the Backspace left.
+                            inner.word.moved();
+                        }
+                    }
+                    let letter_after = edit::char_after(&sel, ec).ok().map(|c| c.filter(|c| is_word_char(*c)));
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
                     let mode = this.inner.borrow().mode;
@@ -5075,7 +5279,10 @@ impl TextService_Impl {
                     let seed = match mode {
                         // Just rewritten by us: the app may not report it yet.
                         EditMode::Composition if next.is_some() => next,
-                        EditMode::Composition if !after_commit => word_to_recompose(ec, &sel)?,
+                        EditMode::Composition if !after_commit => match letter_after {
+                            Some(after) => word_to_recompose(ec, &sel, after, &this.inner.borrow())?,
+                            None => None,
+                        },
                         _ => None,
                     };
                     // A word read from the text (not one we just wrote, which
@@ -5129,10 +5336,15 @@ impl TextService_Impl {
                             }
                         };
                         let mut inner = this.inner.borrow_mut();
+                        let reopened = inner.reseed.is_none()
+                            && seed.as_deref().is_some_and(|w| inner.word.has_reopened(w));
+                        if !reopened {
+                            inner.letter_after = letter_after;
+                        }
                         if inner.reseed.is_none() && seed.is_none() {
                             // A word typed afresh: the sentence goes on.
                             inner.word.reset_word();
-                        } else {
+                        } else if !reopened {
                             inner.word.reset();
                         }
                         inner.composition = Some(c.clone());
@@ -5253,6 +5465,148 @@ impl TextService_Impl {
         })
     }
 
+    fn plan_all(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        self.inner.borrow_mut().paste_edit = None;
+        let plan = self.plan(ctx, vk);
+        if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { self.keep_behind(vk, plan) }
+    }
+
+    /// Whether this key ends a macro whose text is pasted, with the whole
+    /// abbreviation just before the caret. Not in a console, where each line
+    /// would run, nor in a cell or an address or number field.
+    fn plan_paste(&self, ctx: &ITfContext, vk: usize, plan: Plan) -> bool {
+        let symbol = matches!(plan, Plan::Symbol | Plan::ComposedSymbol | Plan::WindowSymbol(_));
+        let ends = vk == VK_RETURN.0 as usize || word_end_char(vk).is_some();
+        let writes = symbol
+            || matches!(
+                plan,
+                Plan::Pass
+                    | Plan::Letter(_)
+                    | Plan::EndComposition
+                    | Plan::EndCompositionLine
+                    | Plan::EndLine
+                    | Plan::CommitWith(_)
+                    | Plan::Imm(_)
+                    | Plan::ImmLine
+                    | Plan::Quick(_)
+                    | Plan::WindowQuick(..)
+            );
+        if !ends || !writes || modifier_down() || self.composing_key(vk).is_some() {
+            return false;
+        }
+        let found = {
+            let inner = self.inner.borrow();
+            match &inner.symbol_edit {
+                Some(edit) if symbol => {
+                    wingosen_typing::pasted(&edit.text).then(|| (edit.key.clone(), edit.text.clone()))
+                }
+                _ => inner.word.end_pastes().map(|text| (inner.word.shown().to_owned(), text)),
+            }
+        };
+        let Some((key, text)) = found else { return false };
+        // Also with typing in consoles turned off.
+        if self.inner.borrow().console
+            || self.web_terminal_here()
+            || self.inner.borrow().sent_keys
+            || self.known_game(ctx)
+            || config::excel()
+            || read_only(ctx)
+            || self.has_queue(ctx)
+            || self.url_field(ctx)
+            || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true)
+            || !(symbol || self.word_before_caret(ctx, &key))
+        {
+            return false;
+        }
+        let instead = (!symbol || !text.contains('\n')).then_some(plan);
+        let edit = PasteEdit { ctx: ctx_id(ctx), erase: key.chars().count(), text, instead };
+        self.inner.borrow_mut().paste_edit = Some(edit);
+        true
+    }
+
+    /// Whether the word is whole: no letter before it, and shown where the
+    /// field can be read.
+    fn word_before_caret(&self, ctx: &ITfContext, word: &str) -> bool {
+        let whole = |before: &str, word: &str| {
+            before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
+        };
+        let composition = self.inner.borrow().composition.clone();
+        if composition.is_none() && is_imm_emulated(ctx) {
+            return imm::focus().and_then(imm::document_feed).is_some_and(|feed| !feed.has_selection() && whole(&feed.before(), word));
+        }
+        if composition.is_none() && self.inner.borrow().as_keys {
+            return true;
+        }
+        let units = word.encode_utf16().count() + 2;
+        let prefix = self.inner.borrow().prefix.clone();
+        let found = Rc::new(Cell::new(false));
+        let found2 = found.clone();
+        let ctx2 = ctx.clone();
+        let word = word.to_owned();
+        self.edit(ctx, false, move |ec| {
+            found2.set(match &composition {
+                Some(comp) => !composition_joins_letters(ec, comp, &prefix)?,
+                None => match edit::selection(&ctx2, ec)? {
+                    Some(sel) if edit::is_empty(&sel, ec)? => {
+                        whole(&edit::text_before(&sel, ec, units)?, &word)
+                    }
+                    _ => false,
+                },
+            });
+            Ok(())
+        });
+        found.get()
+    }
+
+    /// Pastes `Inner::paste_edit`, the key behind it. When that cannot be
+    /// done, the plan for the key instead.
+    fn paste_macro(&self, ctx: &ITfContext, vk: usize, lparam: LPARAM) -> Option<Plan> {
+        let edit = self.inner.borrow_mut().paste_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        if let Some(edit) = &edit
+            && crate::convert_key::paste::start(edit.erase, &edit.text)
+        {
+            crate::convert_key::paste::hold(vk, lparam);
+            // The keys just sent come behind this.
+            if self.inner.borrow().composition.is_some() {
+                self.end_composition(ctx);
+            }
+            let mut inner = self.inner.borrow_mut();
+            inner.symbol_edit = None;
+            inner.symbols.forget();
+            inner.recall = None;
+            inner.word.moved();
+            return None;
+        }
+        Some(edit.and_then(|e| e.instead).unwrap_or_else(|| {
+            self.inner.borrow_mut().symbol_edit = None;
+            let usual = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
+            self.keep_behind(vk, usual)
+        }))
+    }
+
+    /// A key while a macro's text is pasted: ours goes to the app, the user's
+    /// waits to go behind the text. None when no paste is under way, and for
+    /// one of the user's that waited and is now typed.
+    fn key_in_paste(&self, vk: usize, lparam: LPARAM, down: bool) -> Option<bool> {
+        if !crate::convert_key::paste::holding() {
+            return None;
+        }
+        if imm::no_scan_code(lparam) {
+            let typed = !is_toggle_or_shift(vk) && !modifier_down() && crate::convert_key::paste::came_back(vk);
+            return if typed { None } else { Some(false) };
+        }
+        if is_toggle_or_shift(vk) || modifier_down() {
+            self.tap_down(vk);
+            return Some(false);
+        }
+        if down {
+            crate::convert_key::paste::hold(vk, lparam);
+        } else {
+            crate::convert_key::paste::claim();
+        }
+        Some(true)
+    }
+
     fn commit_with(&self, ctx: &ITfContext, c: char) -> bool {
         let this = self.to_object();
         let ctx2 = ctx.clone();
@@ -5343,7 +5697,7 @@ impl TextService_Impl {
                     // A guess written stays for Backspace to take back.
                     inner.word.forget_dropped();
                 }
-            } else if this.inner.borrow().word.guesses() {
+            } else if this.inner.borrow().word.follows_sentence() {
                 // Unchanged, the key still ends the word in the engine, which
                 // goes on with the sentence: the field may not show the text
                 // committed (Chromium), so it cannot be read back from there.
@@ -5829,10 +6183,14 @@ impl TextService_Impl {
             inner.retoned = None;
             inner.retone_plan = None;
             inner.private = None;
+            inner.shows_text = None;
+            inner.letter_after = None;
+            inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
                 after.moved();
             }
+            inner.firefox_end = None;
             inner.quick.forget();
             inner.symbols.forget();
             inner.symbol_edit = None;
@@ -6116,19 +6474,23 @@ fn composition_joins_letters(ec: u32, comp: &ITfComposition, prefix: &str) -> Re
     Ok(rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
 }
 
-fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
+fn word_to_recompose(ec: u32, sel: &ITfRange, letter_after: Option<char>, inner: &Inner) -> Result<Option<String>> {
     if !edit::is_empty(sel, ec)? {
         config::detail("composition: selection not empty, no word picked up");
-        return Ok(None);
-    }
-    if edit::char_after(sel, ec)?.is_some_and(is_word_char) {
-        config::detail("composition: letter after the caret, no word picked up");
         return Ok(None);
     }
     let Ok(text) = edit::text_before(sel, ec, READ_BACK) else {
         config::detail("composition: text before the caret unreadable");
         return Ok(None);
     };
+    // VS Code may still report a letter it has just replaced after the caret:
+    // a word taken up again ends at the caret unless that letter stood there as it began.
+    let ends_here = inner.letter_after.is_some_and(|c| c != letter_after)
+        && trailing_word(&text).is_some_and(|w| inner.word.has_reopened(w));
+    if letter_after.is_some() && !ends_here {
+        config::detail("composition: letter after the caret, no word picked up");
+        return Ok(None);
+    }
     let word = trailing_word(&text).filter(|w| !w.is_empty()).map(str::to_owned);
     if word.is_none() {
         config::detail(&format!("composition: no word in {} chars before the caret", text.chars().count()));
@@ -6294,7 +6656,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             // Taken first: a borrow in the loop head would live through the loop.
             let watches = {
                 let mut inner = self.inner.borrow_mut();
-                [inner.settings_watch.take()]
+                [inner.settings_watch.take(), inner.mode_watch.take()]
             };
             for watch in watches {
                 if let Some((comp, cookie)) = watch
@@ -6327,6 +6689,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();
                     inner.after_caret = config::suggests_after_caret().then(Default::default);
+                    inner.firefox_end = None;
                     inner.sent_keys = config::listed_sent_keys();
                     inner.console_del = inner.sent_keys || config::console_del();
                     inner.force_console = inner.sent_keys || config::listed_console();
@@ -6362,6 +6725,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
+                self.follow_mode();
                 self.fit_button();
                 crate::tray::tell(true);
                 crate::logwin::open();
@@ -6433,6 +6797,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) || self.sent_key_back(lparam, true) {
                 return Ok(false.into());
             }
+            if let Some(eaten) = self.key_in_paste(wparam.0, lparam, false) {
+                return Ok(eaten.into());
+            }
+            if self.inner.borrow().english {
+                self.tap_down(wparam.0);
+                return Ok((self.english_plan(pic.as_ref(), wparam.0) != Plan::Pass).into());
+            }
             self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
@@ -6451,7 +6822,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
                 return Ok(true.into());
             }
-            let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
+            let plan = self.plan_all(ctx, wparam.0);
             self.watch_letter(ctx, wparam.0, plan);
             self.note_caret_key(wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
@@ -6466,6 +6837,19 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnKeyDown", || {
             if imm::is_ours(wparam.0) || self.sent_key_back(lparam, false) {
                 return Ok(false.into());
+            }
+            if let Some(eaten) = self.key_in_paste(wparam.0, lparam, true) {
+                return Ok(eaten.into());
+            }
+            if self.inner.borrow().english {
+                // Ctrl and Shift come here without OnTestKeyDown.
+                self.tap_down(wparam.0);
+                let sent = match (pic.as_ref(), self.english_plan(pic.as_ref(), wparam.0)) {
+                    (Some(ctx), Plan::Queue(key)) => self.queue_key(ctx, key),
+                    (_, Plan::Behind(c)) => self.queue_keys(0, &c.to_string()),
+                    _ => false,
+                };
+                return Ok(sent.into());
             }
             // Not every app tests a key first; seen twice, a key counts once.
             self.watch_overwrite(wparam.0);
@@ -6485,11 +6869,23 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     if self.confirm_vanished(ctx, wparam.0) {
                         return Ok(true.into());
                     }
-                    let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
+                    let plan = self.plan_all(ctx, wparam.0);
                     self.watch_letter(ctx, wparam.0, plan);
                     self.note_caret_key(wparam.0, plan);
                     (false, plan)
                 }
+            };
+            let plan = if plan == Plan::Paste {
+                match self.paste_macro(ctx, wparam.0, lparam) {
+                    None => return Ok(true.into()),
+                    // Claimed and handed back, an IMM32 app drops the key.
+                    Some(Plan::Pass) if is_imm_emulated(ctx) => {
+                        return Ok(imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)).into());
+                    }
+                    Some(instead) => instead,
+                }
+            } else {
+                plan
             };
             let mut symbol_kept = None;
             let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
@@ -6511,6 +6907,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 plan
             };
             let eaten = match plan {
+                // Written above.
+                Plan::Paste => true,
                 Plan::Pass => {
                     if !tested && self.console_on() {
                         self.console_pass(wparam.0);
@@ -6718,8 +7116,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
+            if imm::no_scan_code(l) {
+                crate::convert_key::paste::came_up(w.0);
+            }
+            if self.inner.borrow().english {
+                self.tap_up(pic.as_ref(), w.0);
+                return Ok(false.into());
+            }
             if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
@@ -6728,8 +7133,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
+            if imm::no_scan_code(l) {
+                crate::convert_key::paste::came_up(w.0);
+            }
+            if self.inner.borrow().english {
+                self.tap_up(pic.as_ref(), w.0);
+                return Ok(false.into());
+            }
             if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
@@ -6776,11 +7188,16 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
         guard("OnChange", || {
             if !guid.is_null() && unsafe { *guid } == SETTINGS_COMPARTMENT {
                 self.reload_settings();
+            } else if !guid.is_null() && unsafe { *guid } == MODE_COMPARTMENT {
+                self.follow_mode();
             }
             Ok(())
         })
     }
 }
+
+/// 1 while the UniKey style types English. Must match ngosen-tray's mode.rs.
+const MODE_COMPARTMENT: GUID = GUID::from_u128(0x7d0e3a94_52c6_4b1f_8e27_c41b96f0da35);
 
 /// The settings window bumps this global compartment after it saves a
 /// setting; every process reads its settings again (measured 2026-12-09,
@@ -6935,27 +7352,81 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 impl TextService_Impl {
-    /// Subscribes to the settings window's bump.
+    /// Subscribes to the settings window's bump and to the mode.
     fn watch_settings(&self, tm: &ITfThreadMgr) {
-        let got = (|| -> Result<(ITfCompartment, u32)> {
-            let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(&SETTINGS_COMPARTMENT)? };
-            let sink: ITfCompartmentEventSink = self.to_interface();
-            let unknown: IUnknown = sink.cast()?;
-            let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
-            Ok((comp, cookie))
-        })();
-        match got {
+        match self.watch_compartment(tm, &SETTINGS_COMPARTMENT) {
             Ok(w) => self.inner.borrow_mut().settings_watch = Some(w),
             Err(e) => config::log(&format!("settings: compartment unavailable: {e:?}")),
         }
+        match self.watch_compartment(tm, &MODE_COMPARTMENT) {
+            Ok(w) => self.inner.borrow_mut().mode_watch = Some(w),
+            Err(e) => config::log(&format!("mode: compartment unavailable: {e:?}")),
+        }
+    }
+
+    /// The mode changed, or this thread just started. Under Vietnamese, Windows' own keyboards
+    /// switch and the mode says nothing.
+    fn follow_mode(&self) {
+        let value = {
+            let inner = self.inner.borrow();
+            inner.mode_watch.as_ref().and_then(|(comp, _)| unsafe { comp.GetValue() }.ok())
+        };
+        let set = value.is_some_and(|v| i32::try_from(&v) == Ok(1));
+        let english = set && crate::tray::under_english();
+        // Also when nothing changes here: the thread's service before this one may have left it.
+        crate::langbar::set_english(english);
+        if english == std::mem::replace(&mut self.inner.borrow_mut().english, english) {
+            return;
+        }
+        self.leave_typed_text();
+        let mut inner = self.inner.borrow_mut();
+        forget_kept_words(&mut inner);
+        inner.word.reset();
+        inner.tested = None;
+        inner.swallow = None;
+        inner.tap.reset();
+        inner.slash.moved();
+        inner.quick.forget();
+        inner.capital.forget();
+        drop(inner);
+        self.preserve_convert_key();
+        let button = self.inner.borrow().button.clone();
+        if let Some(button) = button {
+            button.redraw_icon();
+        }
+        config::log(if english { "mode: English" } else { "mode: Vietnamese" });
+    }
+
+    /// Switches the mode for every app, in place of ngosen-tray.
+    fn switch_mode(&self) {
+        let (mode, tid, english) = {
+            let inner = self.inner.borrow();
+            (inner.mode_watch.as_ref().map(|(comp, _)| comp.clone()), inner.tid, inner.english)
+        };
+        let Some(mode) = mode else { return };
+        let value = windows::Win32::System::Variant::VARIANT::from(i32::from(!english));
+        if let Err(e) = unsafe { mode.SetValue(tid, &value) } {
+            config::log(&format!("mode: not switched: {e:?}"));
+        }
+    }
+
+    fn watch_compartment(&self, tm: &ITfThreadMgr, id: &GUID) -> Result<(ITfCompartment, u32)> {
+        let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(id)? };
+        let sink: ITfCompartmentEventSink = self.to_interface();
+        let unknown: IUnknown = sink.cast()?;
+        let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
+        Ok((comp, cookie))
     }
 
     fn unwatch_settings(&self) {
-        let watch = self.inner.borrow_mut().settings_watch.take();
-        if let Some((comp, cookie)) = watch
-            && let Ok(source) = comp.cast::<ITfSource>()
-        {
-            let _ = unsafe { source.UnadviseSink(cookie) };
+        let watches = {
+            let mut inner = self.inner.borrow_mut();
+            [inner.settings_watch.take(), inner.mode_watch.take()]
+        };
+        for (comp, cookie) in watches.into_iter().flatten() {
+            if let Ok(source) = comp.cast::<ITfSource>() {
+                let _ = unsafe { source.UnadviseSink(cookie) };
+            }
         }
     }
 
@@ -7173,8 +7644,16 @@ impl TextService_Impl {
         // Ctrl+Shift (Tap::CtrlShift) is Windows' switch between its
         // keyboards: not a lock tap. The lock rewrites the word: never in a
         // field that turned the keyboard off.
+        if tap == Tap::CtrlShift && crate::tray::under_english() {
+            match own_mode::tap_goes(crate::tray::tapped()) {
+                TapGoes::Nowhere => {}
+                TapGoes::ToTray => crate::tray::tell_switch_tap(),
+                TapGoes::ToMode => self.switch_mode(),
+            }
+        }
         if let Tap::Single(key) = tap
             && Some(key) == lock_key
+            && !self.inner.borrow().english
             && !ctx.is_some_and(keyboard_disabled)
         {
             self.lock_word(ctx);
@@ -7471,11 +7950,12 @@ impl TextService_Impl {
     }
 
     /// Keeps the conversion hotkey from the app, or gives back the one kept
-    /// before, on activation and when the settings change.
+    /// before, on activation and when the settings or the mode change.
     fn preserve_convert_key(&self) {
         let (tm, tid, want, had) = {
             let inner = self.inner.borrow();
-            (inner.thread_mgr.clone(), inner.tid, inner.convert_key, inner.convert_preserved)
+            // In English every key is the app's.
+            (inner.thread_mgr.clone(), inner.tid, inner.convert_key.filter(|_| !inner.english), inner.convert_preserved)
         };
         if want == had {
             return;
@@ -7573,6 +8053,11 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 Some(sel) => edit::is_empty(sel, ec)?,
                 None => false,
             };
+            if let Some(sel) = sel.as_ref().filter(|_| caret && !inner.english && imm::focus().is_some_and(imm::is_mozilla)) {
+                if edit::char_after(sel, ec)?.is_none() {
+                    inner.firefox_end = Some(std::time::Instant::now());
+                }
+            }
             let before = match &sel {
                 Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, LEAD_READ)?,
                 _ => String::new(),
@@ -7610,7 +8095,11 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let read_nothing = caret
                 && before.is_empty()
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
-            if read_nothing && composes && is_transitory(ctx) && inner.word.guesses() {
+            if before.split_whitespace().nth(1).is_some() {
+                inner.shows_text = Some(id);
+            }
+            let keeps = inner.word.guesses() || inner.shows_text != Some(id);
+            if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
             }

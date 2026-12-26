@@ -255,6 +255,17 @@ pub fn at_word_start(before: &str, run: &str) -> bool {
         && before[..before.len() - run.len()].chars().next_back().is_none_or(|c| c.is_whitespace() || c == '\u{a0}')
 }
 
+/// The one of `forms` that the text before the caret shows, or is about to:
+/// an app that reports its text late may miss the last keys. With several
+/// forms only the last key may be missing, as less does not tell them apart.
+pub fn shown_late<'a>(before: &str, forms: &'a [String]) -> Option<&'a str> {
+    let shows = |part: &str| !part.is_empty() && at_word_start(before, part);
+    let missing = |form: &str, n: usize| form.char_indices().nth_back(n - 1).is_some_and(|(i, _)| shows(&form[..i]));
+    let most = if let [form] = forms { form.chars().count() } else { 1 };
+    let whole = forms.iter().find(|f| shows(f));
+    whole.or_else(|| forms.iter().find(|f| (1..=most).any(|n| missing(f, n)))).map(String::as_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,5 +426,23 @@ mod tests {
         assert!(!at_word_start("a>=", ">="));
         assert!(!at_word_start("≥", ">="));
         assert!(!at_word_start("", ""));
+    }
+
+    #[test]
+    fn a_run_shown_late() {
+        let one = ["mau1".to_owned()];
+        assert_eq!(shown_late("gui mau1", &one), Some("mau1"));
+        assert_eq!(shown_late("gui mau", &one), Some("mau1"));
+        assert_eq!(shown_late("m", &one), Some("mau1"));
+        // Nothing of it, or another word: the caret may be elsewhere.
+        assert_eq!(shown_late("", &one), None);
+        assert_eq!(shown_late("gui ", &one), None);
+        assert_eq!(shown_late("xmau1", &one), None);
+        assert_eq!(shown_late("xmau", &one), None);
+        // `aa1`, where the `a` of `aa` is no sign of how many to delete.
+        let two = ["aa1".to_owned(), "\u{e2}1".to_owned()];
+        assert_eq!(shown_late("\u{e2}1", &two), Some("\u{e2}1"));
+        assert_eq!(shown_late("\u{e2}", &two), Some("\u{e2}1"));
+        assert_eq!(shown_late("a", &two), None);
     }
 }

@@ -1,11 +1,11 @@
 //! Lays out and draws the window in one pass: the pane, the page's blocks, the message, a question.
 use super::*;
-use crate::apps;
 use crate::pages::{self, Block, Side};
 use crate::words::{
     PAGE_ICONS, PAGES, Question, button_name, choice_icon, field_name, keep_button, list_of, question, row_buttons,
     sub_title,
 };
+use crate::{apps, macros};
 
 const NAV: i32 = 236;
 /// Longer lines of small text are hard to follow.
@@ -94,7 +94,7 @@ impl Pen<'_> {
                     k.off
                 } else if primary {
                     k.act_ink
-                } else if act.id == "app-delete" {
+                } else if matches!(act.id, "app-delete" | "template-delete") {
                     k.bad
                 } else {
                     k.ink
@@ -625,6 +625,124 @@ impl Pen<'_> {
         self.button(push(id), label, label, false, false, self.x + self.w - w, self.y + all / 2);
         self.y += all + self.px(8);
     }
+    /// A list with the open entry marked in it, and beside it (below, in a narrow window) that entry.
+    fn templates(&mut self) {
+        let (h, gap) = (self.px(36), self.px(8));
+        // Always clear of the message, so that nothing moves each time one shows.
+        let bottom = (self.c.h - self.app.scroll - self.px(68)).max(self.y + self.px(340));
+        let (x, y, w) = (self.x, self.y, self.w);
+        let beside = w >= self.px(540);
+        let lw = if beside { (w * 36 / 100).clamp(self.px(210), self.px(320)) } else { w };
+        let end = if beside { bottom } else { y + self.px(280) };
+        self.field("template-find", RECT { left: x, top: y, right: x + lw, bottom: y + h }, false);
+        self.template_list(RECT { left: x, top: y + h + gap, right: x + lw, bottom: end - h - gap });
+        self.button(push("template-add"), "Thêm mẫu", "Thêm mẫu", false, false, x, end - h / 2);
+        if beside {
+            let left = x + lw + self.px(24);
+            self.template_entry(RECT { left, top: y, right: x + w, bottom });
+            self.y = bottom - self.px(20);
+        } else {
+            let top = end + self.px(24);
+            let bottom = top + self.px(360);
+            self.template_entry(RECT { left: x, top, right: x + w, bottom });
+            self.y = bottom;
+        }
+    }
+    fn template_list(&mut self, r: RECT) {
+        let (k, id) = (self.app.look, "templates");
+        let shown = self.app.state.shown(id).to_vec();
+        let (label, small) = (self.app.fonts.label, self.app.fonts.help);
+        if self.paint {
+            self.boxed(r, k.field, k.btn_edge);
+        }
+        if shown.is_empty() {
+            let wanted = self.app.state.text("template-find").trim();
+            let s = if self.app.state.entries(id).is_empty() {
+                "Chưa có gõ tắt nào.".to_string()
+            } else {
+                format!("Không có gõ tắt nào khớp “{wanted}”.")
+            };
+            let m = self.px(12);
+            self.say(&s, small, k.soft, r.left + m, r.top + m, r.right - r.left - 2 * m);
+            return;
+        }
+        let edge = self.px(2);
+        let r = RECT { left: r.left + edge, top: r.top + edge, right: r.right - edge, bottom: r.bottom - edge };
+        let tall = self.px(52);
+        let tops: Vec<i32> = (0..=shown.len() as i32).map(|n| n * tall).collect();
+        let (all, view) = (tall * shown.len() as i32, r.bottom - r.top);
+        let at = self.app.lists_at.entry(id).or_default();
+        *at = (*at).clamp(0, (all - view).max(0));
+        let scroll = *at;
+        self.note(Node::List(id));
+        let old = self.c.clip_to(r);
+        let open = self.app.state.template.place(self.app.state.entries(id));
+        let right = r.right - self.px(if all > view { 20 } else { 12 });
+        for n in (scroll / tall) as usize..shown.len() {
+            let top = r.top + tops[n] - scroll;
+            if top >= r.bottom {
+                break;
+            }
+            let (key, text) = self.app.state.entries(id)[shown[n]].clone();
+            let act = Act { kind: Kind::Push, id: "template-open", row: n as u32 };
+            // Room inside for the ring of the keyboard's focus.
+            let m = self.px(5);
+            let cell = RECT { left: r.left + m, top: top + m, right: r.right - m, bottom: top + tall - m };
+            if self.paint {
+                let whole = RECT { left: r.left, top, right: r.right, bottom: top + tall };
+                if open == Some(shown[n]) {
+                    self.c.fill(whole, 0, k.tint);
+                    let bar = RECT { right: r.left + self.px(3), ..whole };
+                    self.c.fill(bar, 0, k.accent);
+                } else if self.app.hover == Some(act) {
+                    self.c.fill(whole, 0, k.btn);
+                }
+                let lines = macros::line_count(&text);
+                let count = if lines > 1 { format!("{lines} dòng") } else { String::new() };
+                let (left, cw) = (r.left + self.px(12), self.c.width(&count, small));
+                self.c.line(&key, label, k.ink, left, top + self.px(17), right - cw - self.px(8) - left);
+                self.c.line(&count, small, k.soft, right - cw, top + self.px(17), cw + 1);
+                self.c.line(macros::first_line(&text), small, k.soft, left, top + self.px(36), right - left);
+            }
+            self.hit(cell, act, &button_name(act.id, &key, false), "");
+        }
+        self.list_bar(id, r, all, scroll, view);
+        self.c.set_clip(old);
+        self.app.lists.push(ListBox { id, rect: r, scroll, tops, shown });
+    }
+    fn template_entry(&mut self, r: RECT) {
+        let (k, small) = (self.app.look, self.app.fonts.help);
+        let (h, gap, w) = (self.px(36), self.px(8), r.right - r.left);
+        let problem = self.app.state.template_problem();
+        let mut y = r.top;
+        y += self.say(field_name("template-key").0, small, k.soft, r.left, y, w) + self.px(4);
+        let kw = w.min(self.px(240));
+        self.field("template-key", RECT { left: r.left, top: y, right: r.left + kw, bottom: y + h }, false);
+        y += h + self.px(12);
+        let long = self.app.state.text("template-text").chars().count();
+        let most = wingosen_typing::MAX_TEXT_CHARS;
+        let count = format!("{}/{} ký tự", words::count(long), words::count(most));
+        let cw = self.c.width(&count, small) + 1;
+        let th = self.say(field_name("template-text").0, small, k.soft, r.left, y, w - cw - gap);
+        self.say(&count, small, if long > most { k.bad } else { k.soft }, r.right - cw, y, cw);
+        y += th + self.px(4);
+        let hint = "Tự lưu khi bạn chuyển sang chỗ khác. Mẫu nhiều dòng không bung trong cửa sổ dòng lệnh.";
+        let (hint, color) = match &problem {
+            Some(p) => (p.text.as_str(), if p.unfinished { k.soft } else { k.bad }),
+            None => (hint, k.soft),
+        };
+        // Room for the longest line, so that the field keeps its size while typing.
+        let room = 3 * self.c.text("Ậg", small, 0, 0, 0, w, false);
+        let end = r.bottom - h - gap - room - gap;
+        self.field("template-text", RECT { left: r.left, top: y, right: r.right, bottom: end }, true);
+        self.say(hint, small, color, r.left, end + gap, w);
+        let (mid, label) = (r.bottom - h / 2, "Xoá mẫu");
+        let dw = self.button_width(label);
+        if problem.is_some() {
+            self.button(push("template-drop"), "Bỏ thay đổi", "Bỏ thay đổi", false, false, r.left, mid);
+        }
+        self.button(push("template-delete"), label, label, false, false, r.right - dw, mid);
+    }
     fn small(&mut self, s: &str, after: i32) {
         let (f, k) = (self.app.fonts.help, self.app.look.soft);
         self.y += self.say(s, f, k, self.x, self.y, self.w.min(self.px(TEXT))) + self.px(after);
@@ -726,6 +844,13 @@ impl Pen<'_> {
                 ) + self.px(4);
             }
         }
+        self.list_bar(id, r, all, scroll, view);
+        self.c.set_clip(old);
+        self.app.lists.push(ListBox { id, rect: r, scroll, tops, shown });
+        self.y += view;
+        self.rule(k.hair);
+    }
+    fn list_bar(&mut self, id: Id, r: RECT, all: i32, scroll: i32, view: i32) {
         if all > view {
             let t = thumb(
                 RECT {
@@ -741,13 +866,9 @@ impl Pen<'_> {
             );
             self.app.bars.push(ScrollBar { of: Bar::List(id), thumb: t, area: r, all, seen: view });
             if self.paint {
-                self.c.fill(t, self.px(4), k.edge);
+                self.c.fill(t, self.px(4), self.app.look.edge);
             }
         }
-        self.c.set_clip(old);
-        self.app.lists.push(ListBox { id, rect: r, scroll, tops, shown });
-        self.y += view;
-        self.rule(k.hair);
     }
 
     fn blocks(&mut self, blocks: Vec<Block>) {
@@ -792,6 +913,7 @@ impl Pen<'_> {
                 Block::Heading(s) => self.heading(s),
                 Block::Macro { title, button, cancel } => self.macro_fields(&title, button, cancel),
                 Block::MacroFind => self.macro_find(),
+                Block::Templates => self.templates(),
                 Block::Offer(s, id, label) => self.offer(&s, id, label),
                 Block::Line(s) => {
                     let (f, k) = (self.app.fonts.label, self.app.look.ink);

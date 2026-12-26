@@ -6,9 +6,9 @@
 
 use crate::apps;
 use crate::json::Json;
-use crate::keys::{self, CAPITALS, OLD_LINE_START, Spec};
+use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START, Spec};
 use crate::linux_backup;
-use crate::macros::Pair;
+use crate::macros::{NAME, Pair, TEMPLATES, no_tabs};
 use crate::store::{Area, Registry, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
@@ -17,8 +17,8 @@ use wingosen_typing::{
 };
 
 const VERSION: i32 = 1;
-/// A full macro table at its longest, each letter escaped, takes 12 MB; the rest is for years of learned words.
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// A full macro table at its longest, each letter escaped, takes 48 MB; the rest is for years of learned words.
+pub const MAX_BYTES: usize = 96 * 1024 * 1024;
 /// The first line of the input method's file of learned words, and its highest count of one line.
 const LEARNED_HEADER: &str = "timsen-personal 1\n";
 const MAX_LEARNED_COUNT: u64 = 1 << 40;
@@ -31,6 +31,9 @@ const NOT_ONE: &str = "Đây không phải tệp sao lưu của Ngó Sen, hoặc
 /// reader that knows only the earlier default takes a missing value as on. Unset in a file, they come from
 /// 1.3 or earlier, where that meant on.
 pub use crate::keys::SPELLED_OUT;
+
+/// Settings of earlier versions with nothing left to set: a file holding one restores in full.
+const REMOVED: &[&str] = &["SwitchNotice"];
 
 /// Where the settings and the kept abbreviations live.
 pub trait Place: Registry {
@@ -58,6 +61,8 @@ pub struct Backup {
     pub learned: Option<String>,
     /// Entries of the file this version cannot use.
     pub skipped: usize,
+    /// Macros of a Linux edition left out because they are for typing English.
+    pub english_macros: usize,
     /// From a Linux edition: `words` join the ones here instead of replacing them, and `restore` counts
     /// how many were new in `added`.
     pub from_linux: bool,
@@ -78,7 +83,13 @@ fn lines(reg: &dyn Registry, area: Area, name: &str) -> Result<Vec<String>> {
 fn usable_macros(pairs: Vec<Pair>, skipped: &mut usize) -> Vec<Pair> {
     let mut list = Vec::<Pair>::new();
     let mut at = HashMap::new();
-    for p in pairs {
+    for mut p in pairs {
+        if p.1.contains('\r') {
+            p.1 = p.1.replace("\r\n", "\n");
+        }
+        if p.1.contains('\t') {
+            p.1 = no_tabs(&p.1);
+        }
         let key = p.0.to_lowercase();
         if !valid_abbreviation(&p.0) || !valid_text(&p.1) {
             *skipped += 1;
@@ -117,9 +128,14 @@ fn usable_apps(all: &[Json], skipped: &mut usize) -> Vec<AppRule> {
 }
 
 /// The macros of a file; damaged when an entry is not one at all.
-pub fn macros(all: &[Json], key: &str, text: &str, skipped: &mut usize) -> std::result::Result<Vec<Pair>, String> {
+pub fn macros<'a>(
+    all: impl IntoIterator<Item = &'a Json>,
+    key: &str,
+    text: &str,
+    skipped: &mut usize,
+) -> std::result::Result<Vec<Pair>, String> {
     let part = |m: &Json, name: &str| m.get(name).and_then(Json::scalar).map(String::from);
-    let pairs: Option<Vec<Pair>> = all.iter().map(|m| Some((part(m, key)?, part(m, text)?))).collect();
+    let pairs: Option<Vec<Pair>> = all.into_iter().map(|m| Some((part(m, key)?, part(m, text)?))).collect();
     Ok(usable_macros(pairs.ok_or(DAMAGED)?, skipped))
 }
 
@@ -182,17 +198,20 @@ impl Backup {
             }
             settings.insert(spec.name, value);
         }
-        if place.read(Area::Main, OLD_LINE_START)?.and_then(|v| v.as_dword()) == Some(1) {
-            settings.insert(CAPITALS, Some("1"));
+        let number = |name| place.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
+        if number(LINE_START)?.is_none() {
+            // One switch for both; never changed stays so.
+            if number(OLD_LINE_START)? == Some(1) {
+                settings.insert(CAPITALS, Some("1"));
+            }
+            settings.insert(LINE_START, settings[CAPITALS]);
         }
-        let table = lines(place, Area::Macros, "Table")?;
-        let pair = |l: &String| l.split_once('\t').map(|(k, t)| (k.to_string(), t.to_string()));
         let kept = place.read_kept()?;
         let keys: BTreeSet<String> = abbreviations.iter().map(|a| a.to_lowercase()).collect();
         let mut skipped = 0;
         Ok(Backup {
             settings: Some(settings),
-            macros: Some(usable_macros(table.iter().take(MAX_ENTRIES).filter_map(pair).collect(), &mut skipped)),
+            macros: Some(crate::store::macro_table(place)?),
             words: Some(usable_words(&lines(place, Area::Main, "DictionaryWords")?, &mut skipped)),
             kept: Some(keys.intersection(&kept).cloned().collect()),
             apps: Some(apps::rules(&lines(place, Area::Main, apps::NAME)?)),
@@ -277,8 +296,15 @@ impl Backup {
                         (Some(s), None) if matches!(value, Json::Null) => {
                             settings.insert(s.name, SPELLED_OUT.contains(&s.name).then_some("1"));
                         }
+                        _ if REMOVED.contains(&name.as_str()) => {}
                         _ => data.skipped += 1,
                     }
+                }
+                // Saved while one switch covered both.
+                if !all.iter().any(|(name, _)| name == LINE_START)
+                    && let Some(&both) = settings.get(CAPITALS)
+                {
+                    settings.insert(LINE_START, both);
                 }
             }
             _ => return Err(DAMAGED.into()),
@@ -445,11 +471,52 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         }
     };
     for spec in covered() {
-        let Some(value) = data.settings.as_ref().and_then(|s| s.get(spec.name)) else { continue };
-        let after = value.map(|v| if spec.dword { Value::dword(v.parse().unwrap_or(0)) } else { Value::text(v) });
-        let mut group = vec![Step::new(place, Area::Main, spec.name, after, spec.name)?];
+        let held = |name| data.settings.as_ref().and_then(|s| s.get(name).copied());
+        let value = |v: &str| if spec.dword { Value::dword(v.parse().unwrap_or(0)) } else { Value::text(v) };
         if spec.name == CAPITALS {
-            group.push(Step::new(place, Area::Main, OLD_LINE_START, None, CAPITALS)?);
+            // Read together, so put back together.
+            let (sentences, lines) = (held(CAPITALS), held(LINE_START));
+            if sentences.is_none() && lines.is_none() {
+                continue;
+            }
+            // One the file does not have stays as it is here.
+            let or_here = |held: Option<Option<&'static str>>, name| match held {
+                Some(v) => Ok::<_, Error>(v),
+                None => Ok(Some(crate::store::try_get(place, name)?)),
+            };
+            let (sentences, mut lines) = (or_here(sentences, CAPITALS)?, or_here(lines, LINE_START)?);
+            if sentences == Some("1") && lines.is_none() {
+                // Unset, it would follow the other.
+                lines = Some("0");
+            }
+            // One switch for both, already as the file has them: nothing to save.
+            let number = |name| place.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
+            if number(LINE_START)?.is_none()
+                && number(OLD_LINE_START)?.is_none()
+                && lines == sentences
+                && number(CAPITALS)?.map(|n| n.to_string()).as_deref() == sentences
+            {
+                continue;
+            }
+            want(vec![
+                Step::new(place, Area::Main, CAPITALS, sentences.map(value), CAPITALS)?,
+                Step::new(place, Area::Main, LINE_START, lines.map(value), CAPITALS)?,
+                Step::new(place, Area::Main, OLD_LINE_START, None, CAPITALS)?,
+            ]);
+            continue;
+        }
+        let Some(after) = held(spec.name).filter(|_| spec.name != LINE_START) else { continue };
+        want(vec![Step::new(place, Area::Main, spec.name, after.map(value), spec.name)?]);
+    }
+    if let Some(macros) = &data.macros {
+        // Two parts of one table: put back together.
+        let (rows, apart) = wingosen_typing::split_table(macros);
+        let mut group = vec![];
+        for (name, part) in [(TEMPLATES, apart), (NAME, rows)] {
+            let has = place.read(Area::Macros, name)?.and_then(|v| v.as_list()).is_some_and(|l| !l.is_empty());
+            if has || !part.is_empty() {
+                group.push(Step::new(place, Area::Macros, name, Some(Value::list(&part)), NAME)?);
+            }
         }
         want(group);
     }
@@ -461,9 +528,6 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         }
         Ok(())
     };
-    if let Some(macros) = &data.macros {
-        want_list(Area::Macros, "Table", &crate::macros::to_lines(macros))?;
-    }
     if let Some(words) = &data.words {
         if data.from_linux {
             let mine = usable_words(&lines(place, Area::Main, "DictionaryWords")?, &mut 0);
@@ -541,7 +605,7 @@ pub mod tests {
         kept_garbles: bool,
     }
     fn area(name: &str) -> Area {
-        if name == "Table" { Area::Macros } else { Area::Main }
+        if [NAME, TEMPLATES].contains(&name) { Area::Macros } else { Area::Main }
     }
     fn refused<T>() -> Result<T> {
         Err(ErrorKind::PermissionDenied.into())
@@ -689,10 +753,18 @@ pub mod tests {
         let mut old = read(sample).unwrap();
         assert!(old.apps.replace(vec![]).is_none(), "a file from before leaves the apps alone");
         let settings = old.settings.as_mut().unwrap();
-        for new in ["SwitchNotice", "FixMisspellings"] {
+        for new in ["FixMisspellings", "PreferEnglish"] {
             assert!(settings.insert(new, None).is_none(), "and a setting it did not know");
         }
         assert_eq!(old.write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
+    }
+
+    #[test]
+    fn a_setting_since_removed_is_no_loss() {
+        let read = |all: &str| read(&windows(&format!(r#""settings":{{{all}}}"#))).unwrap();
+        let old = read(r#""SwitchNotice":"top-left","LockWordKey":"shift""#);
+        assert_eq!((old.settings.unwrap().len(), old.skipped), (1, 0));
+        assert_eq!(read(r#""Unheard":"1""#).skipped, 1);
     }
 
     #[test]
@@ -721,6 +793,9 @@ pub mod tests {
             for value in &spec.values {
                 let mut one = Fake::installed();
                 one.set(spec.name, if spec.dword { Value::dword(value.parse().unwrap()) } else { Value::text(value) });
+                if spec.name == CAPITALS {
+                    one.number(LINE_START, value.parse().unwrap());
+                }
                 let mut to = Fake::installed();
                 into(&mut to, &file(&one)).unwrap();
                 assert!(to.same(&one), "{} = {value}", spec.name);
@@ -790,6 +865,36 @@ pub mod tests {
     }
 
     #[test]
+    fn the_capital_switches_come_back_as_they_were() {
+        let both = |s: &Fake| (crate::store::get(s, CAPITALS), crate::store::get(s, LINE_START));
+        for (sentences, lines) in [("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")] {
+            let mut one = Fake::installed();
+            crate::store::save(&mut one, &[(CAPITALS, sentences), (LINE_START, lines)]).unwrap();
+            // Over one switch for both, on and off.
+            for old in [0, 1] {
+                let mut to = Fake::installed();
+                to.number(OLD_LINE_START, old);
+                into(&mut to, &file(&one)).unwrap();
+                assert_eq!(both(&to), (sentences, lines));
+            }
+        }
+        // Files from up to 1.7, and one with the second alone.
+        for (part, want) in [
+            ("\"AutoCapitalizeAfterPunctuation\":\"1\"", ("1", "1")),
+            ("\"AutoCapitalizeAfterPunctuation\":\"0\"", ("0", "0")),
+            ("\"AutoCapitalizeAfterPunctuation\":null", ("0", "0")),
+            ("\"AutoCapitalizeAfterPunctuation\":\"1\",\"CapitalizeLineStart\":null", ("1", "0")),
+            ("\"CapitalizeLineStart\":\"0\"", ("1", "0")),
+            // A value of no use leaves the one here, which is on.
+            ("\"AutoCapitalizeAfterPunctuation\":\"0\",\"CapitalizeLineStart\":\"7\"", ("0", "1")),
+        ] {
+            let mut to = other();
+            into(&mut to, &windows(&format!("\"version\":1,\"settings\":{{{part}}}"))).unwrap();
+            assert_eq!(both(&to), want, "{part}");
+        }
+    }
+
+    #[test]
     fn a_refused_write_leaves_everything_as_it_was() {
         let text = file(&mine());
         let mut total = other();
@@ -828,8 +933,30 @@ pub mod tests {
     }
 
     #[test]
+    fn macros_of_several_lines_go_there_and_back_in_their_place() {
+        let mut here = mine();
+        here.list("Templates", &["1\tmau\tmột\n\nhai"]);
+        let text = file(&here);
+        let mut there = other();
+        let mut steps = into(&mut there, &text).unwrap();
+        assert_eq!((there.lines("Table"), there.lines("Templates")), (here.lines("Table"), here.lines("Templates")));
+        assert_eq!(file(&there), text);
+        // Changed since in one part, the table is not put back by halves.
+        let mut changed = other();
+        let mut half = into(&mut changed, &text).unwrap();
+        changed.list("Table", &["a\tb"]);
+        assert_eq!(undo(&mut changed, &mut half).unwrap(), 1);
+        assert_eq!((changed.lines("Table").len(), changed.lines("Templates").len()), (1, 1));
+        assert_eq!(undo(&mut there, &mut steps).unwrap(), 0);
+        assert!(there.same(&other()));
+        // A file without any clears those here.
+        into(&mut here, &file(&other())).unwrap();
+        assert!(here.lines("Templates").is_empty());
+    }
+
+    #[test]
     fn what_cannot_be_read_is_neither_saved_nor_written() {
-        for part in ["Table", "DictionaryWords", "InputMethod", OLD_LINE_START, "kept"] {
+        for part in ["Table", "Templates", "DictionaryWords", "InputMethod", OLD_LINE_START, "kept"] {
             let mut s = Fake { unreadable: part, ..other() };
             assert!(Backup::take(&s, &ABBREVIATIONS).is_err(), "{part}");
             assert!(matches!(into(&mut s, &file(&mine())), Err(Stopped::Unchanged)), "{part}");
@@ -884,7 +1011,12 @@ pub mod tests {
         let lists = read(&windows("\"macros\":[{\"key\":\"VN\",\"text\":\"a\"},{\"key\":\"vn\",\"text\":\"b\"},{\"key\":\"x y\",\"text\":\"c\"},{\"key\":\"l\",\"text\":\"a\\nb\"}],\"words\":[\"B\",\"a\",\"b\",\"a1\"],\"keptAbbreviations\":[\"KO\",\"nope\"]")).unwrap();
         assert_eq!(
             (lists.skipped, lists.macros.unwrap(), lists.words.unwrap(), lists.kept.unwrap()),
-            (4, vec![("vn".into(), "b".into())], vec!["a".to_string(), "b".into()], vec!["ko".to_string()])
+            (
+                3,
+                vec![("vn".into(), "b".into()), ("l".into(), "a\nb".into())],
+                vec!["a".to_string(), "b".into()],
+                vec!["ko".to_string()]
+            )
         );
         let halves = read(&windows("\"macros\":[{\"key\":\"a\",\"text\":\"\\udc00\"},{\"key\":\"b\",\"text\":\"x\\ud83d\"},{\"key\":\"c\",\"text\":\"\\ud83d\\ude00\"}]")).unwrap();
         assert_eq!((halves.skipped, halves.macros.unwrap().len()), (2, 1));

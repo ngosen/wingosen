@@ -1,7 +1,7 @@
-//! Auto capitalization, as on Linux and off by default there: the first
-//! letter after `. ! ?` and a Space, or after Enter, is typed as a capital;
-//! so is a letter at the start of the text or of a line, when that option is
-//! on and the field shows its text.
+//! Auto capitalization, as on Linux and off by default there, in two
+//! options: the first letter after `. ! ?` and a Space or Enter is typed as a
+//! capital; so is the first one of a line, after Enter or where the field
+//! shows that nothing is before it.
 
 /// Which capitals are on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,13 +16,19 @@ impl CapitalOptions {
     }
 }
 
-/// The options the settings give. One switch, as on Linux
-/// (ngosen/ngosen#1426): AutoCapitalizeAfterPunctuation at 1 turns on both
-/// kinds of capitals. CapitalizeStartOfText, the second switch before, at 1
-/// does the same, so someone who had only it on keeps capitals; the
-/// settings window clears it when the one switch changes.
-pub fn capital_options(after_punctuation: Option<u32>, start_of_text: Option<u32>) -> CapitalOptions {
-    let on = after_punctuation == Some(1) || start_of_text == Some(1);
+/// The options the settings give: AutoCapitalizeAfterPunctuation and
+/// CapitalizeLineStart, each on at 1. An account whose settings were saved
+/// before the second was there has one switch for both, on when either
+/// AutoCapitalizeAfterPunctuation or the older CapitalizeStartOfText is 1.
+pub fn capital_options(
+    after_punctuation: Option<u32>,
+    line_start: Option<u32>,
+    old_line_start: Option<u32>,
+) -> CapitalOptions {
+    if line_start.is_some() {
+        return CapitalOptions { after_punctuation: after_punctuation == Some(1), start_of_text: line_start == Some(1) };
+    }
+    let on = after_punctuation == Some(1) || old_line_start == Some(1);
     CapitalOptions { after_punctuation: on, start_of_text: on }
 }
 
@@ -60,6 +66,7 @@ impl Capitalizer {
         let word_start = letter && !self.after_letter;
         self.after_letter = matches!(key, CapitalKey::Typed(c) if c.is_alphabetic()) || key == CapitalKey::Composing;
         let mut answer = None;
+        let ended = self.pending || self.after_mark;
         if self.pending {
             if letter {
                 answer = Some(true);
@@ -70,13 +77,10 @@ impl Capitalizer {
         } else if word_start && options.start_of_text {
             answer = Some(false);
         }
-        if !options.after_punctuation {
-            return answer;
-        }
         match key {
-            CapitalKey::Typed('.' | '!' | '?') => self.after_mark = true,
+            CapitalKey::Typed('.' | '!' | '?') => self.after_mark = options.after_punctuation,
             CapitalKey::Enter => {
-                self.pending = true;
+                self.pending = options.start_of_text || ended;
                 self.after_mark = false;
             }
             CapitalKey::Typed(' ') if self.after_mark => {
@@ -133,7 +137,10 @@ mod tests {
 
     #[test]
     fn after_enter() {
-        assert_eq!(run("a\nb\n  c", AFTER), "a\nB\n  C");
+        let lines = CapitalOptions { after_punctuation: false, start_of_text: true };
+        assert_eq!(run("a\nb\n  c. d", lines), "a\nB\n  C. d");
+        // With sentences only, a line goes on with the one before unless that ended.
+        assert_eq!(run("a\nb.\nc. \n\nd", AFTER), "a\nb.\nC. \n\nD");
     }
 
     #[test]
@@ -165,9 +172,9 @@ mod tests {
         assert_eq!(c.key(CapitalKey::Typed('b'), opts), None);
         assert_eq!(c.key(CapitalKey::Typed(' '), opts), None);
         assert_eq!(c.key(CapitalKey::Typed('c'), opts), Some(false));
-        // Enter is not a sentence end with only this option on.
+        // After Enter it is known without asking.
         assert_eq!(c.key(CapitalKey::Enter, opts), None);
-        assert_eq!(c.key(CapitalKey::Typed('d'), opts), Some(false));
+        assert_eq!(c.key(CapitalKey::Typed('d'), opts), Some(true));
     }
 
     #[test]

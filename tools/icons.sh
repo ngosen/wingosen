@@ -11,7 +11,3 @@ for svg in "$dir"/*.svg; do
     rsvg-convert -w "$size" -h "$size" "$svg" -o "$dir/$name-$size.png"
   done
 done
-# The switch notice (ngosen-tray) at 200%.
-for name in v v-legacy e; do
-  rsvg-convert -w 64 -h 64 "$dir/$name.svg" -o "$dir/$name-64.png"
-done

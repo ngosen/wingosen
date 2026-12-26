@@ -474,6 +474,20 @@ public static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
     $false
 }
 
+# In the style of UniKey, with a Vietnamese keyboard of the user's own.
+function Hide-DummyLayout {
+    $tips = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -match '^vi(-|$)' } | ForEach-Object { $_.InputMethodTips })
+    if ($tips.Count -eq 0) { return }
+    if ($tips -icontains '042A:00000409') {
+        Remove-ItemProperty $HiddenLayoutsKey '0000042a' -ErrorAction SilentlyContinue
+        return
+    }
+    $substitutes = Get-Item 'HKCU:\Keyboard Layout\Substitutes' -ErrorAction SilentlyContinue
+    if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
+    if (-not (Test-Path $HiddenLayoutsKey)) { New-Item $HiddenLayoutsKey -Force | Out-Null }
+    Set-ItemProperty $HiddenLayoutsKey '0000042a' '00000409' -Type String
+}
+
 function Repair-LoadedLayout {
     $stock = '042A:0000042A'
     $list = Get-WinUserLanguageList
@@ -494,6 +508,31 @@ function Test-OurTip([string]$tip) {
     $tip.Length -eq 4 + $TipSuffix.Length -and $tip.EndsWith($TipSuffix, [StringComparison]::OrdinalIgnoreCase)
 }
 
+# The US layout Ngo Sen typed on under Vietnamese stays in the keyboard list as
+# "Vietnamese - US" after Vietnamese left the language list, also after the
+# next sign-in, and Windows' settings do not show it to take off.
+function Remove-LeftoverLayout {
+    if (@(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -match '^vi(-|$)' }).Count -gt 0) { return }
+    $layouts = 'HKCU:\Keyboard Layout'
+    $substitutes = Get-Item "$layouts\Substitutes" -ErrorAction SilentlyContinue
+    if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
+    $preload = Get-Item "$layouts\Preload" -ErrorAction SilentlyContinue
+    if (-not $preload) { return }
+    $names = @($preload.GetValueNames() | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
+    $keep = @($names | ForEach-Object { $preload.GetValue($_) } | Where-Object { $_ -ne '0000042a' })
+    if ($keep.Count -eq 0) { return }
+    # Windows reads the numbers up to the first gap.
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        if ($i -lt $keep.Count) { Set-ItemProperty "$layouts\Preload" $names[$i] $keep[$i] -Type String }
+        else { Remove-ItemProperty "$layouts\Preload" $names[$i] }
+    }
+    Remove-ItemProperty "$layouts\Substitutes" '0000042a'
+    Remove-ItemProperty $HiddenLayoutsKey '0000042a' -ErrorAction SilentlyContinue
+    if (-not (Test-SignedInUser)) { return }
+    Add-Type -Namespace NgoSen -Name Leftover -MemberDefinition '[DllImport("user32.dll")] public static extern bool UnloadKeyboardLayout(IntPtr layout);' -ErrorAction SilentlyContinue
+    [void][NgoSen.Leftover]::UnloadKeyboardLayout([IntPtr]0x0409042A)
+}
+
 # The user picked the style of UniKey in the settings window: the keyboard
 # sits under an English language, the taskbar keeps showing English, and
 # Windows' Ctrl+Shift between the keyboards of one language switches the two.
@@ -506,7 +545,7 @@ function Test-EnglishStyle {
 
 function Add-TipToUser {
     # An install leaves that style as the user set it up.
-    if (Test-EnglishStyle) { return }
+    if (Test-EnglishStyle) { Remove-LeftoverLayout; Hide-DummyLayout; return }
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
     $list = Get-WinUserLanguageList
@@ -573,6 +612,20 @@ function Remove-TipFromUser {
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     $restore = @()
     if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
+    # The English keyboards the settings window took off for Ngo Sen alone,
+    # first: a language left empty would get its default one instead.
+    $english = @((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
+    $englishDefault = [string](Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglishDefault
+    $back = @()
+    foreach ($e in $english) {
+        $tag, $t, $at = $e.Split('=')
+        $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
+        if ($lang -and (Test-InputMethodPresent $t) -and $lang.InputMethodTips -inotcontains $t) {
+            $lang.InputMethodTips.Insert([Math]::Min([int]$at, $lang.InputMethodTips.Count), $t)
+            $back += $t
+            $changed = $true
+        }
+    }
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
@@ -606,18 +659,35 @@ function Remove-TipFromUser {
     foreach ($r in $restore) {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
-    if ($changed) { Set-WinUserLanguageList $list -Force }
+    # Windows can drop a keyboard from a list written at once: checked before the record of it goes.
+    $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ })
+    $lost = @()
+    if ($changed) {
+        foreach ($try in 1..3) {
+            Set-WinUserLanguageList $list -Force
+            $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
+            $lost = @($wanted | Where-Object { $now -inotcontains $_ })
+            if ($lost.Count -eq 0) { break }
+        }
+    }
+    if ($lost.Count -gt 0) {
+        Write-Warning "Windows did not take these keyboards back: $($lost -join ', '). Add them in Settings, Time & language."
+    }
+    Remove-LeftoverLayout
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
     if (Test-OurTip (Get-DefaultInputMethod)) {
         if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
             ($restore -icontains $saved.Default)) {
             Set-WinDefaultInputMethodOverride -InputTip $saved.Default
+        } elseif ($englishDefault -and @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -icontains $englishDefault) {
+            Set-WinDefaultInputMethodOverride -InputTip $englishDefault
         } else {
             Remove-ItemProperty $UserProfileKey 'InputMethodOverride' -ErrorAction SilentlyContinue
         }
     }
     if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+    if ($lost.Count -eq 0) { Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
 }
 
 # Deletes a file now, or at the next restart when a running app still has it loaded.
@@ -802,10 +872,29 @@ function Get-HotkeyValue([string]$name) {
     return $null
 }
 
+# In the UniKey style the tray program turns Layout Hotkey off while it runs and
+# switches with that key itself (own_mode.rs). Its value, or nothing.
+function Get-TakenHotkey {
+    $taken = (Get-ItemProperty $SettingsKey -Name 'SwitchTapTaken' -ErrorAction SilentlyContinue).SwitchTapTaken
+    switch ($taken) { 'alt-shift' { '1' } 'ctrl-shift' { '2' } }
+}
+
+# Gives Windows its key back when the tray program was stopped before it could.
+function Restore-TakenHotkey {
+    $taken = Get-TakenHotkey
+    if ($taken -and (Get-HotkeyValue 'Layout Hotkey') -eq '3') {
+        Set-ItemProperty $ToggleKey 'Layout Hotkey' $taken -Type String
+        Update-WindowsHotkeys
+    }
+    Remove-ItemProperty $SettingsKey 'SwitchTapTaken' -ErrorAction SilentlyContinue
+}
+
 # What a hotkey does when it is unset: Layout Hotkey defaults to Ctrl+Shift;
 # Language Hotkey falls back to the older Hotkey value, then Left Alt+Shift.
 function Get-EffectiveHotkey([string]$name) {
     $value = Get-HotkeyValue $name
+    $taken = if ($name -eq 'Layout Hotkey' -and $value -eq '3') { Get-TakenHotkey }
+    if ($taken) { return $taken }
     if ($null -ne $value) { return $value }
     switch ($name) {
         'Layout Hotkey' { return '2' }
@@ -886,6 +975,7 @@ function Get-SwitchKeys {
 }
 
 function Restore-WindowsCtrlShift {
+    Restore-TakenHotkey
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
     $current = [bool]$saved.PSObject.Properties['Written']
@@ -1487,7 +1577,7 @@ function Start-Tray {
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn', 'OwnModeEnglish') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath

@@ -1,9 +1,9 @@
 //! What the program does without its window: saves from the tray menu, and for the VM tests.
 
 use crate::registry::User;
-use crate::store::{self, Area, Change};
+use crate::store::{self, Change};
 use crate::words::label;
-use crate::{checks, sys, tsf, ui};
+use crate::{checks, macros, sys, tsf, ui};
 use std::io::Result;
 
 /// Runs a command and says whether it worked; None when the window is wanted.
@@ -15,8 +15,8 @@ pub fn run(args: &[String]) -> Option<bool> {
         ["--set", name, value, ref result @ ..] => Some(report(store::save(&mut User, &[(name, value)]), result)),
         ["--set-macros", file, ref result @ ..] => {
             let saved = std::fs::read_to_string(file).and_then(|text| {
-                let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
-                store::save_list(&mut User, Area::Macros, "Table", &lines)
+                let lines: Vec<String> = text.trim_start_matches('\u{feff}').lines().map(macros::from_file).collect();
+                store::save_macros(&mut User, &macros::from_lines(&lines))
             });
             Some(report(saved, result))
         }

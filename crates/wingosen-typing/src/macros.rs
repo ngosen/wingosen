@@ -11,8 +11,16 @@ use ngosen_bamboo::typing::Macros;
 
 use crate::{MAX_WORD_CHARS, is_word_char};
 
-/// Longest text an abbreviation may give, in characters.
-pub const MAX_TEXT_CHARS: usize = 500;
+/// Longest text an abbreviation may give, in characters; the same on Linux.
+pub const MAX_TEXT_CHARS: usize = 2000;
+
+/// Longest text a line of the table holds: versions up to 1.7 leave out a
+/// longer one, and lose it when they save the table.
+const MAX_LINE_CHARS: usize = 500;
+
+/// A text longer than this, in UTF-16 units, is pasted: Telegram takes no
+/// more than 256 at once from an input method.
+const MAX_TYPED_UNITS: usize = 250;
 
 /// Most lines the table may hold.
 pub const MAX_ENTRIES: usize = 2000;
@@ -65,11 +73,66 @@ fn breaks_line(c: char) -> bool {
     c.is_control() || c == '\u{2028}' || c == '\u{2029}'
 }
 
-/// A text the input method may type: one line, no control characters. A
-/// line break would run a half-typed command in a terminal.
+/// A text an abbreviation may give: no control characters but line feeds.
 pub fn valid_text(text: &str) -> bool {
     let n = text.chars().count();
-    (1..=MAX_TEXT_CHARS).contains(&n) && !text.chars().any(breaks_line)
+    (1..=MAX_TEXT_CHARS).contains(&n)
+        && !text.chars().any(|c| c != '\n' && breaks_line(c))
+        && text.chars().any(|c| c != '\n')
+}
+
+/// Whether a text goes in one piece through the clipboard. Typed, a line
+/// break would send half a message in a chat and Telegram would cut a long
+/// text.
+pub fn pasted(text: &str) -> bool {
+    text.contains('\n') || text.encode_utf16().count() > MAX_TYPED_UNITS
+}
+
+/// The table as it is stored: its lines, and the entries kept apart from
+/// them. Versions up to 1.7 know the lines only and drop those they cannot
+/// use when they save; what is kept apart outlives them. An entry kept apart
+/// is its place in the table, a tab and its line.
+pub fn split_table(table: &[(String, String)]) -> (Vec<String>, Vec<String>) {
+    let (mut lines, mut apart) = (Vec::new(), Vec::new());
+    for (i, (key, text)) in table.iter().enumerate() {
+        if text.contains('\n') || text.chars().count() > MAX_LINE_CHARS {
+            apart.push(format!("{i}\t{key}\t{text}"));
+        } else {
+            lines.push(format!("{key}\t{text}"));
+        }
+    }
+    (lines, apart)
+}
+
+/// The lines of the whole table from its two stored parts. Of two with one
+/// key, as after an earlier version changed the lines, the one kept apart
+/// stays: its text is the harder one to write again.
+pub fn join_table(lines: Vec<String>, apart: &[String]) -> Vec<String> {
+    let key_of = |line: &str| line.split_once('\t').map(|(key, _)| key.to_lowercase());
+    let mut placed: Vec<(usize, &str)> = apart
+        .iter()
+        .filter_map(|entry| {
+            let (place, line) = entry.split_once('\t')?;
+            Some((place.parse().ok()?, line))
+        })
+        .collect();
+    if placed.is_empty() {
+        return lines;
+    }
+    placed.sort_by_key(|(place, _)| *place);
+    let keys: std::collections::HashSet<_> = placed.iter().filter_map(|(_, line)| key_of(line)).collect();
+    let mut rest = lines.into_iter().filter(|line| key_of(line).is_none_or(|key| !keys.contains(&key)));
+    let mut out: Vec<String> = Vec::new();
+    for (place, line) in placed {
+        while out.len() < place
+            && let Some(next) = rest.next()
+        {
+            out.push(next);
+        }
+        out.push(line.to_string());
+    }
+    out.extend(rest);
+    out
 }
 
 /// The usable entries of the stored lines, in order. A line is the
@@ -121,9 +184,11 @@ struct Shared {
     symbols: Option<Macros>,
     /// Those keys, in lowercase.
     symbol_keys: Vec<String>,
+    /// The macros whose text is pasted (`pasted`).
+    pastes: Option<Macros>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None, symbol_keys: Vec::new() });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None, symbol_keys: Vec::new(), pastes: None });
 
 /// Counts changes to the shared macros; a word compares it with the one it
 /// last gave its engine.
@@ -139,7 +204,11 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     }
     let table = parse_table(&source.lines);
     shared.symbol_keys = table.iter().filter(|(key, _)| source.on && symbol_key(key)).map(|(key, _)| key.to_lowercase()).collect();
-    let (entries, symbols) = split_entries(table);
+    let pastes: Vec<_> =
+        table.iter().filter(|(_, text)| pasted(text)).map(|(key, text)| (paste_key(key), text.clone())).collect();
+    shared.pastes = (source.on && !pastes.is_empty()).then(|| Macros::new(pastes, source.capitalize));
+    // Without line breaks here, no route that types can send one.
+    let (entries, symbols) = split_entries(table.into_iter().filter(|(_, text)| !text.contains('\n')).collect());
     shared.macros = (source.on && !entries.is_empty()).then(|| Macros::new(entries, source.capitalize));
     shared.symbols = (source.on && !symbols.is_empty()).then(|| Macros::new(symbols, source.capitalize));
     shared.source = Some(source);
@@ -170,9 +239,26 @@ fn lookup_key(key: &str) -> String {
     if marked { format!("{key}:") } else { key.into() }
 }
 
+/// A key the lookup engine takes for any abbreviation: a colon marks it, and
+/// a Vietnamese letter, which it does not take, becomes a plain one of the
+/// same case with its number behind a colon.
+fn paste_key(key: &str) -> String {
+    let mut out = String::new();
+    for c in key.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let small = c.to_lowercase().next().unwrap_or(c);
+            out.push(if c == small { 'x' } else { 'X' });
+            out.push_str(&format!(":{}", small as u32));
+        }
+    }
+    out + ":"
+}
+
 /// Whether any key with symbols or digits may be replaced.
 pub fn symbol_keys_on() -> bool {
-    SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbols.is_some()
+    !SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbol_keys.is_empty()
 }
 
 /// Whether a key with symbols or digits starts with `start`: more keys may
@@ -187,9 +273,12 @@ thread_local! {
     /// given to the words' engines they would hold back their fixes (a key
     /// `w.x` keeps `nguoif w` as typed). Remade when the settings or the
     /// table change.
-    static LOOKUP: std::cell::RefCell<Option<(u64, crate::TypingSettings, ngosen_bamboo::typing::Typing)>> =
-        const { std::cell::RefCell::new(None) };
+    static LOOKUP: Lookup = const { std::cell::RefCell::new(None) };
+    /// The same for the macros whose text is pasted.
+    static PASTES: Lookup = const { std::cell::RefCell::new(None) };
 }
+
+type Lookup = std::cell::RefCell<Option<(u64, crate::TypingSettings, ngosen_bamboo::typing::Typing)>>;
 
 /// The text a key with symbols, as typed (`g.h`, `G.H`), gives: in the
 /// case the key was typed in when the table says so, `$DATE` and `$TIME`
@@ -198,22 +287,36 @@ pub fn symbol_text(key: &str) -> Option<String> {
     if !symbol_key(key) {
         return None;
     }
+    look_up(&LOOKUP, |shared| shared.symbols.clone(), &lookup_key(key))
+}
+
+/// The text to paste for a word or a key with symbols as typed, as
+/// `symbol_text` gives it. None when it has none, or a text that is typed.
+pub fn paste_text(key: &str) -> Option<String> {
+    look_up(&PASTES, |shared| shared.pastes.clone(), &paste_key(key))
+}
+
+fn look_up(
+    engine: &'static std::thread::LocalKey<Lookup>,
+    macros: impl Fn(&Shared) -> Option<Macros>,
+    key: &str,
+) -> Option<String> {
     // One snapshot: `set_macros` changes the table and its generation under
     // this lock.
-    let (symbols, generation) = {
+    let (macros, generation) = {
         let shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
-        (shared.symbols.clone()?, generation())
+        (macros(&shared)?, generation())
     };
     let settings = crate::settings();
-    LOOKUP.with(|cell| {
+    engine.with(|cell| {
         let mut cell = cell.borrow_mut();
         let fresh = cell.as_ref().is_some_and(|(g, s, _)| *g == generation && *s == settings);
         if !fresh {
             let mut typing = ngosen_bamboo::typing::Typing::new(&settings, &crate::lists::lists());
-            typing.set_macros(Some(&symbols));
+            typing.set_macros(Some(&macros));
             *cell = Some((generation, settings, typing));
         }
-        cell.as_ref().and_then(|(_, _, typing)| typing.symbol_macro_text(&lookup_key(key)))
+        cell.as_ref().and_then(|(_, _, typing)| typing.symbol_macro_text(key))
     })
 }
 
@@ -277,8 +380,8 @@ mod tests {
             "đ.t\tđiện thoại",
             "ko dau\tkhông dấu",
             "dc\t",
-            // A line break would run a half-typed command in a terminal.
-            "nl\tdòng một\ndòng hai",
+            "nl\tdòng một\r\ndòng hai",
+            "lf\t\n\n",
             "ls\tdòng một\u{2028}dòng hai",
             "ps\tđoạn một\u{2029}đoạn hai",
             // The first tab splits; a second one is a control character.
@@ -290,6 +393,38 @@ mod tests {
         ]));
         let keys: Vec<&str> = table.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["vn", "đc"]);
+    }
+
+    fn table(all: &[(&str, &str)]) -> Vec<(String, String)> {
+        all.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect()
+    }
+
+    #[test]
+    fn the_stored_parts_give_the_table_back_in_its_order() {
+        let long = "x".repeat(MAX_LINE_CHARS + 1);
+        let all = table(&[("m1", "a\nb"), ("vn", "Việt Nam"), ("dai", &long), ("m2", "\nc\n"), ("hn", "Hà Nội"), ("m3", "d\ne")]);
+        let (lines, apart) = split_table(&all);
+        assert_eq!((lines.len(), apart.len()), (2, 4));
+        assert_eq!(parse_table(&join_table(lines, &apart)), all);
+        assert_eq!(join_table(vec!["a\tb".into()], &[]), ["a\tb"]);
+    }
+
+    #[test]
+    fn what_an_earlier_version_saved_keeps_the_entries_kept_apart() {
+        let (_, apart) = split_table(&table(&[("a", "1"), ("b", "2"), ("mau", "x\ny"), ("c", "3")]));
+        // It dropped lines, and took the key again for a line of its own.
+        let joined = parse_table(&join_table(lines(&["a\t1", "MAU\tz"]), &apart));
+        assert_eq!(joined, table(&[("a", "1"), ("mau", "x\ny")]));
+        assert_eq!(join_table(lines(&["a\t1"]), &lines(&["no place", "x\ty\tz"])), ["a\t1"]);
+    }
+
+    #[test]
+    fn a_text_is_pasted_when_it_has_lines_or_is_long() {
+        assert!(!pasted("một dòng"));
+        assert!(pasted("a\nb"));
+        assert!(!pasted(&"a".repeat(250)) && pasted(&"a".repeat(251)));
+        assert!(pasted(&"😀".repeat(126)));
+        assert!(valid_text(&"a\n".repeat(1000)) && !valid_text(&"a".repeat(2001)));
     }
 
     #[test]

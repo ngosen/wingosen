@@ -67,12 +67,12 @@ def read_guest():
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
 
-CAPITAL_KEYS = ('AutoCapitalizeAfterPunctuation', 'CapitalizeStartOfText')
+CAPITAL_KEYS = ('AutoCapitalizeAfterPunctuation', 'CapitalizeLineStart', 'CapitalizeStartOfText')
 
 
 def capitals_on(overrides, read):
-    """Whether the input method will capitalize during the run: either key at 1
-    (wingosen_typing::capital_options), after the run's --set values
+    """Whether the input method will capitalize during the run: any key at 1,
+    even one another overrides (wingosen_typing::capital_options), after the run's --set values
     (`overrides`, lowercased names, as ime.parse_settings gives them) over
     what `read` gives for the VM. A read that failed counts as on."""
     for k in CAPITAL_KEYS:
@@ -204,7 +204,7 @@ def main():
         # Only routes that replace them; others type the keys as they are.
         ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
     if capitals_on(overrides, ime.setting):
-        ap.error(f'--cases {a.cases} needs AutoCapitalizeAfterPunctuation and CapitalizeStartOfText off on the VM')
+        ap.error(f'--cases {a.cases} needs {", ".join(CAPITAL_KEYS)} off on the VM')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as
