@@ -12,22 +12,24 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, SetLastError, WIN32_ERROR, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, GetEnhMetaFileBits, HENHMETAFILE, SetEnhMetaFileBits};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber,
-    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    GetOpenClipboardWindow, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_F9, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    KEYEVENTF_EXTENDEDKEY, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_F9, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, HWND_MESSAGE,
     KillTimer,
-    RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW,
+    RegisterClassW, SetTimer, WINDOW_EX_STYLE, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WINDOW_STYLE, WNDCLASSW,
 };
 use windows_core::w;
 use wingosen_typing::ConvertMiss;
@@ -120,6 +122,9 @@ pub fn start() {
 /// Ends this thread's run at once, giving the clipboard back: the service
 /// is going away.
 pub fn cancel() {
+    if let Some(p) = PASTE.take() {
+        end_paste(p, "cancelled");
+    }
     if STEPPING.get() {
         CANCELLED.set(true);
     }
@@ -791,6 +796,13 @@ fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
         (unsafe { RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")) }, zero),
     ];
     for (format, bytes) in formats.iter().chain(private.iter()) {
+        // No bytes: made when an app asks for it (WM_RENDERFORMAT).
+        if bytes.is_empty() && *format == CF_UNICODETEXT {
+            unsafe { SetLastError(WIN32_ERROR(0)) };
+            let _ = unsafe { SetClipboardData(*format, None) };
+            ok &= unsafe { GetLastError() } == WIN32_ERROR(0);
+            continue;
+        }
         ok &= if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
     }
     let _ = unsafe { CloseClipboard() };
@@ -841,6 +853,18 @@ fn now() -> u64 {
 }
 
 unsafe extern "system" fn owner_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _ = std::panic::catch_unwind(|| match msg {
+        WM_RENDERFORMAT if wp.0 as u32 == CF_UNICODETEXT => render(),
+        // The owner goes away with the text not read yet: it stays on the
+        // clipboard, as the app may still paste it.
+        WM_RENDERALLFORMATS if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() => {
+            if unsafe { GetClipboardOwner() }.ok() == Some(hwnd) {
+                PASTE_TEXT.with_borrow(|t| t.is_empty() || set(CF_UNICODETEXT, t));
+            }
+            let _ = unsafe { CloseClipboard() };
+        }
+        _ => {}
+    });
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
@@ -877,4 +901,169 @@ fn owner() -> Option<HWND> {
     .ok()?;
     OWNER.set(Some(h));
     Some(h)
+}
+
+/// How long the app may take to read a pasted macro text.
+const READ_MS: u64 = 8000;
+
+/// A macro text being pasted. The clipboard holds a promise of it, so the
+/// app's read is seen: the user's clipboard comes back only after it, never
+/// in place of the text.
+struct Paste {
+    started: u64,
+    timer: usize,
+    saved: Formats,
+    /// When the app read the text.
+    read: Option<u64>,
+    replayed: bool,
+}
+
+/// A key typed while the paste is under way: virtual key, scan code,
+/// extended, with Shift.
+type HeldKey = (u16, u16, bool, bool);
+
+thread_local! {
+    static PASTE: RefCell<Option<Paste>> = const { RefCell::new(None) };
+    static PASTE_TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static RENDERED: Cell<Option<u64>> = const { Cell::new(None) };
+    static HOLDING: Cell<bool> = const { Cell::new(false) };
+    static HELD: RefCell<Vec<HeldKey>> = const { RefCell::new(Vec::new()) };
+}
+
+fn render() {
+    let reader = unsafe { GetOpenClipboardWindow() }.ok().filter(|h| !h.is_invalid());
+    let mut pid = 0u32;
+    if let Some(h) = reader {
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    }
+    let done = PASTE_TEXT.with_borrow(|t| set(CF_UNICODETEXT, t));
+    let whose = if reader.is_none() { "unknown" } else if pid == std::process::id() { "this app" } else { "another app" };
+    config::log(&format!("paste macro: read by {whose}, written {done}"));
+    if whose != "another app" {
+        RENDERED.set(Some(now()));
+    }
+}
+
+/// Erases `backspaces` characters and pastes `text`. False, with nothing
+/// sent, when the clipboard cannot be kept.
+pub fn paste_text(backspaces: usize, text: &str) -> bool {
+    let t = now().max(1);
+    if RUNNING
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |s| (s == 0 || t.saturating_sub(s) > STALE_MS).then_some(t))
+        .is_err()
+    {
+        return false;
+    }
+    settle_kept();
+    let fail = |why: &str| {
+        config::log(&format!("paste macro: {why}"));
+        end_owner();
+        RUNNING.store(0, Ordering::Release);
+        false
+    };
+    let Ok(saved) = read_all() else { return fail("clipboard not kept") };
+    PASTE_TEXT.set(utf16z(&text.replace('\n', "\r\n")));
+    RENDERED.set(None);
+    if !matches!(write(&[(CF_UNICODETEXT, Vec::new())], Only::Any), Write::Done) {
+        let _ = write(&saved, Only::Ours);
+        return fail("clipboard not written");
+    }
+    let timer = unsafe { SetTimer(None, 0, TICK_MS, Some(paste_tick)) };
+    let key = |vk: VIRTUAL_KEY, flags| input(vk.0, 0, flags);
+    let up = KEYEVENTF_KEYUP;
+    let down = KEYBD_EVENT_FLAGS(0);
+    let mut inputs = vec![key(VK_SHIFT, up)];
+    for _ in 0..backspaces {
+        inputs.extend([key(VK_BACK, down), key(VK_BACK, up)]);
+    }
+    let v = VIRTUAL_KEY(0x56);
+    inputs.extend([key(VK_CONTROL, down), key(v, down), key(v, up), key(VK_CONTROL, up)]);
+    HELD.with_borrow_mut(Vec::clear);
+    HOLDING.set(true);
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) } as usize == inputs.len();
+    config::log(&format!("paste macro: {} units, {backspaces} erased, {} formats kept, keys sent {sent}", text.encode_utf16().count(), saved.len()));
+    PASTE.set(Some(Paste { started: t, timer, saved, read: None, replayed: false }));
+    true
+}
+
+fn input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+    }
+}
+
+pub fn holding() -> bool {
+    HOLDING.get()
+}
+
+/// Keeps a key typed during the paste, to go behind the text.
+pub fn hold(vk: usize, lparam: LPARAM) {
+    let shift = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
+    HELD.with_borrow_mut(|h| h.push((vk as u16, (lparam.0 >> 16 & 0xFF) as u16, lparam.0 >> 24 & 1 == 1, shift)));
+}
+
+fn replay() {
+    HOLDING.set(false);
+    let held = HELD.take();
+    let mut inputs = Vec::new();
+    for &(vk, scan, extended, shift) in &held {
+        let flags = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        if shift {
+            inputs.push(input(VK_SHIFT.0, 0x2A, KEYBD_EVENT_FLAGS(0)));
+        }
+        inputs.extend([input(vk, scan, flags), input(vk, scan, flags | KEYEVENTF_KEYUP)]);
+        if shift {
+            inputs.push(input(VK_SHIFT.0, 0x2A, KEYEVENTF_KEYUP));
+        }
+    }
+    if !inputs.is_empty() {
+        unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    }
+    config::log(&format!("paste macro: {} keys held, sent again", held.len()));
+}
+
+unsafe extern "system" fn paste_tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+    let _ = std::panic::catch_unwind(|| {
+        let Some(mut p) = PASTE.take() else { return };
+        let t = now();
+        if p.read.is_none()
+            && let Some(read) = RENDERED.get()
+        {
+            config::log(&format!("paste macro: read after {} ms", read.saturating_sub(p.started)));
+            p.read = Some(read);
+        }
+        match p.read {
+            Some(read) => {
+                if !p.replayed && t - read >= 40 {
+                    p.replayed = true;
+                    replay();
+                }
+                if t - read >= PASTE_MS {
+                    match write(&p.saved, Only::Ours) {
+                        Write::Busy if t - read < PASTE_MS + GIVE_BACK_MS => {}
+                        Write::Busy => return end_paste(p, "clipboard busy, not given back"),
+                        Write::NotOurs => return end_paste(p, "a newer copy is left"),
+                        _ => return end_paste(p, "clipboard given back"),
+                    }
+                }
+            }
+            // Never read: the text stays there. Giving the user's copy back
+            // could still paste that one, late, into a chat.
+            None if t - p.started > READ_MS => return end_paste(p, "never read, clipboard left"),
+            None => {}
+        }
+        PASTE.set(Some(p));
+    });
+}
+
+fn end_paste(p: Paste, how: &str) {
+    let _ = unsafe { KillTimer(None, p.timer) };
+    config::log(&format!("paste macro: {how}"));
+    if !p.replayed {
+        replay();
+    }
+    end_owner();
+    PASTE_TEXT.take();
+    RUNNING.store(0, Ordering::Release);
 }

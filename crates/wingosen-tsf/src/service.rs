@@ -5296,6 +5296,45 @@ impl TextService_Impl {
         })
     }
 
+    /// Prototype: a key while a macro text is pasted. Ours (no scan code) go
+    /// to the app, the user's wait behind the text.
+    fn key_in_paste(&self, vk: usize, lparam: LPARAM, down: bool) -> Option<bool> {
+        if !crate::convert_key::holding() {
+            return None;
+        }
+        let modifier = matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5);
+        if imm::no_scan_code(lparam) || modifier || modifier_down() && vk != 0x56 {
+            self.tap_down(vk);
+            return Some(false);
+        }
+        if down {
+            crate::convert_key::hold(vk, lparam);
+        }
+        Some(true)
+    }
+
+    /// Prototype: Space after a macro whose text has lines, or is longer
+    /// than Telegram takes from an input method, pastes the text.
+    fn paste_macro(&self, ctx: &ITfContext) -> bool {
+        if self.console_on() || self.web_terminal_here() {
+            return false;
+        }
+        let (count, text) = {
+            let mut inner = self.inner.borrow_mut();
+            (inner.word.shown().chars().count(), inner.word.end_word(' '))
+        };
+        let text = text.strip_suffix(' ').unwrap_or(&text);
+        if count == 0 || !(text.contains('\n') || text.encode_utf16().count() > 250) {
+            return false;
+        }
+        if self.inner.borrow().composition.is_some() {
+            self.end_composition(ctx);
+        }
+        let done = crate::convert_key::paste_text(count, text);
+        self.inner.borrow_mut().word.moved();
+        done
+    }
+
     fn commit_with(&self, ctx: &ITfContext, c: char) -> bool {
         let this = self.to_object();
         let ctx2 = ctx.clone();
@@ -6478,6 +6517,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) || self.sent_key_back(lparam, true) {
                 return Ok(false.into());
             }
+            if let Some(eaten) = self.key_in_paste(wparam.0, lparam, false) {
+                return Ok(eaten.into());
+            }
             self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
@@ -6512,6 +6554,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) || self.sent_key_back(lparam, false) {
                 return Ok(false.into());
             }
+            if let Some(eaten) = self.key_in_paste(wparam.0, lparam, true) {
+                return Ok(eaten.into());
+            }
             // Not every app tests a key first; seen twice, a key counts once.
             self.watch_overwrite(wparam.0);
             // Ctrl and Shift come here without OnTestKeyDown.
@@ -6536,6 +6581,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     (false, plan)
                 }
             };
+            if wparam.0 == 0x20 && plan != Plan::Pass && self.paste_macro(ctx) {
+                return Ok(true.into());
+            }
             let mut symbol_kept = None;
             let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
                 crate::convert_key::settle_kept();
