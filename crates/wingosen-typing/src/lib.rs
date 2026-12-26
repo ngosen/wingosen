@@ -294,8 +294,11 @@ pub struct Word {
     ended: Option<Ended>,
     /// The word was taken up again with its keys (`reopens`), and no key came since.
     reopened: bool,
-    /// The app typed the end of a reopened word, and no text read shows it yet.
-    end_unshown: bool,
+    /// Backspace was pressed since the last word end (`backspace`).
+    erased: bool,
+    /// The app typed the end of a reopened word itself (`app_typed_end`): its text may show the
+    /// word without that end for a while.
+    app_ended: bool,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -442,7 +445,8 @@ impl Word {
             app_typed: None,
             ended: None,
             reopened: false,
-            end_unshown: false,
+            erased: false,
+            app_ended: false,
             end_note: "",
             guess_writes: true,
             moves: false,
@@ -821,7 +825,6 @@ impl Word {
             self.lead_note = "word end typed by the app between compositions";
             self.lead = lead.clone();
         }
-        self.end_unshown &= lead != self.lead;
         let stayed = std::mem::take(&mut self.caret_stayed);
         if lead != self.lead && !self.app_ended_word(&lead) && stayed && self.changed_further_back(&lead) {
             // The app changed text further back itself (Word's AutoCorrect
@@ -953,8 +956,11 @@ impl Word {
         if trailing_word(text) != Some(shown.as_str()) {
             return false;
         }
-        if self.end_unshown {
-            // Read before the app shows the key it typed: nothing was erased.
+        if !self.erased {
+            // Nothing was erased: the caret is elsewhere, or the app is yet to show that end.
+            if !self.app_ended {
+                return false;
+            }
             self.ended = Some(Ended { word, start, fixed_start, found_start, joined, lead, rewritten });
             return true;
         }
@@ -1017,7 +1023,8 @@ impl Word {
         self.app_typed = None;
         self.ended = None;
         self.reopened = false;
-        self.end_unshown = false;
+        self.erased = false;
+        self.app_ended = false;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -1072,9 +1079,15 @@ impl Word {
         std::mem::take(&mut self.end_note)
     }
 
-    /// Whether a Backspace over the last word end can still bring its word back with its keys.
-    pub fn can_reopen(&self) -> bool {
-        self.ended.is_some()
+    /// Backspace goes to the app: only after one may a text without the last word's end mean
+    /// that it was erased, not that the app is yet to show it.
+    pub fn backspace(&mut self) {
+        self.erased = true;
+    }
+
+    /// Whether Backspace went over the end of the last word and no text read has shown it gone.
+    pub fn erase_unread(&self) -> bool {
+        self.erased && self.ended.is_some()
     }
 
     /// Whether the word is `word`, taken up again with its keys: reading it afresh from the text
@@ -1119,7 +1132,8 @@ impl Word {
         self.app_typed = None;
         self.ended = None;
         self.reopened = false;
-        self.end_unshown = false;
+        self.erased = false;
+        self.app_ended = false;
     }
 
     /// Forgets the word, as a composition ending or starting at the caret
@@ -1476,7 +1490,7 @@ impl Word {
         if self.reopened && self.is_word_end(end) && !self.end_changes(end) {
             let shown = self.shown.clone();
             self.type_key(end, &shown);
-            self.end_unshown = self.shown.is_empty();
+            self.app_ended = true;
             return;
         }
         if !self.follows_sentence() || !self.shown.is_empty() || end.is_alphabetic() {

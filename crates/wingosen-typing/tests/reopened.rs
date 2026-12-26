@@ -26,6 +26,7 @@ fn type_in(w: &mut Word, doc: &mut String, keys: &str) {
                 let keep: String = doc.chars().take(doc.chars().count() - del).collect();
                 *doc = keep + &insert;
             } else {
+                w.backspace();
                 doc.pop();
             }
             w.sync_text(doc);
@@ -272,9 +273,14 @@ fn a_reopened_word_is_told_from_one_read_from_the_text() {
     let mut w = Word::new();
     let mut doc = String::new();
     type_in(&mut w, &mut doc, "ddaay ");
-    assert!(w.can_reopen());
-    type_in(&mut w, &mut doc, "<");
-    assert!(w.has_reopened("đây") && !w.has_reopened("đâ") && !w.can_reopen());
+    assert!(!w.erase_unread());
+    w.backspace();
+    // The field is yet to show the Backspace.
+    w.sync_text("đây ");
+    assert!(w.erase_unread());
+    doc.pop();
+    w.sync_text("đây");
+    assert!(w.has_reopened("đây") && !w.has_reopened("đâ") && !w.erase_unread());
     type_in(&mut w, &mut doc, "s");
     assert!(!w.has_reopened("đấy"));
     w.moved();
@@ -321,5 +327,31 @@ fn a_reopened_word_ended_by_the_app_reopens_again() {
     w.sync_text("đây ");
     let mut doc = "đây ".to_string();
     type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "đấy");
+}
+
+#[test]
+fn only_a_backspace_reopens_a_word() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay ");
+    // Read before the app shows the Space, then with the caret moved there by the app.
+    w.sync_text("đây");
+    assert!(!w.has_reopened("đây"));
+    let mut doc = "đây".to_string();
+    type_in(&mut w, &mut doc, "s");
+    assert_eq!(doc, "days");
+}
+
+#[test]
+fn a_word_ended_twice_reopens_before_the_second_end_shows() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay <");
+    w.app_typed_end(' ');
+    w.backspace();
+    type_in(&mut w, &mut doc, "s");
     assert_eq!(doc, "đấy");
 }
