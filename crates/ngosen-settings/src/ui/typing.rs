@@ -292,7 +292,10 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
     let own = id == SWITCH_KEY && with(|a| a.state.own_key.is_some()) == Some(true);
     let was = key;
     let (to, key) = if id == SWITCH_STYLE {
-        (Style::ALL.get(row).copied().filter(|s| *s != now), key)
+        let to = Style::ALL.get(row).copied().filter(|s| *s != now);
+        // Win+Space alone would leave no key: there is no other keyboard to go to.
+        let none = to == Some(Style::Alone) && key == Key::None && with(|a| a.state.own_key.is_none()) == Some(true);
+        (to, if none { Key::CtrlShift } else { key })
     } else {
         (None, Key::ALL.get(row).copied().unwrap_or(key))
     };
@@ -314,6 +317,10 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
                 (false, _) => "Không đổi được. Thử lại, hoặc chạy lại bộ cài Ngó Sen.".to_string(),
                 (true, Some(Style::English)) => "Đã đổi sang Kiểu UniKey. App đang mở cần mở lại.".to_string(),
                 (true, Some(Style::Windows)) => "Đã đổi về Theo Windows. App đang mở cần mở lại.".to_string(),
+                (true, Some(Style::Alone)) => "Chỉ còn Ngó Sen gõ tiếng Anh và tiếng Việt. App đang mở cần mở lại.".to_string(),
+                (true, None) if key == Key::None && now == Style::Alone => {
+                    "Đã bỏ phím đổi. Bấm biểu tượng V / E để đổi.".to_string()
+                }
                 (true, None) if key == Key::None => "Đã bỏ phím đổi. Win+Space vẫn đổi được.".to_string(),
                 (true, None) => format!("Phím chuyển Anh/Việt giờ là {}.", key.name()),
             };

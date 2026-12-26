@@ -8,6 +8,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
+    TF_IPP_FLAG_ENABLED, TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetPropW, PostMessageW, WM_APP};
 use windows_core::{PCWSTR, w};
@@ -107,15 +108,37 @@ pub fn tell_ended() {
     post(MSG_ENDED, 0);
 }
 
+/// Whether the user's list has no plain keyboard of an English language. As `alone` in
+/// ngosen-tray's profiles.rs.
+fn no_plain_english() -> windows_core::Result<bool> {
+    unsafe {
+        let mgr: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        let profiles = mgr.EnumProfiles(0)?;
+        loop {
+            let mut p = [TF_INPUTPROCESSORPROFILE::default()];
+            let mut got = 0u32;
+            if profiles.Next(&mut p, &mut got).is_err() || got == 0 {
+                return Ok(true);
+            }
+            let p = p[0];
+            if p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.dwFlags & TF_IPP_FLAG_ENABLED != 0 && p.langid & 0x3FF == 9 {
+                return Ok(false);
+            }
+        }
+    }
+}
+
 /// What decides where a tap of Ctrl+Shift goes.
 pub fn tapped() -> wingosen_typing::own_mode::Tapped {
     let window = window();
+    let tray = window.is_some();
     wingosen_typing::own_mode::Tapped {
-        tray: window.is_some(),
+        tray,
         tray_asks: window.is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ASKS_FOR_TAPS) }.0.is_null()),
         elevated: crate::config::elevated(),
         sandboxed: crate::langbar::sandboxed(),
         taken: crate::config::ctrl_shift_taken(),
+        alone: !tray && no_plain_english().unwrap_or(false),
     }
 }
 

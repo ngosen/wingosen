@@ -10,6 +10,8 @@ pub enum Style {
     /// Under an English language, as UniKey users expect: the taskbar keeps showing ENG, and the key
     /// between the keyboards of a language switches.
     English,
+    /// As `English`, with Windows' plain English keyboards taken off: Ngó Sen types both.
+    Alone,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -23,7 +25,20 @@ pub enum Key {
 
 impl Style {
     /// In the order of the box's items.
-    pub const ALL: [Style; 2] = [Style::Windows, Style::English];
+    pub const ALL: [Style; 3] = [Style::Windows, Style::English, Style::Alone];
+
+    /// Whether Ngó Sen switches V / E itself instead of Windows switching keyboards.
+    pub fn own_mode(self) -> bool {
+        self != Style::Windows
+    }
+}
+
+/// A plain keyboard of an English language, such as 0409:00000409.
+fn plain_english(tip: &str) -> bool {
+    let hex = |s: &str| u32::from_str_radix(s, 16).ok();
+    let Some((language, layout)) = tip.split_once(':') else { return false };
+    let english = language.len() == 4 && hex(language).is_some_and(|l| l & 0x3FF == 0x09);
+    english && layout.len() == 8 && hex(layout).is_some()
 }
 
 /// The end of Ngó Sen's entry in a language's keyboards, after the four digits of the language.
@@ -41,8 +56,12 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
     let ours: Vec<&str> = languages.iter().filter_map(|l| our_tip(&l.1)).collect();
     if ours.iter().any(|t| t[..4].eq_ignore_ascii_case("042A")) {
         Some(Style::Windows)
+    } else if ours.is_empty() {
+        None
+    } else if languages.iter().flat_map(|l| &l.1).any(|t| plain_english(t)) {
+        Some(Style::English)
     } else {
-        (!ours.is_empty()).then_some(Style::English)
+        Some(Style::Alone)
     }
 }
 
@@ -80,7 +99,7 @@ impl Key {
 pub fn key(style: Style, language: &str, layout: &str) -> Key {
     match style {
         Style::Windows => Key::from(language),
-        Style::English => Key::from(layout),
+        Style::English | Style::Alone => Key::from(layout),
     }
 }
 
@@ -91,7 +110,7 @@ pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) ->
     let clash = |v: &str| key != Key::None && Key::from(v) == key;
     match style {
         Style::Windows => (key.value(), if clash(layout) { "3" } else { layout }),
-        Style::English => {
+        Style::English | Style::Alone => {
             let other = if key == Key::CtrlShift { Key::AltShift } else { Key::CtrlShift };
             (if clash(language) { other.value() } else { language }, key.value())
         }
@@ -112,6 +131,10 @@ mod tests {
         assert_eq!(style(&list(&[("en-GB", &["0809:00000809", &en])])), Some(Style::English));
         assert_eq!(style(&list(&[("en-GB", &[&en]), ("vi", &[&vi])])), Some(Style::Windows));
         assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &["042A:0000042A"])])), None);
+        // Without a plain English keyboard; those of other languages do not count.
+        assert_eq!(style(&list(&[("en-GB", &[&en]), ("ja", &["0411:00000411"])])), Some(Style::Alone));
+        assert_eq!(style(&list(&[("en-GB", &[&en]), ("en-US", &["0409:00010409"])])), Some(Style::English));
+        assert_eq!(style(&list(&[("en-GB", &[]), ("vi", &[&vi])])), Some(Style::Windows));
         // Another input method's entry is as long but not ours.
         let other = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";
         assert_eq!(style(&list(&[("vi", &[other])])), None);
@@ -148,7 +171,7 @@ mod tests {
 
     #[test]
     fn what_is_written_reads_back_as_the_key() {
-        for style in [Style::Windows, Style::English] {
+        for style in Style::ALL {
             for k in [Key::CtrlShift, Key::AltShift, Key::None] {
                 for (language, layout) in [("1", "2"), ("2", "3"), ("3", "3"), ("2", "2"), ("1", "1")] {
                     let (a, b) = values(style, k, language, layout);

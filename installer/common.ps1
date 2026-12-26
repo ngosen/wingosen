@@ -612,6 +612,14 @@ function Remove-TipFromUser {
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     $restore = @()
     if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
+    # The English keyboards the settings window took off for Ngo Sen alone,
+    # first: a language left empty would get its default one instead.
+    $english = @((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
+    foreach ($e in $english) {
+        $tag, $t = $e.Split('=')
+        $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
+        if ($lang -and $lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t); $changed = $true }
+    }
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
@@ -646,6 +654,7 @@ function Remove-TipFromUser {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
     if ($changed) { Set-WinUserLanguageList $list -Force }
+    if ($english.Count -gt 0) { Remove-ItemProperty $SettingsKey 'RemovedEnglish' -ErrorAction SilentlyContinue }
     Remove-LeftoverLayout
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.

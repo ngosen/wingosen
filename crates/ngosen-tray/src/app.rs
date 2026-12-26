@@ -867,7 +867,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY => {
             with(|app| {
-                app.leave_style();
+                app.leave_style(true);
                 app.end_notice();
                 app.remove_icon();
             });
@@ -1107,8 +1107,12 @@ impl App {
 
     /// The UniKey style ends, or this program does: Windows has its key back, and Ngo Sen types
     /// Vietnamese wherever it is chosen.
-    fn leave_style(&mut self) {
+    fn leave_style(&mut self, ending: bool) {
         self.give_key_back();
+        // Alone, the mode stays: the input method goes on switching it in the apps.
+        if ending && profiles::alone(self.home) {
+            return;
+        }
         if std::mem::take(&mut self.english) {
             let told = mode::set_english(false);
             sys::log(&format!("tray: own mode left, told {told:?}"));
@@ -1673,7 +1677,7 @@ impl App {
         if home != self.home {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
-            self.leave_style();
+            self.leave_style(false);
             self.home = home;
             self.enter_style(false);
             self.follow_hidden();
@@ -2154,7 +2158,7 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
     };
     // An app that did not reopen since an update does not know the mode.
     let deaf = !vietnamese
-        && with(|app| app.keyboard_in(last).is_some_and(|(tid, pid, _)| app.threads.deaf(tid, pid))).unwrap_or(false);
+        && with(|app| !profiles::alone(app.home) && app.keyboard_in(last).is_some_and(|(tid, pid, _)| app.threads.deaf(tid, pid))).unwrap_or(false);
     if deaf {
         return switch_keyboard(last, false, None);
     }
@@ -2275,6 +2279,14 @@ fn exit() {
     }) else {
         return;
     };
+    if with(|app| profiles::alone(app.home)) == Some(true) {
+        // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once.
+        let told = with(|app| app.set_english(true));
+        sys::log(&format!("tray: exit with Ngo Sen alone, English told {told:?}"));
+        give_focus(last);
+        close_for_good(hwnd);
+        return;
+    }
     // The menu took the front; left there, it would fall to any window.
     if !on {
         give_focus(last);
