@@ -647,16 +647,20 @@ enum Keep {
 fn read_all() -> Result<Formats, Keep> {
     config::log("clipboard opened: read all formats");
     unsafe { OpenClipboard(owner()) }.map_err(|_| Keep::Busy)?;
-    let mut all = Vec::new();
+    let mut all: Formats = Vec::new();
     let mut left = KEEP_BYTES;
     let mut format = 0;
+    let mut bitmap = false;
     let mut result = Ok(());
     loop {
         format = unsafe { EnumClipboardFormats(format) };
         if format == 0 {
             break;
         }
-        if !keepable(format) {
+        // Behind a bitmap both DIBs are Windows' own copies of it, and the
+        // second one's colors are off: kept, it would become the bitmap.
+        bitmap |= format == 2 && !all.iter().any(|(f, _)| matches!(f, 8 | 17));
+        if !keepable(format) || (bitmap && format == 17 && all.iter().any(|(f, _)| *f == 8)) {
             continue;
         }
         let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
@@ -1040,6 +1044,9 @@ unsafe extern "system" fn paste_tick(_hwnd: HWND, _msg: u32, _id: usize, _time: 
                     replay();
                 }
                 if t - read >= PASTE_MS {
+                    // Read, so not to be written again as the owner goes away
+                    // (WM_RENDERALLFORMATS), over the user's copy.
+                    PASTE_TEXT.take();
                     match write(&p.saved, Only::Ours) {
                         Write::Busy if t - read < PASTE_MS + GIVE_BACK_MS => {}
                         Write::Busy => return end_paste(p, "clipboard busy, not given back"),
