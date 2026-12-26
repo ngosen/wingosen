@@ -356,8 +356,9 @@ const REMOVED_VIETNAMESE: i32 = 4;
 /// language first; a Vietnamese left empty goes, an English one gets its own keyboard back. English is
 /// the first of the user's languages the input method is registered under, or English (United States)
 /// added last, which the uninstaller takes away again. Back under Vietnamese is as ADD above. The list
-/// is read back: Windows 11 can drop an entry written with other changes. Alone, the plain English
-/// keyboards go off too and are saved for the way back and the uninstaller. No double quotes.
+/// is read back: Windows 11 can drop an entry written with other changes. Alone, the plain
+/// keyboards of that English go off too and are saved for the way back and the uninstaller. Another
+/// English keeps its own: Windows puts one back into a language left with none. No double quotes.
 const SWITCH: &str = r"
 $ErrorActionPreference = 'Stop'
 $was = $null
@@ -427,11 +428,9 @@ try {
             $tip = $id + $suffix
             $en.InputMethodTips.Add($tip)
             if ($to -eq 'alone') {
-                foreach ($lang in $list | Where-Object { $_.LanguageTag -match '^en(-|$)' }) {
-                    foreach ($t in @($lang.InputMethodTips | Where-Object { $_ -match $plain })) {
-                        [void]$lang.InputMethodTips.Remove($t)
-                        $off += $lang.LanguageTag + '=' + $t
-                    }
+                foreach ($t in @($en.InputMethodTips | Where-Object { $_ -match $plain })) {
+                    [void]$en.InputMethodTips.Remove($t)
+                    $off += $en.LanguageTag + '=' + $t
                 }
                 # Before the list changes, or they could be lost.
                 Set-ItemProperty $settings 'RemovedEnglish' ([string[]]$off) -Type MultiString
@@ -469,7 +468,7 @@ try {
         foreach ($try in 1..3) {
             $now = Get-WinUserLanguageList
             $there = @($now | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -ieq $tip }).Count -gt 0
-            $left = @($now | Where-Object { $_.LanguageTag -match '^en(-|$)' } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
+            $left = @($now | Where-Object { $_.InputMethodTips -icontains $tip } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
             if ($there -and ($to -ne 'alone' -or $left.Count -eq 0)) { break }
             if ($try -eq 3) { throw 'not kept' }
             Set-WinUserLanguageList $list -Force

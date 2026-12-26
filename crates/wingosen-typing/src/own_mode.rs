@@ -152,7 +152,7 @@ pub struct Tapped {
     pub sandboxed: bool,
     /// Windows' own Ctrl+Shift is off, held by the program.
     pub taken: bool,
-    /// No plain English keyboard is on: Windows' Ctrl+Shift has nowhere to go.
+    /// No plain keyboard is on in the same language: Windows' Ctrl+Shift has nowhere to go.
     pub alone: bool,
 }
 

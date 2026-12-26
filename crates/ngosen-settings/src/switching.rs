@@ -10,7 +10,7 @@ pub enum Style {
     /// Under an English language, as UniKey users expect: the taskbar keeps showing ENG, and the key
     /// between the keyboards of a language switches.
     English,
-    /// As `English`, with Windows' plain English keyboards taken off: Ngó Sen types both.
+    /// As `English`, with Windows' plain keyboards of that language taken off: Ngó Sen types both.
     Alone,
 }
 
@@ -33,12 +33,10 @@ impl Style {
     }
 }
 
-/// A plain keyboard of an English language, such as 0409:00000409.
-fn plain_english(tip: &str) -> bool {
-    let hex = |s: &str| u32::from_str_radix(s, 16).ok();
-    let Some((language, layout)) = tip.split_once(':') else { return false };
-    let english = language.len() == 4 && hex(language).is_some_and(|l| l & 0x3FF == 0x09);
-    english && layout.len() == 8 && hex(layout).is_some()
+/// A plain keyboard, such as 0409:00000409.
+fn plain(tip: &str) -> bool {
+    let hex = |s: &str, len| s.len() == len && u32::from_str_radix(s, 16).is_ok();
+    tip.split_once(':').is_some_and(|(language, layout)| hex(language, 4) && hex(layout, 8))
 }
 
 /// The end of Ngó Sen's entry in a language's keyboards, after the four digits of the language.
@@ -58,7 +56,7 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
         Some(Style::Windows)
     } else if ours.is_empty() {
         None
-    } else if languages.iter().flat_map(|l| &l.1).any(|t| plain_english(t)) {
+    } else if languages.iter().any(|l| our_tip(&l.1).is_some() && l.1.iter().any(|t| plain(t))) {
         Some(Style::English)
     } else {
         Some(Style::Alone)
@@ -131,9 +129,9 @@ mod tests {
         assert_eq!(style(&list(&[("en-GB", &["0809:00000809", &en])])), Some(Style::English));
         assert_eq!(style(&list(&[("en-GB", &[&en]), ("vi", &[&vi])])), Some(Style::Windows));
         assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &["042A:0000042A"])])), None);
-        // Without a plain English keyboard; those of other languages do not count.
-        assert_eq!(style(&list(&[("en-GB", &[&en]), ("ja", &["0411:00000411"])])), Some(Style::Alone));
-        assert_eq!(style(&list(&[("en-GB", &[&en]), ("en-US", &["0409:00010409"])])), Some(Style::English));
+        // Without a plain keyboard beside it; those of other languages do not count.
+        assert_eq!(style(&list(&[("en-GB", &[&en]), ("en-US", &["0409:00000409"])])), Some(Style::Alone));
+        assert_eq!(style(&list(&[("en-GB", &["0809:00000452", &en])])), Some(Style::English));
         assert_eq!(style(&list(&[("en-GB", &[]), ("vi", &[&vi])])), Some(Style::Windows));
         // Another input method's entry is as long but not ours.
         let other = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";

@@ -108,9 +108,10 @@ pub fn tell_ended() {
     post(MSG_ENDED, 0);
 }
 
-/// Whether the user's list has no plain keyboard of an English language. As `alone` in
+/// Whether no plain keyboard is on in the language Ngo Sen is chosen under. As `alone` in
 /// ngosen-tray's profiles.rs.
-fn no_plain_english() -> windows_core::Result<bool> {
+fn alone() -> windows_core::Result<bool> {
+    let Some(home) = active_profile().map(|p| p.langid) else { return Ok(false) };
     unsafe {
         let mgr: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
         let profiles = mgr.EnumProfiles(0)?;
@@ -121,7 +122,7 @@ fn no_plain_english() -> windows_core::Result<bool> {
                 return Ok(true);
             }
             let p = p[0];
-            if p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.dwFlags & TF_IPP_FLAG_ENABLED != 0 && p.langid & 0x3FF == 9 {
+            if p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.dwFlags & TF_IPP_FLAG_ENABLED != 0 && p.langid == home {
                 return Ok(false);
             }
         }
@@ -138,7 +139,7 @@ pub fn tapped() -> wingosen_typing::own_mode::Tapped {
         elevated: crate::config::elevated(),
         sandboxed: crate::langbar::sandboxed(),
         taken: crate::config::ctrl_shift_taken(),
-        alone: !tray && no_plain_english().unwrap_or(false),
+        alone: !tray && alone().unwrap_or(false),
     }
 }
 

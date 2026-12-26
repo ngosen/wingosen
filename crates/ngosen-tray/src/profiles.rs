@@ -39,8 +39,8 @@ pub fn activate_ngosen(home: u16) -> Result<()> {
     }
 }
 
-/// Whether Ngo Sen is under English with no plain English keyboard on: it types both, and there is
-/// nothing to switch to.
+/// Whether Ngo Sen is under English with no plain keyboard on in that language: it types both, and
+/// Windows' key between keyboards has nowhere to go.
 pub fn alone(home: u16) -> bool {
     let read = || -> Result<bool> {
         let profiles = unsafe { manager()?.EnumProfiles(0)? };
@@ -52,7 +52,7 @@ pub fn alone(home: u16) -> bool {
             }
             let p = p[0];
             let on = p.dwFlags & TF_IPP_FLAG_ENABLED != 0;
-            if on && p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.langid & 0x3FF == 9 {
+            if on && p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.langid == home {
                 return Ok(false);
             }
         }
