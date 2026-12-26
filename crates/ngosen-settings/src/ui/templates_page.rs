@@ -91,7 +91,8 @@ pub fn commit(hwnd: HWND, say: bool) -> bool {
     });
     if let Some(p) = problem {
         if say {
-            macros_page::tell(hwnd, &p.text);
+            // Without Undo, which would be of an earlier save.
+            message(hwnd, &p.text, false);
         }
         return false;
     }
@@ -270,6 +271,11 @@ pub fn paste_outside(hwnd: HWND, field: HWND) -> bool {
     .flatten();
     show(hwnd, entry.as_ref().map_or_else(Draft::default, Draft::of), &key, &text);
     to_field(hwnd, if key.is_empty() { KEY } else { TEXT });
+    // The caret behind what was pasted, as after any paste.
+    if let Some(h) = with(|a| a.field(TEXT)).flatten() {
+        let end = text.replace('\n', "\r\n").encode_utf16().count() - (units.len() - to as usize);
+        unsafe { SendMessageW(h, EM_SETSEL, end, end as isize) };
+    }
     true
 }
 

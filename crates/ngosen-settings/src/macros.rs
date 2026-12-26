@@ -55,9 +55,9 @@ pub fn first_line(text: &str) -> &str {
 pub fn in_row(text: &str) -> String {
     let lines = line_count(text);
     let line = first_line(text);
-    let most = if lines > 1 { 60 } else { 300 };
+    let most = if lines > 1 { 45 } else { 300 };
     let cut = line.char_indices().nth(most).map_or(line.to_string(), |(i, _)| format!("{}…", line[..i].trim_end()));
-    if lines > 1 { format!("{cut} ({lines} dòng)") } else { cut }
+    if lines > 1 { format!("{cut} ({lines}\u{a0}dòng)") } else { cut }
 }
 
 /// The macro of several lines that the two fields over the table would replace: the one of the typed
@@ -539,7 +539,7 @@ mod tests {
         assert!(e2(None, "").usable && e2(None, "").hint.contains("mẫu 3 dòng"));
         assert_eq!((e2(None, "x").button, e2(Some("vn"), "x").button), ("Sửa mẫu…", "Sửa mẫu…"));
         assert_eq!(edit(&more, Some("mau"), "mau2", "x").button, "Sửa mẫu…", "given lines since");
-        assert_eq!(in_row(&more[2].1), "Dạ em chào (3 dòng)");
+        assert_eq!(in_row(&more[2].1), "Dạ em chào (3\u{a0}dòng)");
         assert_eq!((in_row("Hà Nội"), in_row(&long).chars().count()), ("Hà Nội".into(), 301));
         assert!(e(None, "a", &long).hint.contains("2001"));
         assert!(e(None, ">=", "≥").hint.contains("rồi gõ dấu cách hoặc Enter."));
