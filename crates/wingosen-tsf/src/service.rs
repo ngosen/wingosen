@@ -4586,12 +4586,16 @@ impl TextService_Impl {
                 // Space or punctuation replaces a selection: the app's job.
                 return Ok(());
             }
-            if !edit::is_empty(&sel, ec)? {
-                // A selection running to the end of the text is an inline
-                // suggestion (address bars). It is dropped in an edit of its
-                // own and the letter typed in a second one: Chromium applies
-                // both in one edit with a range one short and leaves the
-                // suggestion's last character behind.
+            // A selection running to the end of the text is an inline
+            // suggestion (address bars). Firefox fills it in again as soon as
+            // it is deleted, so there it goes in the same edit as the letter.
+            let suggestion =
+                !edit::is_empty(&sel, ec)? && edit::char_after(&sel, ec)?.is_none() && imm::focus().is_some_and(imm::is_mozilla);
+            if !edit::is_empty(&sel, ec)? && !suggestion {
+                // Elsewhere it is dropped in an edit of its own and the
+                // letter typed in a second one: Chromium applies both in one
+                // edit with a range one short and leaves the suggestion's
+                // last character behind.
                 let recent = this.inner.borrow().dropped_at.is_some_and(|t| t.elapsed().as_millis() < 300);
                 if edit::char_after(&sel, ec)?.is_none() && !recent {
                     edit::clear(&sel, ec)?;
@@ -4664,7 +4668,13 @@ impl TextService_Impl {
             }
             let (del_chars, insert) = suffix_edit(replaced, &new);
             let delete = utf16_len_of_last_chars(replaced, del_chars);
-            if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
+            let written = if suggestion {
+                config::detail("in-place: suggestion replaced with the word");
+                edit::replace_with_selection(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION)
+            } else {
+                edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION)
+            };
+            if let Err(e) = written {
                 config::log(&format!("in-place edit failed: {e:?}"));
                 this.inner.borrow_mut().word.field_edit_failed();
                 this.refuse_in_place(&ctx2);

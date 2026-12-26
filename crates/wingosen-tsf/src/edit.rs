@@ -119,6 +119,30 @@ pub fn replace_before(
     set_caret(ctx, ec, &r)
 }
 
+/// `replace_before` where `at` may hold a selection, replaced with the units
+/// before it in the same edit.
+pub fn replace_with_selection(
+    ctx: &ITfContext,
+    ec: u32,
+    at: &ITfRange,
+    delete: usize,
+    insert: &str,
+    flags: u32,
+) -> Result<()> {
+    let r = unsafe { at.Clone()? };
+    unsafe {
+        let mut moved = 0i32;
+        r.ShiftStart(ec, -(delete as i32), &mut moved, std::ptr::null())?;
+        if moved != -(delete as i32) {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        let text: Vec<u16> = insert.encode_utf16().collect();
+        r.SetText(ec, flags, &text)?;
+        r.Collapse(ec, TF_ANCHOR_END)?;
+    }
+    set_caret(ctx, ec, &r)
+}
+
 /// The text part of `replace_before`, the caret not moved: the collapsed
 /// range after the inserted text, or None when the text was written but
 /// that range could not be made. Fails without touching the document when

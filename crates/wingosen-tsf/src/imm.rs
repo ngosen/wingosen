@@ -159,6 +159,14 @@ pub fn is_chromium(hwnd: HWND) -> bool {
     String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
 }
 
+/// Whether the window belongs to Firefox or an app built on it (Thunderbird,
+/// LibreWolf, Zen): MozillaWindowClass and kin.
+pub fn is_mozilla(hwnd: HWND) -> bool {
+    let mut class = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]).starts_with("Mozilla")
+}
+
 /// Whether a screen point is outside the web pages in the browser window
 /// `hwnd` is part of. Chromium keeps a child window over each page (Chrome
 /// 159). False when there is none to go by.
