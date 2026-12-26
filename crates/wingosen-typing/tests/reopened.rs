@@ -290,8 +290,36 @@ fn a_space_the_app_types_after_a_reopened_word_ends_it() {
     type_in(&mut w, &mut doc, "issue <");
     // A composition field: the Space goes to the app, and the text is read after it.
     w.app_typed_end(' ');
+    // VS Code shows the Space a read later.
+    w.sync_text("issue");
     w.sync_text("issue ");
     let mut doc = "issue ".to_string();
     type_in(&mut w, &mut doc, "this ");
     assert_eq!(doc, "issue this ");
+}
+
+#[test]
+fn a_reopened_word_the_app_replaced_is_no_context() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "issue <");
+    w.app_typed_end(' ');
+    // The Space accepted a suggestion.
+    let mut doc = "tôi ".to_string();
+    type_in(&mut w, &mut doc, "this ");
+    assert_eq!(doc, "tôi thí ");
+}
+
+#[test]
+fn a_reopened_word_ended_by_the_app_reopens_again() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay <");
+    w.app_typed_end(' ');
+    w.sync_text("đây ");
+    let mut doc = "đây ".to_string();
+    type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "đấy");
 }

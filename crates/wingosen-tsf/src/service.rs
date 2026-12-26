@@ -2544,8 +2544,9 @@ impl TextService_Impl {
         if !composing && let Some(plan) = self.recall_plan(ctx, vk, plain_letter) {
             return plan;
         }
-        if std::mem::take(&mut self.inner.borrow_mut().erased_unread) {
-            // The field shows no text: what the Backspace left is not known.
+        if letter.is_none() && std::mem::take(&mut self.inner.borrow_mut().erased_unread) {
+            // The field shows no text: what the Backspace left is not known. A
+            // letter reads the field once more first (`type_in_composition`).
             self.inner.borrow_mut().word.moved();
         }
         if self.uses_composition(ctx) {
@@ -5124,6 +5125,15 @@ impl TextService_Impl {
                     // back to it (Backspace, arrows, Home/End) lands on it.
                     // Only where composition is the chosen mode: contexts
                     // that fell back to it may not report their text.
+                    if std::mem::take(&mut this.inner.borrow_mut().erased_unread) {
+                        let text = edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default();
+                        let mut inner = this.inner.borrow_mut();
+                        if text.is_empty() {
+                            inner.word.moved();
+                        } else {
+                            sync_word(&mut inner, &text);
+                        }
+                    }
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
                     let mode = this.inner.borrow().mode;
@@ -5131,7 +5141,7 @@ impl TextService_Impl {
                     let seed = match mode {
                         // Just rewritten by us: the app may not report it yet.
                         EditMode::Composition if next.is_some() => next,
-                        EditMode::Composition if !after_commit => word_to_recompose(ec, &sel)?,
+                        EditMode::Composition if !after_commit => word_to_recompose(ec, &sel, &this.inner.borrow().word)?,
                         _ => None,
                     };
                     // A word read from the text (not one we just wrote, which
@@ -6177,19 +6187,22 @@ fn composition_joins_letters(ec: u32, comp: &ITfComposition, prefix: &str) -> Re
     Ok(rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
 }
 
-fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
+fn word_to_recompose(ec: u32, sel: &ITfRange, held: &Word) -> Result<Option<String>> {
     if !edit::is_empty(sel, ec)? {
         config::detail("composition: selection not empty, no word picked up");
         return Ok(None);
     }
-    if edit::char_after(sel, ec)?.is_some_and(is_word_char) {
-        config::detail("composition: letter after the caret, no word picked up");
-        return Ok(None);
-    }
+    let after = edit::char_after(sel, ec)?.is_some_and(is_word_char);
     let Ok(text) = edit::text_before(sel, ec, READ_BACK) else {
         config::detail("composition: text before the caret unreadable");
         return Ok(None);
     };
+    // VS Code may still report a letter it has just replaced after the caret:
+    // a word typed here and taken up again ends at the caret all the same.
+    if after && !trailing_word(&text).is_some_and(|w| held.has_reopened(w)) {
+        config::detail("composition: letter after the caret, no word picked up");
+        return Ok(None);
+    }
     let word = trailing_word(&text).filter(|w| !w.is_empty()).map(str::to_owned);
     if word.is_none() {
         config::detail(&format!("composition: no word in {} chars before the caret", text.chars().count()));

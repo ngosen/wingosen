@@ -294,6 +294,8 @@ pub struct Word {
     ended: Option<Ended>,
     /// The word was taken up again with its keys (`reopens`), and no key came since.
     reopened: bool,
+    /// The app typed the end of a reopened word, and no text read shows it yet.
+    end_unshown: bool,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -440,6 +442,7 @@ impl Word {
             app_typed: None,
             ended: None,
             reopened: false,
+            end_unshown: false,
             end_note: "",
             guess_writes: true,
             moves: false,
@@ -818,6 +821,7 @@ impl Word {
             self.lead_note = "word end typed by the app between compositions";
             self.lead = lead.clone();
         }
+        self.end_unshown &= lead != self.lead;
         let stayed = std::mem::take(&mut self.caret_stayed);
         if lead != self.lead && !self.app_ended_word(&lead) && stayed && self.changed_further_back(&lead) {
             // The app changed text further back itself (Word's AutoCorrect
@@ -949,6 +953,11 @@ impl Word {
         if trailing_word(text) != Some(shown.as_str()) {
             return false;
         }
+        if self.end_unshown {
+            // Read before the app shows the key it typed: nothing was erased.
+            self.ended = Some(Ended { word, start, fixed_start, found_start, joined, lead, rewritten });
+            return true;
+        }
         // Set before the engine is used: a change to what decides the macros afterwards would
         // give them again and lose the word reopened.
         let before: String = text[..text.len() - shown.len()].chars().rev().take(LEAD_CHARS).collect();
@@ -1008,6 +1017,7 @@ impl Word {
         self.app_typed = None;
         self.ended = None;
         self.reopened = false;
+        self.end_unshown = false;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -1109,6 +1119,7 @@ impl Word {
         self.app_typed = None;
         self.ended = None;
         self.reopened = false;
+        self.end_unshown = false;
     }
 
     /// Forgets the word, as a composition ending or starting at the caret
@@ -1465,7 +1476,7 @@ impl Word {
         if self.reopened && self.is_word_end(end) && !self.end_changes(end) {
             let shown = self.shown.clone();
             self.type_key(end, &shown);
-            self.app_typed = Some(end);
+            self.end_unshown = self.shown.is_empty();
             return;
         }
         if !self.follows_sentence() || !self.shown.is_empty() || end.is_alphabetic() {
