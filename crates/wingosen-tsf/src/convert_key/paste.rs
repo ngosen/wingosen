@@ -32,6 +32,8 @@ struct Paste {
     saved: Formats,
     /// When the app read the text.
     read: Option<u64>,
+    /// The clipboard is settled; only held keys may still be on their way.
+    settled: bool,
 }
 
 impl Paste {
@@ -103,7 +105,7 @@ pub fn start(erase: usize, text: &str) -> bool {
     HOLDING.set(true);
     let sent = send(&paste_keys(erase));
     config::log(&format!("paste macro: {} units, {} formats kept, keys sent: {sent}", text.encode_utf16().count(), saved.len()));
-    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, read: None }));
+    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, read: None, settled: false }));
     true
 }
 
@@ -278,7 +280,12 @@ fn exe_of(pid: u32) -> String {
 unsafe extern "system" fn tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
     let _ = std::panic::catch_unwind(|| {
         let Some(mut paste) = PASTE.take() else { return };
-        if advance(&mut paste) { end(&paste) } else { PASTE.set(Some(paste)) }
+        paste.settled = paste.settled || advance(&mut paste);
+        if paste.settled {
+            release_keys(&paste, false);
+        }
+        // Ended with keys on their way, the next one typed would overtake them.
+        if paste.settled && !HOLDING.get() { end(&paste) } else { PASTE.set(Some(paste)) }
     });
 }
 
