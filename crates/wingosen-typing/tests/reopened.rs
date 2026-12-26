@@ -26,6 +26,7 @@ fn type_in(w: &mut Word, doc: &mut String, keys: &str) {
                 let keep: String = doc.chars().take(doc.chars().count() - del).collect();
                 *doc = keep + &insert;
             } else {
+                w.backspace();
                 doc.pop();
             }
             w.sync_text(doc);
@@ -264,4 +265,93 @@ fn an_english_word_ended_again_is_still_english() {
     let _turn = turn("Telex");
     assert_eq!(typed("issue this "), "issue this ");
     assert_eq!(typed("issue < this "), "issue this ");
+}
+
+#[test]
+fn a_reopened_word_is_told_from_one_read_from_the_text() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay ");
+    assert!(!w.erase_unread());
+    w.backspace();
+    // The field is yet to show the Backspace.
+    w.sync_text("đây ");
+    assert!(w.erase_unread());
+    doc.pop();
+    w.sync_text("đây");
+    assert!(w.has_reopened("đây") && !w.has_reopened("đâ") && !w.erase_unread());
+    type_in(&mut w, &mut doc, "s");
+    assert!(!w.has_reopened("đấy"));
+    w.moved();
+    w.sync_text("đây");
+    assert!(!w.has_reopened("đây"));
+}
+
+#[test]
+fn a_space_the_app_types_after_a_reopened_word_ends_it() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "issue <");
+    // A composition field: the Space goes to the app, and the text is read after it.
+    w.app_typed_end(' ');
+    // VS Code shows the Space a read later.
+    w.sync_text("issue");
+    w.sync_text("issue ");
+    let mut doc = "issue ".to_string();
+    type_in(&mut w, &mut doc, "this ");
+    assert_eq!(doc, "issue this ");
+}
+
+#[test]
+fn a_reopened_word_the_app_replaced_is_no_context() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "issue <");
+    w.app_typed_end(' ');
+    // The Space accepted a suggestion.
+    let mut doc = "tôi ".to_string();
+    type_in(&mut w, &mut doc, "this ");
+    assert_eq!(doc, "tôi thí ");
+}
+
+#[test]
+fn a_reopened_word_ended_by_the_app_reopens_again() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay <");
+    w.app_typed_end(' ');
+    w.sync_text("đây ");
+    let mut doc = "đây ".to_string();
+    type_in(&mut w, &mut doc, "<s");
+    assert_eq!(doc, "đấy");
+}
+
+#[test]
+fn only_a_backspace_reopens_a_word() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay ");
+    // Read before the app shows the Space, then with the caret moved there by the app.
+    w.sync_text("đây");
+    assert!(!w.has_reopened("đây"));
+    let mut doc = "đây".to_string();
+    type_in(&mut w, &mut doc, "s");
+    assert_eq!(doc, "days");
+}
+
+#[test]
+fn a_word_ended_twice_reopens_before_the_second_end_shows() {
+    let _turn = turn("Telex");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_in(&mut w, &mut doc, "ddaay <");
+    w.app_typed_end(' ');
+    w.backspace();
+    type_in(&mut w, &mut doc, "s");
+    assert_eq!(doc, "đấy");
 }

@@ -435,6 +435,9 @@ struct Inner {
     /// The field that showed more than the text last committed: read empty,
     /// it was cleared. Chromium's may show that text for a moment.
     shows_text: Option<usize>,
+    /// The letter after the caret where the word being composed, or the last one, began. The
+    /// outer None: it could not be read.
+    letter_after: Option<Option<char>>,
     /// Whether a field is for a password or a PIN, see `password_here`.
     password: Option<(usize, bool)>,
     /// The V button in the taskbar.
@@ -644,6 +647,7 @@ impl TextService {
                 keyboard_off: false,
                 private: None,
                 shows_text: None,
+                letter_after: None,
                 password: None,
                 button: None,
                 carry: None,
@@ -2403,6 +2407,18 @@ impl TextService_Impl {
         if std::mem::take(&mut self.inner.borrow_mut().window_back) {
             self.follow_window_backspace();
         }
+        if !composing && letter.is_none() && !is_toggle_or_shift(vk) {
+            let unread = self.inner.borrow().word.erase_unread() && self.uses_composition(ctx);
+            let mut inner = self.inner.borrow_mut();
+            if unread {
+                // The field showed nothing of what the last Backspace left. A
+                // letter reads it once more first (`type_in_composition`).
+                inner.word.moved();
+            }
+            if vk == VK_BACK.0 as usize {
+                inner.word.backspace();
+            }
+        }
         if vk == 0x08 && !composing && self.wants_window(ctx) {
             self.inner.borrow_mut().window_back = true;
         }
@@ -2605,8 +2621,12 @@ impl TextService_Impl {
                     let read = self.inner.borrow().shows_text == Some(ctx_id(ctx));
                     if back && plan == Plan::Pass && !read && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
-                        // Đoán dấu guesses no longer ends there.
-                        self.inner.borrow_mut().word.moved();
+                        // Đoán dấu guesses no longer ends there. Over the end of
+                        // the last word, the field may show that word next.
+                        let mut inner = self.inner.borrow_mut();
+                        if !inner.word.erase_unread() {
+                            inner.word.moved();
+                        }
                     }
                     plan
                 }
@@ -4328,6 +4348,7 @@ impl TextService_Impl {
             // in: it goes in as typed, rewriting nothing.
             Queued::Text(c) | Queued::Letter(c) if off => (0, c.to_string()),
             Queued::Back if empty => {
+                self.inner.borrow_mut().word.backspace();
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
@@ -5111,6 +5132,18 @@ impl TextService_Impl {
                     // back to it (Backspace, arrows, Home/End) lands on it.
                     // Only where composition is the chosen mode: contexts
                     // that fell back to it may not report their text.
+                    if this.inner.borrow().word.erase_unread() {
+                        let text = edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default();
+                        let mut inner = this.inner.borrow_mut();
+                        if !text.is_empty() {
+                            sync_word(&mut inner, &text);
+                        }
+                        if inner.word.erase_unread() {
+                            // The field does not show what the Backspace left.
+                            inner.word.moved();
+                        }
+                    }
+                    let letter_after = edit::char_after(&sel, ec).ok().map(|c| c.filter(|c| is_word_char(*c)));
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
                     let mode = this.inner.borrow().mode;
@@ -5118,7 +5151,10 @@ impl TextService_Impl {
                     let seed = match mode {
                         // Just rewritten by us: the app may not report it yet.
                         EditMode::Composition if next.is_some() => next,
-                        EditMode::Composition if !after_commit => word_to_recompose(ec, &sel)?,
+                        EditMode::Composition if !after_commit => match letter_after {
+                            Some(after) => word_to_recompose(ec, &sel, after, &this.inner.borrow())?,
+                            None => None,
+                        },
                         _ => None,
                     };
                     // A word read from the text (not one we just wrote, which
@@ -5172,10 +5208,15 @@ impl TextService_Impl {
                             }
                         };
                         let mut inner = this.inner.borrow_mut();
+                        let reopened = inner.reseed.is_none()
+                            && seed.as_deref().is_some_and(|w| inner.word.has_reopened(w));
+                        if !reopened {
+                            inner.letter_after = letter_after;
+                        }
                         if inner.reseed.is_none() && seed.is_none() {
                             // A word typed afresh: the sentence goes on.
                             inner.word.reset_word();
-                        } else {
+                        } else if !reopened {
                             inner.word.reset();
                         }
                         inner.composition = Some(c.clone());
@@ -5873,6 +5914,7 @@ impl TextService_Impl {
             inner.retone_plan = None;
             inner.private = None;
             inner.shows_text = None;
+            inner.letter_after = None;
             inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
@@ -6161,19 +6203,23 @@ fn composition_joins_letters(ec: u32, comp: &ITfComposition, prefix: &str) -> Re
     Ok(rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
 }
 
-fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
+fn word_to_recompose(ec: u32, sel: &ITfRange, letter_after: Option<char>, inner: &Inner) -> Result<Option<String>> {
     if !edit::is_empty(sel, ec)? {
         config::detail("composition: selection not empty, no word picked up");
-        return Ok(None);
-    }
-    if edit::char_after(sel, ec)?.is_some_and(is_word_char) {
-        config::detail("composition: letter after the caret, no word picked up");
         return Ok(None);
     }
     let Ok(text) = edit::text_before(sel, ec, READ_BACK) else {
         config::detail("composition: text before the caret unreadable");
         return Ok(None);
     };
+    // VS Code may still report a letter it has just replaced after the caret:
+    // a word taken up again ends at the caret unless that letter stood there as it began.
+    let ends_here = inner.letter_after.is_some_and(|c| c != letter_after)
+        && trailing_word(&text).is_some_and(|w| inner.word.has_reopened(w));
+    if letter_after.is_some() && !ends_here {
+        config::detail("composition: letter after the caret, no word picked up");
+        return Ok(None);
+    }
     let word = trailing_word(&text).filter(|w| !w.is_empty()).map(str::to_owned);
     if word.is_none() {
         config::detail(&format!("composition: no word in {} chars before the caret", text.chars().count()));
