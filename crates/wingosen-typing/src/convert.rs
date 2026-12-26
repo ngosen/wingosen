@@ -379,9 +379,34 @@ pub fn copied_without_selection(custom: &[u8]) -> bool {
     text.contains("\"isFromEmptySelection\":true")
 }
 
+/// Whether a CF_DIBV5 looks like one Windows made from another picture
+/// format: plain sRGB, with no alpha mask. `bytes` starts with its
+/// BITMAPV5HEADER.
+pub fn made_dibv5(bytes: &[u8]) -> bool {
+    let field = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    const SRGB: u32 = 0x7352_4742;
+    (field(0), field(52), field(56)) == (Some(124), Some(0), Some(SRGB))
+}
+
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn tells_a_picture_windows_made_from_an_apps_own() {
+        let header = |alpha: u32, space: &[u8; 4]| {
+            let mut b = vec![0; 124];
+            b[0] = 124;
+            b[52..56].copy_from_slice(&alpha.to_le_bytes());
+            b[56..60].copy_from_slice(&u32::from_be_bytes(*space).to_le_bytes());
+            b
+        };
+        assert!(made_dibv5(&header(0, b"sRGB")));
+        assert!(!made_dibv5(&header(0xFF00_0000, b"sRGB")), "see-through parts would be lost");
+        assert!(!made_dibv5(&header(0, b"MBED")), "a colour profile would be lost");
+        assert!(!made_dibv5(&header(0, b"sRGB")[..56]));
+        assert!(!made_dibv5(&[]));
+    }
 
     #[test]
     fn convert_key_is_off_unless_chosen() {

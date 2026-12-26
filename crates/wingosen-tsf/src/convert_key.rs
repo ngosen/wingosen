@@ -36,8 +36,10 @@ use crate::config;
 
 pub mod paste;
 
+const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
 const CF_ENHMETAFILE: u32 = 14;
+const CF_DIBV5: u32 = 17;
 const TICK_MS: u32 = 20;
 /// How long the hotkey may stay down before the run gives up.
 const RELEASE_MS: u64 = 3000;
@@ -660,6 +662,12 @@ fn read_all() -> Result<Formats, Keep> {
         let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
         let bytes = if format == CF_ENHMETAFILE { metafile_bytes(handle, left) } else { bytes_of(handle, left) };
         match bytes {
+            // Windows makes it again from CF_DIB. Put back as a copy of its
+            // own, apps got the picture 3 pixels off.
+            Ok(Some(bytes))
+                if format == CF_DIBV5
+                    && all.iter().any(|(f, _)| *f == CF_DIB)
+                    && wingosen_typing::made_dibv5(&bytes) => {}
             Ok(Some(bytes)) => {
                 left -= bytes.len();
                 all.push((format, bytes));
