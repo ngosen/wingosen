@@ -5,7 +5,8 @@
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
+    VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU,
+    VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTDEVICE_FLAGS, RAWINPUTHEADER, RID_INPUT,
@@ -41,17 +42,20 @@ fn held(vk: u16) -> Option<Held> {
         VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Some(Held::Ctrl),
         VK_MENU | VK_LMENU | VK_RMENU => Some(Held::Alt),
         VK_SHIFT | VK_LSHIFT | VK_RSHIFT => Some(Held::Shift),
+        VK_LWIN | VK_RWIN => Some(Held::Win),
         _ => None,
     }
 }
 
 fn is_down(key: Held) -> bool {
+    let down = |vk: VIRTUAL_KEY| (unsafe { GetAsyncKeyState(vk.0 as i32) }) < 0;
     let vk = match key {
+        Held::Win => return down(VK_LWIN) || down(VK_RWIN),
         Held::Ctrl => VK_CONTROL,
         Held::Alt => VK_MENU,
         Held::Shift => VK_SHIFT,
     };
-    (unsafe { GetAsyncKeyState(vk.0 as i32) }) < 0
+    down(vk)
 }
 
 fn send_no_key() {

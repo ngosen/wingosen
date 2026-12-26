@@ -51,27 +51,30 @@ pub enum Held {
     Ctrl,
     Alt,
     Shift,
+    Win,
 }
 
 /// Recognizes a tap of a `SwitchKey` from every key pressed in the session.
 #[derive(Debug)]
 pub struct SwitchTap {
     key: SwitchKey,
-    held: [bool; 3],
+    held: [bool; 4],
     /// Both keys were down at once.
     both: bool,
     spoiled: bool,
     started_ms: u64,
+    /// The last press of one of these keys, repeats included.
+    pressed_ms: u64,
 }
 
 impl SwitchTap {
     pub fn new(key: SwitchKey) -> Self {
-        Self { key, held: [false; 3], both: false, spoiled: false, started_ms: 0 }
+        Self { key, held: [false; 4], both: false, spoiled: false, started_ms: 0, pressed_ms: 0 }
     }
 
     /// A gesture that may still become a tap: any click ends it.
     pub fn open(&self) -> bool {
-        self.held != [false; 3] && !self.spoiled
+        self.held != [false; 4] && !self.spoiled
     }
 
     /// The two keys are held and nothing else was pressed yet.
@@ -86,13 +89,18 @@ impl SwitchTap {
         if now_ms.saturating_sub(self.started_ms) <= MAX_TAP_MS {
             return;
         }
-        for key in [Held::Ctrl, Held::Alt, Held::Shift] {
+        for key in [Held::Ctrl, Held::Alt, Held::Shift, Held::Win] {
             self.held[key as usize] &= down(key);
         }
     }
 
     pub fn down(&mut self, key: Held, now_ms: u64) {
-        if self.held == [false; 3] {
+        // A held key repeats sooner than this: its release was not seen, and this is a new press.
+        if self.held[key as usize] && now_ms.saturating_sub(self.pressed_ms) > MAX_TAP_MS {
+            self.held = [false; 4];
+        }
+        self.pressed_ms = now_ms;
+        if self.held == [false; 4] {
             self.both = false;
             self.spoiled = false;
             self.started_ms = now_ms;
@@ -112,7 +120,7 @@ impl SwitchTap {
 
     /// Whether this release completes a tap.
     pub fn up(&mut self, key: Held, now_ms: u64) -> bool {
-        if !std::mem::take(&mut self.held[key as usize]) || self.held != [false; 3] {
+        if !std::mem::take(&mut self.held[key as usize]) || self.held != [false; 4] {
             return false;
         }
         std::mem::take(&mut self.both) && !self.spoiled && now_ms.saturating_sub(self.started_ms) <= MAX_TAP_MS
@@ -164,7 +172,7 @@ pub fn tap_goes(t: Tapped) -> TapGoes {
 
 #[cfg(test)]
 mod tests {
-    use super::Held::{Alt, Ctrl, Shift};
+    use super::Held::{Alt, Ctrl, Shift, Win};
     use super::*;
 
     fn tap(key: SwitchKey, steps: &[(&str, Held, u64)]) -> bool {
@@ -208,6 +216,22 @@ mod tests {
         t.down(Shift, 5020);
         assert!(!t.up(Shift, 5060));
         assert!(t.up(Ctrl, 5080));
+    }
+
+    #[test]
+    fn the_same_key_pressed_again_after_a_missed_release_starts_anew() {
+        let steps = [("down", Ctrl, 0), ("down", Ctrl, 5000), ("down", Shift, 5020), ("up", Shift, 5060), ("up", Ctrl, 5080)];
+        assert!(tap(SwitchKey::CtrlShift, &steps));
+        // Held and repeating all along: too long for a tap.
+        let mut held: Vec<_> = (0..60).map(|i| ("down", Ctrl, i * 33)).collect();
+        held.extend([("down", Shift, 2000), ("up", Shift, 2040), ("up", Ctrl, 2060)]);
+        assert!(!tap(SwitchKey::CtrlShift, &held));
+    }
+
+    #[test]
+    fn with_the_windows_key_held_it_is_another_shortcut() {
+        let steps = [("down", Win, 0), ("down", Ctrl, 10), ("down", Shift, 20), ("up", Shift, 60), ("up", Ctrl, 80), ("up", Win, 90)];
+        assert!(!tap(SwitchKey::CtrlShift, &steps));
     }
 
     #[test]

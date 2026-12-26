@@ -255,6 +255,8 @@ struct App {
     ours: bool,
     /// Listens for the switch key taken from Windows, in the UniKey style.
     keys: Option<keywatch::KeyWatch>,
+    /// Windows' value when it refused to let go of the key: not asked again until it changes.
+    refused: Option<String>,
     /// Since when `last_app` is in front.
     front_since: Instant,
     /// When this program last asked for Ngo Sen's keyboard.
@@ -435,6 +437,7 @@ pub fn main() {
             english: false,
             ours: false,
             keys: None,
+            refused: None,
             front_since: Instant::now(),
             asked_ours: None,
             last_app: HWND::default(),
@@ -1054,7 +1057,7 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
-        !self.english && self.on_ours(report, hkl)
+        !self.english_in(tid, pid) && self.on_ours(report, hkl)
     }
 
     /// Whether a field with this report and layout is on Ngo Sen, whatever the mode. Under English
@@ -1064,6 +1067,12 @@ impl App {
             return !self.removed && (hkl & 0xFFFF) as u16 == self.home && self.ours;
         }
         types_ngosen(report, hkl, !self.removed, self.home)
+    }
+
+    /// Whether an app types English by the mode. One that did not reopen since an update does not
+    /// know the mode.
+    fn english_in(&self, tid: u32, pid: u32) -> bool {
+        self.english && !self.threads.deaf(tid, pid)
     }
 
     /// As `typing_on_in`, whatever the mode.
@@ -1112,6 +1121,10 @@ impl App {
             return;
         }
         let windows = sys::windows_layout_key();
+        if self.refused.as_ref() == Some(&windows) {
+            return;
+        }
+        self.refused = None;
         let taken = sys::string(TAKEN);
         let key = own_mode::users_key(&windows, taken.as_deref());
         let Some(key) = key.filter(|_| self.home != state::LANG_VI && !self.removed) else {
@@ -1134,6 +1147,7 @@ impl App {
                 sys::log("tray: the switch key could not be taken from Windows");
                 self.keys = None;
                 sys::set_string(TAKEN, "");
+                self.refused = Some(windows);
                 return;
             }
         }
@@ -1172,7 +1186,7 @@ impl App {
     /// As `typing_on`, for a window that may no longer be in front. A window
     /// that closed types nothing.
     fn typing_on_in(&self, window: HWND) -> bool {
-        !self.english && self.ours_in(window)
+        self.ours_in(window) && self.keyboard_in(window).is_some_and(|(tid, pid, _)| !self.english_in(tid, pid))
     }
 
     /// The thread, process and layout of a window's field.
@@ -1220,7 +1234,7 @@ impl App {
         let known = report.map(|r| r.on);
         let seen = state::shows_on(report, hkl, !self.removed, self.home);
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
-        let on = self.ours && !self.english;
+        let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
@@ -2067,7 +2081,19 @@ fn put_keyboard_back(window: HWND, b: &Before) {
             let told = with(|app| app.set_english(english));
             switch_keyboard(window, false, Some(b.layout)) && told.is_some_and(|t| t.is_ok())
         }
-        None => switch_to(window, b.on, (!b.on).then_some(b.layout)),
+        None => {
+            // Such an app types English only on another keyboard (`switch_mode`).
+            let deaf = with(|app| app.keyboard_in(window).is_some_and(|(tid, pid, _)| app.threads.deaf(tid, pid))).unwrap_or(false);
+            let done = switch_to(window, b.on, (!b.on).then_some(b.layout));
+            // A third keyboard picked meanwhile goes too: in English the switch leaves it.
+            with(|app| {
+                if app.home != state::LANG_VI && !app.ours && !deaf {
+                    let back = app.keyboard_ours();
+                    sys::log(&format!("tray: Ngo Sen's keyboard put back: {back:?}"));
+                }
+            });
+            done
+        }
     };
     if done {
         expect_back(window);
