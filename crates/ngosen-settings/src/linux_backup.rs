@@ -561,6 +561,13 @@ mod tests {
     }
 
     #[test]
+    fn a_backups_tab_becomes_a_space() {
+        let data = read(r#"{"meta":{"version":1},"macros":[{"Key":"gia","Value":"Áo\t150.000\nQuần\t200.000"}]}"#).unwrap();
+        assert_eq!(data.macros, Some(vec![("gia".into(), "Áo 150.000\nQuần 200.000".into())]));
+        assert_eq!(data.skipped, 0);
+    }
+
+    #[test]
     fn macros_for_typing_english_are_left_out() {
         let text = r#"{"meta":{"version":1},"macros":[{"Key":"who","Value":"World","Scope":"English"},
             {"Key":"ko","Value":"không","Scope":"Vietnamese"},{"Key":"hn","Value":"Hà Nội"}]}"#;

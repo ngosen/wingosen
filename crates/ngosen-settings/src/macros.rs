@@ -43,6 +43,12 @@ pub fn from_file(text: &str) -> String {
     text.replace(FILE_BREAK, "\n")
 }
 
+/// A tab in a text from outside becomes a space, as when pasting on the settings page: refused, the
+/// macro would be lost.
+pub fn no_tabs(text: &str) -> String {
+    text.replace('\t', " ")
+}
+
 /// How many lines a text has.
 pub fn line_count(text: &str) -> usize {
     text.split('\n').count()
@@ -219,7 +225,7 @@ pub fn parse_file(text: &str) -> Parsed {
         // spaces in it are the user's.
         let parts = if evkey { line.split_once("||") } else { line.split_once(['\t', ':']) };
         let (key, value) = parts.unwrap_or(("", ""));
-        let (key, value) = (key.trim(), from_file(value));
+        let (key, value) = (key.trim(), no_tabs(&from_file(value)));
         if !valid_abbreviation(key) || !valid_text(&value) {
             skipped.push(i + 1);
             continue;
@@ -458,9 +464,16 @@ mod tests {
             lines(&unikey("hn:Hà Nội\r\n; note\n# note\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n"));
         assert_eq!(pairs(&found), "hn=Hà Nội|>==≥|g.h=GitHub");
         assert_eq!(skipped, [6, 7, 8]);
-        assert_eq!(lines("k:a\tb\n"), (vec![], vec![1]));
         assert_eq!(pairs(&parse("warn\tDO NOT DELETE THIS LINE\n")), "warn=DO NOT DELETE THIS LINE");
         assert_eq!(pairs(&parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")), "hn=Hà Nội");
+    }
+
+    #[test]
+    fn a_tab_in_a_text_becomes_a_space() {
+        // A price list copied from a spreadsheet, as Ngó Sen on Linux writes it.
+        let (found, skipped) = lines("gia:Áo\t150.000\u{fffe}Quần\t200.000\nk\ta\tb\n");
+        assert_eq!(pairs(&found), "gia=Áo 150.000\nQuần 200.000|k=a b");
+        assert!(skipped.is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::apps;
 use crate::json::Json;
 use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START, Spec};
 use crate::linux_backup;
-use crate::macros::{NAME, Pair, TEMPLATES};
+use crate::macros::{NAME, Pair, TEMPLATES, no_tabs};
 use crate::store::{Area, Registry, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
@@ -83,6 +83,9 @@ fn usable_macros(pairs: Vec<Pair>, skipped: &mut usize) -> Vec<Pair> {
     for mut p in pairs {
         if p.1.contains('\r') {
             p.1 = p.1.replace("\r\n", "\n");
+        }
+        if p.1.contains('\t') {
+            p.1 = no_tabs(&p.1);
         }
         let key = p.0.to_lowercase();
         if !valid_abbreviation(&p.0) || !valid_text(&p.1) {
