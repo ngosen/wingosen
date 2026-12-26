@@ -49,6 +49,7 @@ pub fn label(name: &str) -> &str {
         "GuessDiacritics" => "Đoán dấu",
         "KeepAfter" => "Giữ chữ như đã gõ khi trả về",
         "AutoNonVnRestore" => "Tự khôi phục từ gõ sai",
+        "PreferEnglish" => "Ưu tiên từ tiếng Anh trùng phím",
         "LockWordKey" => "Phím chốt chữ",
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",

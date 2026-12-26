@@ -17,6 +17,13 @@ fn turn(method: &str) -> MutexGuard<'static, ()> {
     turn
 }
 
+/// Telex with English first: `days` then shows a word read from its letters, `đấy` one from its keys.
+fn turn_preferring_english() -> MutexGuard<'static, ()> {
+    let turn = turn("Telex");
+    set_settings(TypingSettings { prefers_english: true, ..TypingSettings::default() });
+    turn
+}
+
 /// Types `keys` after `doc`; `<` is Backspace, offered to the word first.
 fn type_in(w: &mut Word, doc: &mut String, keys: &str) {
     for ch in keys.chars() {
@@ -98,7 +105,7 @@ fn a_word_goes_on_from_its_keys() {
 
 #[test]
 fn other_text_is_read_from_its_letters() {
-    let _turn = turn("Telex");
+    let _turn = turn_preferring_english();
     // A caret moved to the end of the same word elsewhere.
     let mut w = Word::new();
     let mut doc = "nói ".to_string();
@@ -222,7 +229,7 @@ fn a_macro_text_is_no_macro_of_its_own() {
 
 #[test]
 fn the_same_word_elsewhere_is_read_from_its_letters() {
-    let _turn = turn("Telex");
+    let _turn = turn_preferring_english();
     let mut w = Word::new();
     let mut doc = "first abcdefghijklmnopqrstuvwxyz ".to_string();
     type_in(&mut w, &mut doc, "ddaay ");
@@ -332,7 +339,7 @@ fn a_reopened_word_ended_by_the_app_reopens_again() {
 
 #[test]
 fn only_a_backspace_reopens_a_word() {
-    let _turn = turn("Telex");
+    let _turn = turn_preferring_english();
     let mut w = Word::new();
     let mut doc = String::new();
     type_in(&mut w, &mut doc, "ddaay ");

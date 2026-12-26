@@ -185,6 +185,8 @@ impl State {
             "backup-file" | "restore-file" | "with-learned" => !self.busy,
             // The Microsoft layout types ư ơ on [ ] whatever the setting says.
             "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
+            // Only Telex types a mark with a letter that also spells an English word.
+            "PreferEnglish" => self.is_on("AutoNonVnRestore") && self.value("InputMethod").starts_with("Telex"),
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
             "macro-add" => !self.macros_unread && self.edit().usable,
             "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
@@ -590,6 +592,11 @@ fn advanced(s: &State) -> Vec<Block> {
     } else {
         "Chỉ dùng khi bật Đoán dấu, và Học từ chữ bạn gõ ở trang Gõ chữ."
     };
+    let prefer_english = if s.enabled("PreferEnglish") {
+        "is, of giữ tiếng Anh. Tắt thì ra í, ò trước."
+    } else {
+        "Chỉ dùng khi gõ Telex và bật Tự khôi phục từ gõ sai."
+    };
     group(
         FIRST_GROUP,
         "Sửa chữ",
@@ -613,6 +620,12 @@ fn advanced(s: &State) -> Vec<Block> {
                 "Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này.",
                 "windows → windows    rose → rose",
                 Side::Toggle("AutoNonVnRestore"),
+            ),
+            row(
+                "Ưu tiên từ tiếng Anh trùng phím",
+                prefer_english,
+                "is → is    em is → em í",
+                Side::Toggle("PreferEnglish"),
             ),
             row(
                 "Phím chốt chữ",
@@ -1090,6 +1103,24 @@ mod tests {
     }
 
     #[test]
+    fn preferring_english_needs_telex_and_restoring() {
+        let mut s = defaults();
+        let name = "Ưu tiên từ tiếng Anh trùng phím";
+        assert!(s.enabled("PreferEnglish"));
+        assert!(help(&page(&s, 2, None), name).starts_with("is, of"));
+        for (key, value, on) in [
+            ("InputMethod", "Telex + VNI", true),
+            ("InputMethod", "VNI", false),
+            ("InputMethod", "Telex", true),
+            ("AutoNonVnRestore", "0", false),
+        ] {
+            s.values.insert(key, value);
+            assert_eq!(s.enabled("PreferEnglish"), on, "{key} {value}");
+        }
+        assert!(help(&page(&s, 2, None), name).starts_with("Chỉ dùng khi gõ Telex"));
+    }
+
+    #[test]
     fn a_closed_group_is_one_stop() {
         let mut s = defaults();
         s.open.clear();
@@ -1105,6 +1136,7 @@ mod tests {
                 "GuessDiacritics",
                 "KeepAfter",
                 "AutoNonVnRestore",
+                "PreferEnglish",
                 "LockWordKey",
                 "group-charset",
                 "OutputCharset",
