@@ -544,6 +544,7 @@ try {
         Set-ItemProperty $savedKey $name ([string]$old) -Type String
     }
     Remove-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' -ErrorAction SilentlyContinue
+    if ('{taken}') { Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' '{taken}' -Type String }
     Set-ItemProperty $toggle 'Language Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Layout Hotkey' '{layout}' -Type String
@@ -567,6 +568,7 @@ pub fn set_switching(now: Style, to: Option<Style>, key: Key) -> bool {
     let style = to.unwrap_or(now);
     let (language, layout) = toggles();
     let (language, layout) = switching::values(style, key, &language, &layout);
+    let (layout, taken) = if style == Style::Alone { (own_mode::NO_KEY, key.taken()) } else { (layout, "") };
     let to = match to {
         Some(Style::Windows) => "vi",
         Some(Style::English) => "en",
@@ -579,7 +581,8 @@ pub fn set_switching(now: Style, to: Option<Style>, key: Key) -> bool {
         .replace("{to}", to)
         .replace("{english}", &english)
         .replace("{language}", language)
-        .replace("{layout}", layout);
+        .replace("{layout}", layout)
+        .replace("{taken}", taken);
     let code = run_script(&script);
     if code == Some(ADDED_VIETNAMESE) && stock_layout_loaded() {
         registry::create_volatile(SIGN_IN);

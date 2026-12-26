@@ -2,6 +2,8 @@
 //! keyboard can be listed. Windows keeps two keys, one between languages and one between the keyboards
 //! of a language (`Keyboard Layout\Toggle`): "1" is Alt+Shift, "2" Ctrl+Shift, "3" none.
 
+use wingosen_typing::own_mode::SwitchKey;
+
 /// Where the keyboard is listed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Style {
@@ -64,6 +66,15 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
 }
 
 impl Key {
+    /// As SwitchTapTaken keeps it: alone, the key is Ngó Sen's from the start, not Windows'.
+    pub fn taken(self) -> &'static str {
+        match self {
+            Key::AltShift => SwitchKey::AltShift.saved(),
+            Key::CtrlShift => SwitchKey::CtrlShift.saved(),
+            Key::None => "",
+        }
+    }
+
     /// In the order of the box's items.
     pub const ALL: [Key; 3] = [Key::CtrlShift, Key::AltShift, Key::None];
 

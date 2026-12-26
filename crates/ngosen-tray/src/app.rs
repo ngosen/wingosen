@@ -1112,11 +1112,13 @@ impl App {
     /// The UniKey style ends, or this program does: Windows has its key back, and Ngo Sen types
     /// Vietnamese wherever it is chosen.
     fn leave_style(&mut self, ending: bool) {
-        self.give_key_back();
-        // Alone, the mode stays: the input method goes on switching it in the apps.
+        // Alone, the input method goes on switching in the apps: the mode stays, and so does the key,
+        // which Windows would otherwise swallow with nothing to switch to.
         if ending && profiles::alone(self.home) {
+            self.keys = None;
             return;
         }
+        self.give_key_back();
         if std::mem::take(&mut self.english) {
             let told = mode::set_english(false);
             sys::log(&format!("tray: own mode left, told {told:?}"));
