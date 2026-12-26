@@ -5,7 +5,7 @@ use crate::machine::{self, Check};
 use crate::switching::{Key, Style};
 use crate::update::{self, Version};
 use crate::words::{choices, count, lock_example, method_example};
-use crate::{apps, chat, keys, macros, mine, savings};
+use crate::{apps, chat, keys, macros, mine, savings, templates};
 use std::collections::{BTreeMap, BTreeSet};
 use wingosen_typing::hotkey::{ALT_Z, Clash, Hotkey, Refused};
 use wingosen_typing::{AppRule, is_console_exe, offered_input_methods};
@@ -66,6 +66,10 @@ pub struct State {
     pub update_off: bool,
     /// The macro whose line is being changed.
     pub editing: Option<String>,
+    /// The saved macros could not be read: nothing may be written over them.
+    pub macros_unread: bool,
+    /// What is open on the page for macros of several lines.
+    pub template: templates::Draft,
     /// A file's macros for keys the user has with another text, offered until the table changes.
     pub offer: Vec<macros::Pair>,
     /// The chat abbreviations kept as typed; None when that cannot be read.
@@ -179,8 +183,10 @@ impl State {
             // The Microsoft layout types ư ơ on [ ] whatever the setting says.
             "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
-            "macro-add" => self.edit().usable,
-            "export" => !self.entries("macros").is_empty(),
+            "macro-add" => !self.macros_unread && self.edit().usable,
+            "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
+            "template-delete" => self.template.saved.is_some(),
+            "export" => !self.macros_unread && !self.entries("macros").is_empty(),
             apps::METHOD | apps::CHARSET => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
             _ => true,
         }
@@ -189,6 +195,8 @@ impl State {
         self.texts.get(id).map_or("", String::as_str)
     }
     pub fn entries(&self, list: &str) -> &[(String, String)] {
+        // One table on two pages.
+        let list = if list == "templates" { "macros" } else { list };
         self.entries.get(list).map_or(&[], Vec::as_slice)
     }
     /// The entries a list shows, by their places.
@@ -202,6 +210,14 @@ impl State {
     pub fn edit(&self) -> macros::Edit {
         macros::edit(self.entries("macros"), self.editing.as_deref(), self.text("macro-key"), self.text("macro-text"))
     }
+    /// The abbreviation and the text on the page for macros of several lines.
+    pub fn typed_template(&self) -> (String, String) {
+        (self.text("template-key").trim().to_string(), self.text("template-text").to_string())
+    }
+    pub fn template_problem(&self) -> Option<templates::Problem> {
+        let (key, text) = self.typed_template();
+        self.template.problem(self.entries("macros"), &key, &text)
+    }
     pub fn is_kept(&self, key: &str) -> bool {
         self.kept.as_ref().is_some_and(|k| k.contains(&key.to_lowercase()))
     }
@@ -214,13 +230,19 @@ impl State {
     }
     /// Gives a list its entries.
     pub fn fill(&mut self, list: Id, entries: Vec<(String, String)>) {
+        let (was, now) = (self.entries(list).len(), entries.len());
         self.entries.insert(list, entries);
         self.search(list);
+        // An edited entry stays in sight and the rows in their places, whatever is searched for.
+        if list == "macros" && was != now {
+            self.search("templates");
+        }
     }
     /// Finds again what the list shows, after a change of it or of what is looked for.
     pub fn search(&mut self, list: Id) {
-        if list == "macros" {
-            let found = macros::search(self.entries(list), self.text("macro-find"));
+        if list == "macros" || list == "templates" {
+            let field = if list == "macros" { "macro-find" } else { "template-find" };
+            let found = macros::search(self.entries(list), self.text(field));
             self.shown.insert(list, found);
             return;
         }
@@ -317,6 +339,8 @@ pub enum Block {
     },
     /// The search over the macro table, with the buttons for files.
     MacroFind,
+    /// All of the page that edits macros of several lines.
+    Templates,
     /// A line and the button it offers.
     Offer(String, Id, &'static str),
     /// A line in the weight of a label.
@@ -358,6 +382,7 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
         (None, BACKUP) => backup(),
         (None, CHECK) => check(s),
         (Some("learned"), _) => learned(s),
+        (Some("templates"), _) => vec![Block::Templates],
         (Some(_), _) => my_words(s),
         _ => about(s),
     }
@@ -387,6 +412,7 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::Pair(a, b) => vec![*a, *b],
         Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
         Block::MacroFind => vec!["macro-find", "import", "export"],
+        Block::Templates => vec!["template-find", "template-add", "template-key", "template-text", "template-delete"],
         Block::Offer(_, id, _) | Block::Check(id, ..) => vec![*id],
         _ => vec![],
     });
@@ -650,6 +676,11 @@ fn quick(s: &State) -> Vec<Block> {
             cancel: s.editing.is_some(),
         },
         Block::Note(edit.hint),
+        Block::Offer(
+            "Tin nhắn mẫu, địa chỉ, chữ ký có xuống dòng thì soạn ở trang riêng.".into(),
+            "templates",
+            "Soạn mẫu nhiều dòng…",
+        ),
         Block::Gap(12),
         Block::MacroFind,
     ]);
@@ -657,7 +688,9 @@ fn quick(s: &State) -> Vec<Block> {
         let keys = macros::some(&macros::keys(&s.offer));
         all.push(Block::Offer(format!("Tệp ghi khác ở: {keys}."), "take-file", "Dùng chữ của tệp"));
     }
-    all.push(if table.is_empty() {
+    all.push(if s.macros_unread {
+        note("Không đọc được bảng gõ tắt đã lưu, nên tạm không cho sửa để khỏi ghi đè. Đóng rồi mở lại cửa sổ này; vẫn vậy thì khôi phục từ bản sao lưu.")
+    } else if table.is_empty() {
         note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey hay EVKey? Nhập tệp gõ tắt của nó (ukmacro.txt, evkmacro.txt).")
     } else if s.shown("macros").is_empty() {
         Block::Note(format!("Không có gõ tắt nào khớp “{}”.", s.text("macro-find").trim()))
@@ -1244,16 +1277,22 @@ mod tests {
         s.kept = Some(BTreeSet::new());
         let page_ = |s: &State| page(s, 1, None);
         assert!(texts(&page_(&s)).contains("Đang bớt khoảng") && texts(&page_(&s)).contains("Chưa có gõ tắt nào"));
-        let first = ["Macros", "macro-key", "macro-text", "macro-find", "import", "chat-view", "ChatShorthand", "W2U"];
+        let first =
+            ["Macros", "macro-key", "macro-text", "templates", "macro-find", "import", "chat-view", "ChatShorthand"];
         assert_eq!(stops(&s, &page_(&s))[..8], first);
         s.fill("macros", vec![("vn".into(), "Việt Nam".into())]);
         s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
         s.offer = vec![("vn".into(), "Viet Nam".into())];
         s.editing = Some("vn".into());
         assert_eq!(
-            stops(&s, &page_(&s))[1..9],
-            ["macro-key", "macro-text", "macro-add", "macro-cancel", "macro-find", "import", "export", "take-file"]
+            stops(&s, &page_(&s))[1..6],
+            ["macro-key", "macro-text", "macro-add", "macro-cancel", "templates"]
         );
+        assert_eq!(stops(&s, &page_(&s))[6..10], ["macro-find", "import", "export", "take-file"]);
+        s.macros_unread = true;
+        assert!(texts(&page_(&s)).contains("Không đọc được bảng gõ tắt"));
+        assert!(!["macro-add", "templates", "import", "export"].iter().any(|id| s.enabled(id)));
+        s.macros_unread = false;
         s.texts.insert("macro-find", "xyz".into());
         s.search("macros");
         assert!(texts(&page_(&s)).contains("khớp “xyz”"));
@@ -1266,6 +1305,25 @@ mod tests {
         );
         s.values.insert("InputMethod", "VNI");
         assert!(help(&page_(&s), "Phụ âm đầu một phím").contains("fan1"));
+    }
+
+    #[test]
+    fn the_page_for_several_lines_keeps_its_rows_while_an_entry_changes() {
+        let pair = |k: &str, t: &str| (k.to_string(), t.to_string());
+        let mut s = defaults();
+        s.fill("macros", vec![pair("bg", "Báo giá"), pair("stk", "123"), pair("gia", "9k")]);
+        assert_eq!(stops(&s, &page(&s, 1, Some("templates")))[..2], ["template-find", "template-add"]);
+        s.texts.insert("template-find", "giá".into());
+        s.search("templates");
+        assert_eq!((s.shown("templates"), s.shown("macros").len()), (&[0][..], 3));
+        s.template = templates::Draft::of(&pair("bg", "Báo giá"));
+        assert!(s.template_problem().is_some_and(|p| p.unfinished) && s.enabled("template-delete"));
+        s.texts.extend([("template-key", " STK ".to_string()), ("template-text", "x".into())]);
+        assert!(s.template_problem().unwrap().text.contains("“stk” đã dùng"));
+        s.fill("macros", vec![pair("bg", "khác"), pair("stk", "123"), pair("gia", "9k")]);
+        assert_eq!(s.shown("templates"), [0], "still there, though it no longer matches");
+        s.fill("macros", vec![pair("gia", "giá")]);
+        assert_eq!(s.shown("templates"), [0]);
     }
 
     #[test]

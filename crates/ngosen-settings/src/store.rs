@@ -179,6 +179,21 @@ pub fn save_macros(reg: &mut dyn Registry, table: &[(String, String)]) -> Result
     Ok(done)
 }
 
+/// Two saves one after the other as one, whose Undo goes back to before the first. When another save came
+/// in between, only the later one.
+pub fn join(first: &[Change], later: &[Change]) -> Vec<Change> {
+    let same = |a: &Change, b: &Change| a.area == b.area && a.name == b.name;
+    let mut all = later.to_vec();
+    for f in first {
+        match all.iter_mut().find(|l| same(l, f)) {
+            Some(l) if l.before == f.after => l.before.clone_from(&f.before),
+            Some(_) => return later.to_vec(),
+            None => all.push(f.clone()),
+        }
+    }
+    all
+}
+
 /// The saved macro table; an error when it cannot be read, which is not an empty one.
 pub fn macro_table(reg: &dyn Registry) -> Result<Vec<(String, String)>> {
     let part = |name: &str| {
@@ -418,6 +433,16 @@ mod tests {
         assert!(still_saved(&reg, &done));
         undo(&mut reg, &done).unwrap();
         assert_eq!(macro_table(&reg).unwrap(), all(&[("vn", "Việt Nam")]));
+
+        // Two saves, one Undo.
+        let first = save_macros(&mut reg, &all(&[("vn", "một\nhai")])).unwrap();
+        let later = save_macros(&mut reg, &all(&[("vn", "ba")])).unwrap();
+        let both = join(&first, &later);
+        assert!(still_saved(&reg, &both));
+        undo(&mut reg, &both).unwrap();
+        assert_eq!(macro_table(&reg).unwrap(), all(&[("vn", "Việt Nam")]));
+        assert_eq!(join(&later, &later)[0].before, later[0].before, "not one after the other");
+        reg.values.retain(|k, _| k.1 != "Templates");
 
         // Refused halfway, nothing changed.
         reg.locked = "Table";

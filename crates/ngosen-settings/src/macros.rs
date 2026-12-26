@@ -43,6 +43,23 @@ pub fn from_file(text: &str) -> String {
     text.replace(FILE_BREAK, "\n")
 }
 
+/// How many lines a text has.
+pub fn line_count(text: &str) -> usize {
+    text.split('\n').count()
+}
+/// The first line with something on it, for a row of a list.
+pub fn first_line(text: &str) -> &str {
+    text.split('\n').find(|l| !l.trim().is_empty()).unwrap_or("")
+}
+/// A text in a table: a long one cut short, one of several lines by its first line and their number.
+pub fn in_row(text: &str) -> String {
+    let lines = line_count(text);
+    let line = first_line(text);
+    let most = if lines > 1 { 60 } else { 300 };
+    let cut = line.char_indices().nth(most).map_or(line.to_string(), |(i, _)| format!("{}…", line[..i].trim_end()));
+    if lines > 1 { format!("{cut} ({lines} dòng)") } else { cut }
+}
+
 /// The two fields over the table: what their button does, and the line under them.
 pub struct Edit {
     pub button: &'static str,
@@ -54,7 +71,11 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     const RULE: &str = "Chữ tắt chỉ gồm chữ cái, hoặc gồm số và ký hiệu như h2o, >=, có thể trộn chữ không dấu. Không dùng dấu cách hay dấu hai chấm, không bắt đầu bằng # hoặc ;.";
     let other = find(table, key);
     let replaces = other.filter(|_| editing.is_none_or(|e| !same_key(e, key)));
-    let button = if editing.is_some() {
+    // One line must not take the place of several: these are changed on their own page.
+    let template = other.filter(|&i| table[i].1.contains('\n'));
+    let button = if template.is_some() {
+        "Sửa mẫu…"
+    } else if editing.is_some() {
         "Lưu"
     } else if replaces.is_some() {
         "Thay"
@@ -66,12 +87,14 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     let long = text.chars().count();
     let hint = if !key.is_empty() && !valid_abbreviation(key) {
         RULE.into()
+    } else if let Some(i) = template {
+        format!("“{}” là mẫu {} dòng. Bấm {button} để mở.", table[i].0, line_count(&table[i].1))
     } else if text.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
         "Chữ thay chỉ được một dòng.".into()
     } else if long > MAX_TEXT_CHARS {
         format!("Chữ thay dài {long} ký tự, tối đa {MAX_TEXT_CHARS}.")
     } else if let Some(i) = replaces {
-        format!("“{}” đã có, thay bằng “{}”. Bấm {button} để đổi.", table[i].0, table[i].1)
+        format!("“{}” đã có, thay bằng “{}”. Bấm {button} để đổi.", table[i].0, in_row(&table[i].1))
     } else if !room {
         format!("Bảng đã đủ {MAX_ENTRIES} gõ tắt.")
     } else if symbol_key(key) {
@@ -81,7 +104,7 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     } else {
         "Chữ tắt gồm chữ cái, số hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
     };
-    Edit { button, usable: valid_abbreviation(key) && valid_text(text) && room, hint }
+    Edit { button, usable: template.is_some() || valid_abbreviation(key) && valid_text(text) && room, hint }
 }
 
 /// The table with the edited line, and what to say of it. A changed key renames its line; one that
@@ -502,6 +525,12 @@ mod tests {
         assert!(e(Some("vn"), "hn", "x").hint.contains("Bấm Lưu"));
         assert!(e(None, "h 2", "x").hint.starts_with("Chữ tắt chỉ gồm") && !e(None, "h 2", "x").usable);
         assert!(e(None, "1iqios", "x").usable);
+        let more = [&own[..], &table(&[("mau", "\nDạ em chào\nanh")])].concat();
+        let e2 = |editing, text| edit(&more, editing, "MAU", text);
+        assert!(e2(None, "").usable && e2(None, "").hint.contains("mẫu 3 dòng"));
+        assert_eq!((e2(None, "x").button, e2(Some("vn"), "x").button), ("Sửa mẫu…", "Sửa mẫu…"));
+        assert_eq!(in_row(&more[2].1), "Dạ em chào (3 dòng)");
+        assert_eq!((in_row("Hà Nội"), in_row(&long).chars().count()), ("Hà Nội".into(), 301));
         assert!(e(None, "a", &long).hint.contains("2001"));
         assert!(e(None, ">=", "≥").hint.contains("rồi gõ dấu cách hoặc Enter."));
         assert!(e(None, "h2o", "x").hint.contains("rồi gõ dấu cách, dấu câu hoặc Enter."));

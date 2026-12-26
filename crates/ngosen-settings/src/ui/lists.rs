@@ -213,7 +213,8 @@ pub fn read_mine() {
 pub fn typed(id: Id) {
     with(|a| {
         let text = a.field_text(id);
-        a.state.texts.insert(id, text);
+        // Windows' field ends its lines with both; a macro is stored with line feeds.
+        a.state.texts.insert(id, if id == "template-text" { text.replace("\r\n", "\n") } else { text });
         match id {
             "find-word" => {
                 a.state.search("learned");
@@ -225,10 +226,35 @@ pub fn typed(id: Id) {
                 a.lists_at.remove("macros");
                 a.rows_at.remove("macros");
             }
+            "template-find" => {
+                a.state.search("templates");
+                a.lists_at.remove("templates");
+                a.rows_at.remove("templates");
+            }
             "mine-word" => a.state.refused_paste = None,
             _ => {}
         }
     });
+}
+
+/// Two clicks on a line of the macro table, beside its buttons: opens it with room for its text.
+pub fn open_row(hwnd: HWND, x: i32, y: i32) -> bool {
+    let key = with(|a| {
+        let l = a.lists.iter().find(|l| l.id == "macros")?;
+        let inside = |r: &RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        if a.dialog.is_some() || !a.state.enabled("macro-edit") || !inside(&l.rect) || !inside(&a.view) {
+            return None;
+        }
+        let on_other = a.hits.iter().any(|h| inside(&h.rect) && inside(&h.clip))
+            || a.bars.iter().any(|b| b.of != Bar::Page && inside(&b.thumb));
+        let row = l.tops.partition_point(|t| *t <= y - l.rect.top + l.scroll).checked_sub(1)?;
+        (!on_other).then(|| a.row_key("macros", row as u32)).filter(|k| !k.is_empty())
+    })
+    .flatten();
+    if let Some(key) = &key {
+        templates_page::open_at(hwnd, key);
+    }
+    key.is_some()
 }
 
 pub fn clear_field(id: &str) -> bool {
