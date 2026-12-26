@@ -805,8 +805,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 TIMER_SETTLED => {
                     with(|app| {
                         app.show(false);
-                        app.stood = Some(app.on);
                         let _ = unsafe { KillTimer(Some(hwnd), TIMER_SETTLED) };
+                        // Locked, nothing was read.
+                        if !app.lock.locked() {
+                            app.stood = Some(app.on);
+                        }
                     });
                 }
                 TIMER_LIST => {
@@ -2164,7 +2167,10 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
         app.tried = true;
         app.on = vietnamese;
         app.set_icon(vietnamese);
-        app.read_again();
+        // No app reports a switch of the mode. A wait already begun goes on.
+        if app.stood != Some(vietnamese) {
+            unsafe { SetTimer(Some(app.hwnd), TIMER_SETTLED, SETTLE_MS, None) };
+        }
         app.tell_settings(0);
         true
     });
