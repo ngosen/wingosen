@@ -155,6 +155,10 @@ fn shift_down() -> bool {
     (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) }) < 0
 }
 
+fn shortcut_key_down() -> bool {
+    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+}
+
 /// Whether the user's keys wait for the text to go in. Not those typed in
 /// another field since.
 pub fn holding() -> bool {
@@ -202,6 +206,11 @@ fn release_keys(paste: &Paste, last: bool) {
         return;
     }
     if !last {
+        // With Ctrl held, as while switching to English, they would be a
+        // shortcut, and spoil the switch.
+        if shortcut_key_down() {
+            return;
+        }
         if CLAIMED.get().is_some_and(|at| now().saturating_sub(at) < HAND_OVER_MS) {
             return;
         }
