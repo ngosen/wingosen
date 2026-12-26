@@ -9,7 +9,7 @@ use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_EXTENDEDKEY, VK_BACK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, KEYEVENTF_EXTENDEDKEY, VK_BACK};
 use windows::Win32::UI::WindowsAndMessaging::{WM_RENDERALLFORMATS, WM_RENDERFORMAT};
 use windows_core::PWSTR;
 
@@ -29,6 +29,12 @@ struct Paste {
     saved: Formats,
     /// When the app read the text.
     read: Option<u64>,
+}
+
+impl Paste {
+    fn has_focus(&self) -> bool {
+        unsafe { GetForegroundWindow() == self.foreground && GetFocus() == self.focus }
+    }
 }
 
 struct HeldKey {
@@ -125,9 +131,10 @@ fn shift_down() -> bool {
     (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) }) < 0
 }
 
-/// Whether the user's keys wait for the text to go in.
+/// Whether the user's keys wait for the text to go in. Not those typed in
+/// another field since.
 pub fn holding() -> bool {
-    HOLDING.get()
+    HOLDING.get() && PASTE.with_borrow(|paste| paste.as_ref().is_some_and(Paste::has_focus))
 }
 
 /// Keeps a key typed during the paste, to go behind the text. Never logged.
@@ -136,7 +143,8 @@ pub fn hold(vk: usize, lparam: LPARAM) {
         vk: vk as u16,
         scan: (lparam.0 >> 16 & 0xFF) as u16,
         extended: lparam.0 >> 24 & 1 == 1,
-        shift: shift_down(),
+        // As it was for this key, which an app busy pasting may take late.
+        shift: unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0,
     };
     HELD.with_borrow_mut(|held| held.push(key));
 }
@@ -146,7 +154,7 @@ fn release_keys(paste: &Paste) {
         return;
     }
     let held = HELD.take();
-    if unsafe { GetForegroundWindow() != paste.foreground || GetFocus() != paste.focus } {
+    if !paste.has_focus() {
         config::log("paste macro: another field has the focus, held keys dropped");
         return;
     }

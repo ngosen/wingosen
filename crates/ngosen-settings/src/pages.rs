@@ -1284,10 +1284,7 @@ mod tests {
         s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
         s.offer = vec![("vn".into(), "Viet Nam".into())];
         s.editing = Some("vn".into());
-        assert_eq!(
-            stops(&s, &page_(&s))[1..6],
-            ["macro-key", "macro-text", "macro-add", "macro-cancel", "templates"]
-        );
+        assert_eq!(stops(&s, &page_(&s))[1..6], ["macro-key", "macro-text", "macro-add", "macro-cancel", "templates"]);
         assert_eq!(stops(&s, &page_(&s))[6..10], ["macro-find", "import", "export", "take-file"]);
         s.macros_unread = true;
         assert!(texts(&page_(&s)).contains("Không đọc được bảng gõ tắt"));

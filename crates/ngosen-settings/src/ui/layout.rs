@@ -1,11 +1,11 @@
 //! Lays out and draws the window in one pass: the pane, the page's blocks, the message, a question.
 use super::*;
-use crate::{apps, macros};
 use crate::pages::{self, Block, Side};
 use crate::words::{
     PAGE_ICONS, PAGES, Question, button_name, choice_icon, field_name, keep_button, list_of, question, row_buttons,
     sub_title,
 };
+use crate::{apps, macros};
 
 const NAV: i32 = 236;
 /// Longer lines of small text are hard to follow.

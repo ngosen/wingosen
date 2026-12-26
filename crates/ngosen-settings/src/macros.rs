@@ -60,6 +60,12 @@ pub fn in_row(text: &str) -> String {
     if lines > 1 { format!("{cut} ({lines} dòng)") } else { cut }
 }
 
+/// The macro of several lines that the two fields over the table would replace: the one of the typed
+/// abbreviation, or the one being changed, which may have been given lines on its own page since.
+pub fn template(table: &[Pair], editing: Option<&str>, key: &str) -> Option<usize> {
+    [Some(key), editing].into_iter().flatten().filter_map(|k| find(table, k)).find(|&i| table[i].1.contains('\n'))
+}
+
 /// The two fields over the table: what their button does, and the line under them.
 pub struct Edit {
     pub button: &'static str,
@@ -72,7 +78,7 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     let other = find(table, key);
     let replaces = other.filter(|_| editing.is_none_or(|e| !same_key(e, key)));
     // One line must not take the place of several: these are changed on their own page.
-    let template = other.filter(|&i| table[i].1.contains('\n'));
+    let template = template(table, editing, key);
     let button = if template.is_some() {
         "Sửa mẫu…"
     } else if editing.is_some() {
@@ -99,8 +105,14 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
         format!("Bảng đã đủ {MAX_ENTRIES} gõ tắt.")
     } else if symbol_key(key) {
         // After a symbol, punctuation may go on with the key.
-        let ends = if key.ends_with(|c: char| c.is_ascii_alphanumeric()) { "dấu cách, dấu câu hoặc Enter" } else { "dấu cách hoặc Enter" };
-        format!("Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong terminal chỉ dấu cách mới đổi.")
+        let ends = if key.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            "dấu cách, dấu câu hoặc Enter"
+        } else {
+            "dấu cách hoặc Enter"
+        };
+        format!(
+            "Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong terminal chỉ dấu cách mới đổi."
+        )
     } else {
         "Chữ tắt gồm chữ cái, số hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
     };
@@ -169,7 +181,8 @@ pub struct Parsed {
 /// The keys a scope line of Ngó Sen on Linux names, and whether they are for English only.
 fn scope_line(line: &str) -> Option<(bool, impl Iterator<Item = &str>)> {
     // With a colon in it, it is no scope line there either.
-    let mut words = line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains(':'))?.strip_prefix(' ')?.split_whitespace();
+    let mut words =
+        line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains(':'))?.strip_prefix(' ')?.split_whitespace();
     match words.next()? {
         "english" => Some((true, words)),
         "vietnamese" => Some((false, words)),
@@ -204,11 +217,7 @@ pub fn parse_file(text: &str) -> Parsed {
         }
         // No key holds a tab or a colon, so the first of them ends the key. The text stays as written:
         // spaces in it are the user's.
-        let parts = if evkey {
-            line.split_once("||")
-        } else {
-            line.split_once(['\t', ':'])
-        };
+        let parts = if evkey { line.split_once("||") } else { line.split_once(['\t', ':']) };
         let (key, value) = parts.unwrap_or(("", ""));
         let (key, value) = (key.trim(), from_file(value));
         if !valid_abbreviation(key) || !valid_text(&value) {
@@ -529,6 +538,7 @@ mod tests {
         let e2 = |editing, text| edit(&more, editing, "MAU", text);
         assert!(e2(None, "").usable && e2(None, "").hint.contains("mẫu 3 dòng"));
         assert_eq!((e2(None, "x").button, e2(Some("vn"), "x").button), ("Sửa mẫu…", "Sửa mẫu…"));
+        assert_eq!(edit(&more, Some("mau"), "mau2", "x").button, "Sửa mẫu…", "given lines since");
         assert_eq!(in_row(&more[2].1), "Dạ em chào (3 dòng)");
         assert_eq!((in_row("Hà Nội"), in_row(&long).chars().count()), ("Hà Nội".into(), 301));
         assert!(e(None, "a", &long).hint.contains("2001"));

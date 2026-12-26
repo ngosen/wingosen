@@ -126,7 +126,9 @@ pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] 
     }
 }
 pub fn list_of(button: &str) -> Option<&'static str> {
-    ["macros", "templates", "learned", "mine", "chat"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
+    ["macros", "templates", "learned", "mine", "chat"]
+        .into_iter()
+        .find(|l| row_buttons(l).iter().any(|b| b.0 == button))
 }
 pub fn list_name(list: &str) -> &'static str {
     match list {

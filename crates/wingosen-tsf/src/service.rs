@@ -5392,7 +5392,8 @@ impl TextService_Impl {
             }
         };
         let Some((key, text)) = found else { return false };
-        if self.console_on()
+        // Also with typing in consoles turned off.
+        if self.inner.borrow().console
             || self.web_terminal_here()
             || self.inner.borrow().sent_keys
             || self.known_game(ctx)

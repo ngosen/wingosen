@@ -207,6 +207,7 @@ pub fn restore(hwnd: HWND, add: bool) {
 fn keep(steps: Vec<Step>) -> u32 {
     with(|a| {
         (a.undo, a.restored) = (None, Some(steps));
+        a.state.template.undoable = false;
         a.restores += 1;
         a.restores
     })

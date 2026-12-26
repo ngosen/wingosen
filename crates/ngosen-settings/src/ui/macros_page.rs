@@ -61,7 +61,7 @@ pub fn save(hwnd: HWND) {
         return;
     };
     let all = table();
-    if let Some(i) = macros::find(&all, &key).filter(|&i| all[i].1.contains('\n')) {
+    if let Some(i) = macros::template(&all, editing.as_deref(), &key) {
         return templates_page::open_at(hwnd, &all[i].0);
     }
     let (next, done) = macros::put(&table(), editing.as_deref(), &key, &text);

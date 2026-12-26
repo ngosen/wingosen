@@ -83,7 +83,10 @@ mod tests {
 
     #[test]
     fn the_entry_is_the_installers_with_the_trays_argument() {
-        assert_eq!(command(r"C:\Program Files\NgoSen\ngosen-tray.exe"), r#""C:\Program Files\NgoSen\ngosen-tray.exe" --sign-in"#);
+        assert_eq!(
+            command(r"C:\Program Files\NgoSen\ngosen-tray.exe"),
+            r#""C:\Program Files\NgoSen\ngosen-tray.exe" --sign-in"#
+        );
         let installer = include_str!("../../../installer/common.ps1");
         assert!(installer.contains(r#"Set-ItemProperty $RunKey $RunValue "`"$exe`" --sign-in" -Type String"#));
         assert!(include_str!("../../ngosen-tray/src/app.rs").contains(r#"const SIGN_IN: &str = "--sign-in";"#));

@@ -264,7 +264,8 @@ pub fn paste_outside(hwnd: HWND, field: HWND) -> bool {
     to_page(hwnd);
     let entry: Option<Pair> = with(|a| {
         let all = a.state.entries(LIST);
-        editing.as_deref().and_then(|e| find(all, e)).or_else(|| find(all, &key)).map(|i| all[i].clone())
+        // Only the line being changed is changed: an abbreviation in use is said to be, not replaced.
+        editing.as_deref().and_then(|e| find(all, e)).map(|i| all[i].clone()).filter(|p| !p.1.contains('\n'))
     })
     .flatten();
     show(hwnd, entry.as_ref().map_or_else(Draft::default, Draft::of), &key, &text);

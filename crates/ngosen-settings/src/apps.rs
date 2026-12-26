@@ -80,8 +80,7 @@ pub fn with_pick(lines: &[String], app: &App, id: &str, place: usize) -> Vec<Str
 
 /// Why no other app can be added.
 pub fn full(rules: &[AppRule]) -> Option<String> {
-    (rules.len() >= MAX_APP_RULES)
-        .then(|| format!("Danh sách đã đủ {} app: hãy xoá bớt trước.", count(MAX_APP_RULES)))
+    (rules.len() >= MAX_APP_RULES).then(|| format!("Danh sách đã đủ {} app: hãy xoá bớt trước.", count(MAX_APP_RULES)))
 }
 
 /// The saved lines as the page lists them: each program once, by name.

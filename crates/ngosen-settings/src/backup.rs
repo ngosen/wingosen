@@ -996,7 +996,12 @@ pub mod tests {
         let lists = read(&windows("\"macros\":[{\"key\":\"VN\",\"text\":\"a\"},{\"key\":\"vn\",\"text\":\"b\"},{\"key\":\"x y\",\"text\":\"c\"},{\"key\":\"l\",\"text\":\"a\\nb\"}],\"words\":[\"B\",\"a\",\"b\",\"a1\"],\"keptAbbreviations\":[\"KO\",\"nope\"]")).unwrap();
         assert_eq!(
             (lists.skipped, lists.macros.unwrap(), lists.words.unwrap(), lists.kept.unwrap()),
-            (3, vec![("vn".into(), "b".into()), ("l".into(), "a\nb".into())], vec!["a".to_string(), "b".into()], vec!["ko".to_string()])
+            (
+                3,
+                vec![("vn".into(), "b".into()), ("l".into(), "a\nb".into())],
+                vec!["a".to_string(), "b".into()],
+                vec!["ko".to_string()]
+            )
         );
         let halves = read(&windows("\"macros\":[{\"key\":\"a\",\"text\":\"\\udc00\"},{\"key\":\"b\",\"text\":\"x\\ud83d\"},{\"key\":\"c\",\"text\":\"\\ud83d\\ude00\"}]")).unwrap();
         assert_eq!((halves.skipped, halves.macros.unwrap().len()), (2, 1));

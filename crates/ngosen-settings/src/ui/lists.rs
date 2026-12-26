@@ -213,8 +213,8 @@ pub fn read_mine() {
 pub fn typed(id: Id) {
     with(|a| {
         let text = a.field_text(id);
-        // Windows' field ends its lines with both; a macro is stored with line feeds.
-        a.state.texts.insert(id, if id == "template-text" { text.replace("\r\n", "\n") } else { text });
+        // Windows' field ends its lines with both characters; a macro is stored with line feeds.
+        a.state.texts.insert(id, if id == "template-text" { crate::templates::clean(&text) } else { text });
         match id {
             "find-word" => {
                 a.state.search("learned");

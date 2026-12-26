@@ -60,6 +60,13 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             {
                 return 0;
             }
+            // Ctrl+Backspace and other chords put a control character in the text, which no macro may hold.
+            WM_CHAR
+                if field_id(hwnd) == "template-text"
+                    && matches!(wp, 2 | 4..=7 | 9 | 11 | 12 | 14..=21 | 23 | 25 | 27..=31 | 127) =>
+            {
+                return 0;
+            }
             // A word is added by Enter. Escape empties the field first, then leaves the page.
             WM_KEYDOWN if wp as u16 == VK_RETURN && field_id(hwnd) == "mine-word" => {
                 act(parent, push("mine-add"));
@@ -80,7 +87,8 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             WM_KEYDOWN
-                if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "mine-word" | "find-word" | "macro-find" | "template-find") =>
+                if wp as u16 == VK_ESCAPE
+                    && matches!(field_id(hwnd), "mine-word" | "find-word" | "macro-find" | "template-find") =>
             {
                 if lists::clear_field(field_id(hwnd)) {
                     return 0;
