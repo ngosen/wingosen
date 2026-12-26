@@ -72,10 +72,23 @@ static V_COLOUR: [&[u8]; 6] = icon_set!("v");
 // Plain letters (TrayIcon=letters), one colour as Windows draws its own.
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
+// The UniKey style's own mode is English.
+static E_COLOUR: [&[u8]; 6] = icon_set!("e");
+static E_WHITE: [&[u8]; 6] = icon_set!("e-white");
+static E_BLACK: [&[u8]; 6] = icon_set!("e-black");
 // With an orange dot while a legacy output charset is on.
 static V_COLOUR_LEGACY: [&[u8]; 6] = icon_set!("v-legacy");
 static V_WHITE_LEGACY: [&[u8]; 6] = icon_set!("v-white-legacy");
 static V_BLACK_LEGACY: [&[u8]; 6] = icon_set!("v-black-legacy");
+
+thread_local! {
+    static ENGLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What the button shows in this thread.
+pub fn set_english(english: bool) {
+    ENGLISH.set(english);
+}
 
 #[implement(ITfLangBarItemButton, windows::Win32::UI::TextServices::ITfSource, Agile = false)]
 pub struct ModeButton {
@@ -259,6 +272,9 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     fn GetTooltipString(&self) -> Result<BSTR> {
         // Names a legacy charset too, for those who read the button's text.
         guard("GetTooltipString", || {
+            if ENGLISH.get() {
+                return Ok(BSTR::from("Ngó Sen, đang gõ tiếng Anh"));
+            }
             if config::app_off() {
                 return Ok(BSTR::from("Ngó Sen, luôn tắt ở app này"));
             }
@@ -364,6 +380,9 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
             let own = config::own_rule().and_then(|r| r.charset);
             let legacy = own.unwrap_or_else(config::output_charset) != "Unicode";
             let set = match (config::tray_letters(), light_taskbar(), legacy) {
+                (false, ..) if ENGLISH.get() => &E_COLOUR,
+                (true, false, _) if ENGLISH.get() => &E_WHITE,
+                (true, true, _) if ENGLISH.get() => &E_BLACK,
                 (false, _, false) => &V_COLOUR,
                 (false, _, true) => &V_COLOUR_LEGACY,
                 (true, false, false) => &V_WHITE,
@@ -376,13 +395,13 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
             let size = SIZES[i];
             // The caller owns and destroys the icon.
             let icon = unsafe { CreateIconFromResourceEx(set[i], true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) };
-            config::detail(&format!("button: icon V {size}px: {}", icon.is_ok()));
+            config::detail(&format!("button: icon {size}px: {}", icon.is_ok()));
             icon
         })
     }
 
     fn GetText(&self) -> Result<BSTR> {
-        guard("GetText", || Ok(BSTR::from("Tiếng Việt")))
+        guard("GetText", || Ok(BSTR::from(if ENGLISH.get() { "Tiếng Anh" } else { "Tiếng Việt" })))
     }
 }
 

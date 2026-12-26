@@ -294,6 +294,8 @@ enum Queued {
     Letter(char),
     /// Space, a digit or punctuation.
     Text(char),
+    /// Any character typed in English behind Vietnamese keys still queued.
+    English(char),
     Back,
     /// A tap of the lock key, kept in order with the letters around it.
     Lock,
@@ -4277,6 +4279,17 @@ impl TextService_Impl {
         }
     }
 
+    /// In English, a key that would overtake Vietnamese ones an app that was busy has yet to take.
+    fn english_queued(&self, ctx: Option<&ITfContext>, vk: usize) -> Option<Queued> {
+        if !self.has_queue(ctx?) || modifier_down() {
+            return None;
+        }
+        if vk == VK_BACK.0 as usize {
+            return Some(Queued::Back);
+        }
+        typed_char(vk).map(Queued::English)
+    }
+
     fn has_queue(&self, ctx: &ITfContext) -> bool {
         self.inner.borrow().queued.is_some_and(|(id, n)| id == ctx_id(ctx) && n > 0)
     }
@@ -4355,6 +4368,7 @@ impl TextService_Impl {
         }
         let off = keyboard_disabled(ctx);
         let (delete, insert) = match key {
+            Queued::English(c) => (0, c.to_string()),
             // The field turned the keyboard off before the app let this key
             // in: it goes in as typed, rewriting nothing.
             Queued::Text(c) | Queued::Letter(c) if off => (0, c.to_string()),
@@ -6538,7 +6552,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if self.inner.borrow().english {
                 self.tap_down(wparam.0);
-                return Ok(false.into());
+                return Ok(self.english_queued(pic.as_ref(), wparam.0).is_some().into());
             }
             self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
@@ -6577,7 +6591,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.inner.borrow().english {
                 // Ctrl and Shift come here without OnTestKeyDown.
                 self.tap_down(wparam.0);
-                return Ok(false.into());
+                let sent = match (pic.as_ref(), self.english_queued(pic.as_ref(), wparam.0)) {
+                    (Some(ctx), Some(key)) => self.queue_key(ctx, key),
+                    _ => false,
+                };
+                return Ok(sent.into());
             }
             // Not every app tests a key first; seen twice, a key counts once.
             self.watch_overwrite(wparam.0);
@@ -7095,6 +7113,12 @@ impl TextService_Impl {
         inner.quick.forget();
         inner.capital.forget();
         drop(inner);
+        self.preserve_convert_key();
+        crate::langbar::set_english(english);
+        let button = self.inner.borrow().button.clone();
+        if let Some(button) = button {
+            button.redraw_icon();
+        }
         config::log(if english { "mode: English" } else { "mode: Vietnamese" });
     }
 
@@ -7651,11 +7675,12 @@ impl TextService_Impl {
     }
 
     /// Keeps the conversion hotkey from the app, or gives back the one kept
-    /// before, on activation and when the settings change.
+    /// before, on activation and when the settings or the mode change.
     fn preserve_convert_key(&self) {
         let (tm, tid, want, had) = {
             let inner = self.inner.borrow();
-            (inner.thread_mgr.clone(), inner.tid, inner.convert_key, inner.convert_preserved)
+            // In English every key is the app's.
+            (inner.thread_mgr.clone(), inner.tid, inner.convert_key.filter(|_| !inner.english), inner.convert_preserved)
         };
         if want == had {
             return;
