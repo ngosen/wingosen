@@ -289,6 +289,9 @@ pub struct Word {
     lead_counts: String,
     /// A word end the app typed between compositions, until the next word.
     app_typed: Option<char>,
+    /// The word the last word end left, for Backspace over that end to type on from its keys
+    /// (`reopens`). Gone with the next word or a reset.
+    ended: Option<Ended>,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -329,6 +332,23 @@ pub struct Word {
     /// Word ends left before keys move again: one ended without writes
     /// (Shift+Space) is a boundary, and so is the end of the word after it.
     walled: u8,
+}
+
+/// A finished word as the field shows it, see `Word::ended`.
+#[derive(Debug, Clone)]
+struct Ended {
+    /// What the engine held of it, without the key that ended it.
+    word: String,
+    /// The start of the word before that, and what was known of it (`Word::committed`).
+    start: String,
+    fixed_start: bool,
+    found_start: bool,
+    joined: bool,
+    /// What stood before the word, as `Word::lead`.
+    lead: String,
+    /// The word is not the one its keys typed (a macro's text), or was read from the field: no
+    /// macro of its own expands from it.
+    rewritten: bool,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -416,6 +436,7 @@ impl Word {
             lead_note: "",
             lead_counts: String::new(),
             app_typed: None,
+            ended: None,
             end_note: "",
             guess_writes: true,
             moves: false,
@@ -440,17 +461,56 @@ impl Word {
     /// At the first key after a reset, where the engine has forgotten the
     /// sentence anyway: lists another thread published since (the words read
     /// at activation, or changed in the settings) are taken up.
+    ///
+    /// Inside a sentence too with no store: there the sentence only tells
+    /// which words are English, and the word before is enough for that.
     fn take_up_new_lists(&mut self) {
         // Only while no word was read back into the engine since: one at the
         // caret (a click into a word) lives in that engine and must stay.
-        if std::mem::take(&mut self.at_reset)
+        let at_reset = std::mem::take(&mut self.at_reset);
+        if (at_reset || self.guess.is_none())
             && !self.can_take_back()
             && self.shown.is_empty()
             && self.committed.is_empty()
+            && self.typing.is_some()
             && self.lists_built != lists::lists_generation()
         {
             self.typing = None;
+            if !at_reset {
+                self.give_word_before();
+            }
         }
+    }
+
+    /// Gives a new engine the word before the caret and what ended it, as
+    /// the field shows them.
+    fn give_word_before(&mut self) {
+        let before: String = self.lead.chars().rev().collect();
+        let ends: Vec<char> = self.lead.chars().take_while(|c| !is_word_char(*c)).collect();
+        let word: String = {
+            let word: Vec<char> = self.lead.chars().skip(ends.len()).take_while(|c| is_word_char(*c)).collect();
+            word.into_iter().rev().collect()
+        };
+        if word.is_empty() || ends.is_empty() {
+            self.before = Some(before);
+            return;
+        }
+        let t = self.typing();
+        // Nothing expands or is counted: the field has the word already.
+        t.set_macros(None);
+        t.set_shorthand(None);
+        t.rebuild(&word);
+        for end in ends.into_iter().rev() {
+            t.key(Key::Char(end));
+            t.take_commit();
+            t.take_dropped_word();
+            if t.take_change().is_some() {
+                t.edit_dropped();
+            }
+            t.end_word();
+        }
+        self.macros_given = None;
+        self.before = Some(before);
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -542,6 +602,9 @@ impl Word {
     /// kept in a file, learn nothing from it. Taken up at the next word end.
     pub fn set_private(&mut self, on: bool) {
         self.private = on;
+        if on {
+            self.ended = None;
+        }
     }
 
     /// Lets Đoán dấu give marks to words ended here, with `store`; None stops
@@ -571,8 +634,15 @@ impl Word {
         self.options = options;
     }
 
-    fn guessing(&self) -> bool {
-        self.guess.is_some() && !self.legacy()
+    /// Whether Đoán dấu has a store here.
+    pub fn guesses(&self) -> bool {
+        self.guess.is_some()
+    }
+
+    /// Whether the engine follows the sentence across word ends, with a store or without: the
+    /// words before tell it whether the next one is English. It cannot in a legacy charset.
+    pub fn follows_sentence(&self) -> bool {
+        !self.legacy()
     }
 
     /// Whether this word's engine writes a legacy charset (TCVN3, VNI), which
@@ -580,11 +650,6 @@ impl Word {
     /// abbreviations stay off there.
     fn legacy(&self) -> bool {
         self.built_with.as_ref().is_some_and(|s| s.output_charset != "Unicode")
-    }
-
-    /// Whether Đoán dấu is on for this word (`set_guess`).
-    pub fn guesses(&self) -> bool {
-        self.guessing()
     }
 
     /// Whether the word end about to be peeked or typed may take Đoán dấu's
@@ -675,7 +740,7 @@ impl Word {
     /// before the word (`lead`) ends with the rest of `old`: the characters
     /// before the word it replaces, and what replaces them with `out`.
     fn reach_edit(&self, out: &str, old: &str, new: &str) -> Option<(usize, String)> {
-        if !self.moves || !self.guessing() || !self.guess_writes {
+        if !self.moves || self.guess.is_none() || self.legacy() || !self.guess_writes {
             return None;
         }
         let lead: String = self.lead.chars().rev().collect();
@@ -720,12 +785,23 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
+        // Chromium shows a Space as U+00A0 until more text follows it.
+        let plain;
+        let text = if text.contains('\u{a0}') {
+            plain = as_typed(text);
+            &plain
+        } else {
+            text
+        };
         if self.broken.is_some()
             && let Some(lead) = text.strip_suffix(self.shown.as_str())
             && lead.chars().rev().take(LEAD_CHARS).eq(self.lead.chars())
         {
             // As the key that broke the word left it. A digit in it ("fai39")
             // would read as the end of a word.
+            return;
+        }
+        if self.reopens(text) {
             return;
         }
         let typed = self.app_typed;
@@ -745,6 +821,10 @@ impl Word {
             // gave the sentence a capital): the words typed since stand.
             self.lead_note = "text further back changed by the app, word kept";
             self.lead = lead;
+            if let Some(ended) = &mut self.ended {
+                let past = ended.start.chars().count() + ended.word.chars().count() + 1;
+                ended.lead = text.chars().rev().skip(past).take(LEAD_CHARS).collect();
+            }
         } else if lead != self.lead {
             // A word end the app typed is in `lead` already.
             let same = lead.chars().zip(self.lead.chars()).take_while(|(a, b)| a == b).count();
@@ -798,7 +878,7 @@ impl Word {
     fn app_ended_word(&mut self, lead: &str) -> bool {
         self.lead_note = "other text before the word";
         let Some(end) = self.end_peeked.take() else { return false };
-        if !self.guessing() || self.literal || self.raw {
+        if !self.follows_sentence() || self.literal || self.raw {
             self.lead_note = "word end not followed";
             return false;
         }
@@ -828,7 +908,73 @@ impl Word {
             t.edit_dropped();
             self.lead_note = "word end typed by the app, its change dropped";
         }
+        let mut word = self.ended_word(&part, self.committed.clone(), self.fixed_start, self.found_start, self.joined);
+        if let Some(word) = &mut word {
+            word.rewritten = self.rebuilt;
+        }
         self.word_ended(&ended);
+        self.ended = word;
+        true
+    }
+
+    /// What Backspace may reopen once `commit`, the engine's word and the key that ended it, is in
+    /// the field after `start`. Not in a private field, whose keys are not kept.
+    fn ended_word(&self, commit: &str, start: String, fixed_start: bool, found_start: bool, joined: bool) -> Option<Ended> {
+        let (end, _) = commit.char_indices().next_back()?;
+        let word = commit[..end].to_owned();
+        let whole = !word.is_empty() && word.chars().all(is_word_char) && !self.private;
+        let lead = self.lead.clone();
+        whole.then_some(Ended { word, start, fixed_start, found_start, joined, lead, rewritten: false })
+    }
+
+    /// Backspace took the key that ended the last word off the field: the engine takes the word
+    /// up again with the keys typed for it, so the next one goes on as if that key was never
+    /// typed (`ddaay`, Space, Backspace, `s` gives `đấy`). False when `text` shows anything else;
+    /// the word is then read from its letters.
+    fn reopens(&mut self, text: &str) -> bool {
+        if self.ended.is_none() || !self.shown.is_empty() {
+            return false;
+        }
+        // Only the end is gone from what stood before the caret.
+        if !text.chars().rev().take(LEAD_CHARS - 1).eq(self.lead.chars().skip(1)) {
+            return false;
+        }
+        let Some(Ended { word, start, fixed_start, found_start, joined, lead, rewritten }) = self.ended.take() else {
+            return false;
+        };
+        let shown = format!("{start}{word}");
+        if trailing_word(text) != Some(shown.as_str()) {
+            return false;
+        }
+        // Set before the engine is used: a change to what decides the macros afterwards would
+        // give them again and lose the word reopened.
+        let before: String = text[..text.len() - shown.len()].chars().rev().take(LEAD_CHARS).collect();
+        if before != lead {
+            // The same word somewhere else.
+            return false;
+        }
+        self.lead = before;
+        self.before = None;
+        self.shown = shown;
+        self.committed = start;
+        self.fixed_start = fixed_start;
+        self.found_start = found_start;
+        self.joined = joined;
+        self.literal = false;
+        self.rebuilt = rewritten;
+        self.locked = None;
+        self.announced = None;
+        self.end_peeked = None;
+        self.app_typed = None;
+        self.keys = None;
+        self.steps = 1;
+        let t = self.typing();
+        t.reopen_committed(&word);
+        if t.preedit() != word {
+            let shown = std::mem::take(&mut self.shown);
+            self.resync(&shown);
+        }
+        self.lead_note = "word end erased, word reopened";
         true
     }
 
@@ -842,7 +988,8 @@ impl Word {
 
     /// The field shows `ended` before the caret and no word after it.
     fn between_words(&mut self, ended: &str) {
-        self.lead = ended.chars().rev().chain(self.lead.chars()).take(LEAD_CHARS).collect();
+        // As `sync_text` reads it: a macro's text may hold a no-break space.
+        self.lead = as_typed(ended).chars().rev().chain(self.lead.chars()).take(LEAD_CHARS).collect();
         self.shown.clear();
         self.committed.clear();
         self.fixed_start = false;
@@ -855,6 +1002,7 @@ impl Word {
         self.announced = None;
         self.end_peeked = None;
         self.app_typed = None;
+        self.ended = None;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -943,6 +1091,7 @@ impl Word {
         self.locked = None;
         self.end_peeked = None;
         self.app_typed = None;
+        self.ended = None;
     }
 
     /// Forgets the word, as a composition ending or starting at the caret
@@ -950,7 +1099,7 @@ impl Word {
     /// guessing, the sentence goes on: the engine holds no word, so there
     /// is nothing to forget. Otherwise as `reset`.
     pub fn reset_word(&mut self) {
-        let between_words = self.guessing()
+        let between_words = self.follows_sentence()
             && self.shown.is_empty()
             && !self.held
             && self.typing.as_ref().is_some_and(|t| t.preedit().is_empty());
@@ -1059,6 +1208,8 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
+        // As `sync_text` reads it next.
+        let before = &as_typed(before);
         self.locked = None;
         if std::mem::take(&mut self.slipped) {
             return self.undo_slip(before);
@@ -1263,7 +1414,7 @@ impl Word {
     /// goes on: the engine counts an abbreviation it expanded as kept at its
     /// next key or reset, so no reset is needed for that.
     pub fn expire_take_back(&mut self) {
-        if !self.guessing() {
+        if !self.follows_sentence() {
             return self.forget_take_back();
         }
         self.fixed = false;
@@ -1294,7 +1445,7 @@ impl Word {
     /// expected. Nothing is written for it. Anything else (a digit) ends the
     /// sentence.
     pub fn app_typed_end(&mut self, end: char) {
-        if !self.guessing() || !self.shown.is_empty() || end.is_alphabetic() {
+        if !self.follows_sentence() || !self.shown.is_empty() || end.is_alphabetic() {
             return;
         }
         if !self.is_word_end(end) {
@@ -1609,7 +1760,11 @@ impl Word {
     /// engine's Backspace empties it, which keeps the sentence being guessed.
     /// False where there is no sentence to keep or the engine shows more.
     fn erased_word(&mut self) -> bool {
-        if !self.guessing() || self.literal || !self.committed.is_empty() || self.shown.chars().count() != 1 {
+        if !self.follows_sentence() || self.literal || !self.committed.is_empty() || self.shown.chars().count() != 1 {
+            return false;
+        }
+        // Nothing before the word: the next one begins the text.
+        if self.guess.is_none() && self.lead.is_empty() {
             return false;
         }
         let t = self.typing();
@@ -1647,12 +1802,12 @@ impl Word {
             self.shown.push_str(before);
             return true;
         };
-        let guessing = self.guessing();
+        let follows = self.follows_sentence();
         let t = self.typing();
         let mut replay = |keys: &[Key]| {
             // Emptying the word keeps the sentence Đoán dấu guesses, which a
             // reset would end.
-            if guessing && !t.preedit().is_empty() {
+            if follows && !t.preedit().is_empty() {
                 t.rebuild("");
             } else {
                 t.reset();
@@ -1746,10 +1901,10 @@ impl Word {
     fn rebuilds(&mut self, word: &str) -> bool {
         self.steps = 1;
         self.keys = None;
-        let guessing = self.guessing();
+        let follows = self.follows_sentence();
         let t = self.typing();
         // Rebuilding the word being typed keeps the sentence being guessed.
-        if !guessing || word.is_empty() {
+        if !follows || word.is_empty() {
             t.reset();
         }
         if !word.is_empty() {
@@ -1780,13 +1935,17 @@ impl Word {
             return &self.out;
         }
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
-        let (found_start, joined) = (self.found_start, self.joined);
+        let (found_start, joined, rebuilt) = (self.found_start, self.joined, self.rebuilt);
         if !self.literal {
             self.steps += 1;
-            if self.is_word_end(ch) {
+            // Asked before the key: a bracket that undoes itself ends no word, though once
+            // typed it no longer composes.
+            let ends = self.is_word_end(ch);
+            if ends {
                 self.arm_end(Key::Char(ch));
             }
             let t = self.typing();
+            let raw = if ends { t.raw_text() } else { String::new() };
             let took = t.key(Key::Char(ch));
             let commit = t.take_commit();
             let preedit = t.preedit().to_owned();
@@ -1796,7 +1955,7 @@ impl Word {
             if let Some(left) = left
                 && !dropped.is_empty()
             {
-                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before, found_start, joined });
+                self.back = Some(TakeBack { dropped, left, start: start.clone(), fixed_start, keys: keys_before, found_start, joined });
             }
             if took {
                 if let Some(keys) = &mut self.keys {
@@ -1828,16 +1987,24 @@ impl Word {
                         self.out = format!("{}{preedit}", self.committed);
                     }
                 }
-                if self.guessing() && self.is_word_end(ch) && self.typing().preedit().is_empty() {
+                if self.follows_sentence() && ends && self.typing().preedit().is_empty() {
                     let ended = std::mem::take(&mut self.out);
+                    let word = ended.strip_prefix(start.as_str()).unwrap_or_default();
+                    let mut word = self.ended_word(word, start.clone(), fixed_start, found_start, joined);
+                    if let Some(word) = &mut word {
+                        // An English word given back as typed (`issue`) is still its keys' word.
+                        let typed = before.strip_prefix(start.as_str()) == Some(word.word.as_str()) || raw == word.word;
+                        word.rewritten = rebuilt || !typed;
+                    }
                     self.word_ended(&ended);
+                    self.ended = word;
                     self.out = ended;
                     return &self.out;
                 }
                 // The engine's word, digits included: in a composition it is
                 // what the next key's `before` will be.
                 let word = std::mem::replace(&mut self.shown, self.out.clone());
-                if commit.is_empty() && change.is_none() && !is_append(&word, &self.out, ch) && !self.is_word_end(ch) {
+                if commit.is_empty() && change.is_none() && !is_append(&word, &self.out, ch) && !ends {
                     self.note_broken(word);
                 }
                 return &self.out;

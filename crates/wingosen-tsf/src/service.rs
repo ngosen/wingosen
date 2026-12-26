@@ -432,6 +432,11 @@ struct Inner {
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
+    /// The field that showed more than the text last committed: read empty,
+    /// it was cleared. Chromium's may show that text for a moment.
+    shows_text: Option<usize>,
+    /// Whether a field is for a password or a PIN, see `password_here`.
+    password: Option<(usize, bool)>,
     /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -638,6 +643,8 @@ impl TextService {
                 tap_clicks: 0,
                 keyboard_off: false,
                 private: None,
+                shows_text: None,
+                password: None,
                 button: None,
                 carry: None,
                 held: None,
@@ -903,6 +910,10 @@ fn reload_learned() {
 /// Input scopes that ask not to be learned from.
 static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
+
+/// Those of them for a password or a PIN.
+static PASSWORD_SCOPES: [InputScope; 5] =
+    [IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
 /// Input scopes auto capitals keep out of: passwords and PINs, and numbers,
 /// phone numbers and addresses, where a capital is not meant.
@@ -1194,6 +1205,24 @@ impl TextService_Impl {
         private
     }
 
+    /// Whether the field is for a password or a PIN and says so without
+    /// turning the keyboard off: no macro expands there. An Incognito field
+    /// takes ordinary text and is not one. Read again at each key that may
+    /// expand one, as a host may change the scope without a new context.
+    /// What was read last stands when it cannot be read; a field never read
+    /// is an ordinary one, or macros would stop in an app that fails here.
+    fn password_here(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let id = ctx_id(ctx);
+        let known = self.inner.borrow().password.filter(|(seen, _)| *seen == id).map(|(_, password)| password);
+        let expands = vk == VK_RETURN.0 as usize || (is_printable(vk) && letter_for(vk).is_none());
+        if known.is_some() && !expands {
+            return known == Some(true);
+        }
+        let Some(password) = self.field_has_scope(ctx, &PASSWORD_SCOPES) else { return known == Some(true) };
+        self.inner.borrow_mut().password = Some((id, password));
+        password
+    }
+
     /// Whether the field asks not to be learned from: input scope
     /// IS_PRIVATE (Chromium's Incognito and Guest fields), a password or a
     /// PIN. Đoán dấu does not run there, so nothing typed there is learned.
@@ -1268,10 +1297,11 @@ impl TextService_Impl {
         // elsewhere Space drops no keys
         // and chat abbreviations stay as typed.
         {
+            let macros = !imm::writes_abbreviation() && !self.password_here(ctx, vk);
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
-            word.set_macros_here(!imm::writes_abbreviation());
+            word.set_macros_here(macros);
         }
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
@@ -1643,6 +1673,10 @@ impl TextService_Impl {
             if inner.as_keys || (inner.console && !self.console_on()) {
                 return None;
             }
+        }
+        // `plan` read the password scope for this key; the private one may be from the word's start.
+        if self.inner.borrow().password == Some((ctx_id(ctx), true)) {
+            return None;
         }
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
@@ -2567,7 +2601,9 @@ impl TextService_Impl {
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
                     }
-                    if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
+                    // One that shows its text is read once the character is gone.
+                    let read = self.inner.borrow().shows_text == Some(ctx_id(ctx));
+                    if back && plan == Plan::Pass && !read && self.inner.borrow().word.follows_sentence() {
                         // Deletes text the field may not show: the sentence
                         // Đoán dấu guesses no longer ends there.
                         self.inner.borrow_mut().word.moved();
@@ -2916,6 +2952,8 @@ impl TextService_Impl {
         }
         if vk == VK_BACK.0 as usize && r.after > 0 {
             r.after -= 1;
+            // The engine's sentence holds a separator the text no longer does.
+            inner.word.moved();
             return Some(Plan::Pass);
         }
         if let Some(ch) = letter
@@ -2935,8 +2973,13 @@ impl TextService_Impl {
             inner.replay = Some(replay);
             return Some(Plan::Recall);
         }
-        if letter.is_none() && is_printable(vk) && typed_char(vk).is_some() {
+        if letter.is_none()
+            && is_printable(vk)
+            && let Some(c) = typed_char(vk)
+        {
             r.after += 1;
+            // A period here ends the sentence too.
+            inner.word.app_typed_end(c);
             return Some(Plan::Pass);
         }
         inner.recall = None;
@@ -5343,7 +5386,7 @@ impl TextService_Impl {
                     // A guess written stays for Backspace to take back.
                     inner.word.forget_dropped();
                 }
-            } else if this.inner.borrow().word.guesses() {
+            } else if this.inner.borrow().word.follows_sentence() {
                 // Unchanged, the key still ends the word in the engine, which
                 // goes on with the sentence: the field may not show the text
                 // committed (Chromium), so it cannot be read back from there.
@@ -5829,6 +5872,8 @@ impl TextService_Impl {
             inner.retoned = None;
             inner.retone_plan = None;
             inner.private = None;
+            inner.shows_text = None;
+            inner.password = None;
             // The caret is wherever the new field has it.
             if let Some(after) = &mut inner.after_caret {
                 after.moved();
@@ -7610,7 +7655,11 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let read_nothing = caret
                 && before.is_empty()
                 && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
-            if read_nothing && composes && is_transitory(ctx) && inner.word.guesses() {
+            if before.split_whitespace().nth(1).is_some() {
+                inner.shows_text = Some(id);
+            }
+            let keeps = inner.word.guesses() || inner.shows_text != Some(id);
+            if read_nothing && composes && is_transitory(ctx) && keeps && inner.word.follows_sentence() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
             }

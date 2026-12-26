@@ -62,17 +62,19 @@ pub fn label(name: &str) -> &str {
         "Log" => "Ghi nhật ký",
         "Macros" => "Gõ tắt",
         "CapitalizeMacros" => "Viết hoa theo chữ tắt",
-        CAPITALS_COMMAND => "Tự viết hoa",
+        CAPITALS_COMMAND | ONE_CAPITALS_COMMAND => "Tự viết hoa",
         keys::CAPITALS => "Viết hoa sau dấu câu",
-        keys::OLD_LINE_START => "Viết hoa đầu dòng",
+        keys::LINE_START | keys::OLD_LINE_START => "Viết hoa đầu dòng",
         _ => name,
     }
 }
 
-/// The menu command for the one capital switch. The two setting names are the commands of an input
+/// The menu command for both capital switches. The two setting names are the commands of an input
 /// method from before the merge, still loaded in apps opened before an upgrade: its menu shows two
 /// items, so each flips its own value.
-pub const CAPITALS_COMMAND: &str = "Capitals";
+pub const CAPITALS_COMMAND: &str = "BothCapitals";
+/// The same from an input method of up to 1.7, whose menu knows nothing of the second switch.
+pub const ONE_CAPITALS_COMMAND: &str = "Capitals";
 
 /// What each input method's keys look like for "việt".
 pub fn method_example(method: &str) -> &'static str {

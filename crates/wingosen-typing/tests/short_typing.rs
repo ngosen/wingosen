@@ -3,9 +3,9 @@
 //! edit, as its change notice does. What the keys mean is the core's, tested there. Its own
 //! process: the typing settings are global, so the tests take turns.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use wingosen_typing::{BracketMode, TypingSettings, Word, set_chat_shorthand, set_dictionary_words, set_macros, set_settings, trailing_word};
+use wingosen_typing::{BracketMode, TypingSettings, Store, Word, set_chat_shorthand, set_dictionary_words, set_macros, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -204,6 +204,23 @@ fn backspace_brings_back_a_short_word_after_a_bracket() {
     check(TypingSettings { brackets: BracketMode::NonStart, ..both("Telex") }, &[("", "x[[fairb<", "x[phải")]);
     // The word and the bracket before it are one composition.
     assert_eq!(composed("x[[fairb<"), "x[phải");
+}
+
+#[test]
+fn a_bracket_typed_twice_keeps_the_marks_after_it_with_a_store() {
+    let _turn = turn();
+    set_settings(TypingSettings { brackets: BracketMode::NonStart, ..both("Telex") });
+    let dir = std::env::temp_dir().join(format!("wingosen-bracket-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open_shared(Arc::new(include_bytes!("data/tiny.timsen").to_vec()), &[], dir.join("learned")).unwrap();
+    let mut w = Word::new();
+    w.set_guess(Some(&store));
+    let mut doc = String::new();
+    for ch in "x[[fair".chars() {
+        doc = w.type_key(ch, &doc).to_string();
+    }
+    assert_eq!(doc, "x[phải");
 }
 
 #[test]

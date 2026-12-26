@@ -164,6 +164,7 @@ pub fn restore(hwnd: HWND, add: bool) {
     if data.skipped > 0 {
         said += &format!(" Bỏ qua {} mục bản này không dùng được.", data.skipped);
     }
+    said += &crate::macros::english_only(data.english_macros);
     if data.from_linux {
         said += " Chế độ từng app, emoji, cách gõ tự đặt và phím tắt của Linux không chuyển sang được.";
     }

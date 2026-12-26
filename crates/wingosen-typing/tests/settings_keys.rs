@@ -282,18 +282,22 @@ fn convert_hotkey_values_are_the_keys_the_input_method_knows() {
 }
 
 #[test]
-fn capital_switch_reads_as_one() {
+fn capital_switches_read_as_one_until_the_second_is_written() {
     use wingosen_typing::{CapitalOptions, capital_options};
-    let both = CapitalOptions { after_punctuation: true, start_of_text: true };
-    // One switch, as on Linux (ngosen/ngosen#1426): AutoCapitalizeAfterPunctuation
-    // turns on capitals after a sentence and at the start of a line.
-    assert_eq!(capital_options(None, None), CapitalOptions::default());
-    assert_eq!(capital_options(Some(1), None), both);
-    assert_eq!(capital_options(Some(0), Some(0)), CapitalOptions::default());
-    // Someone who had only the start-of-line switch on keeps capitals.
-    assert_eq!(capital_options(None, Some(1)), both);
-    assert_eq!(capital_options(Some(0), Some(1)), both);
-    // The window keeps the one switch only.
+    let of = |after_punctuation, start_of_text| CapitalOptions { after_punctuation, start_of_text };
+    // Settings from up to 1.7: either value turned on both.
+    assert_eq!(capital_options(None, None, None), of(false, false));
+    assert_eq!(capital_options(Some(1), None, None), of(true, true));
+    assert_eq!(capital_options(Some(0), None, Some(0)), of(false, false));
+    assert_eq!(capital_options(Some(0), None, Some(1)), of(true, true));
+    // Then each on its own, and the older value counts for nothing.
+    assert_eq!(capital_options(Some(1), Some(0), Some(1)), of(true, false));
+    assert_eq!(capital_options(None, Some(1), None), of(false, true));
+    assert_eq!(capital_options(None, Some(0), Some(1)), of(false, false));
+    for name in ["AutoCapitalizeAfterPunctuation", "CapitalizeLineStart"] {
+        assert_eq!(key(name).default, "0");
+    }
+    // The window keeps the older one out.
     assert!(keys().iter().all(|k| k.name != "CapitalizeStartOfText"));
 }
 
