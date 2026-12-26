@@ -9,6 +9,7 @@ use ngosen_bamboo::typing::{Guessing, Key, Typing};
 
 mod cell_text;
 mod app_rules;
+mod coming_back;
 mod convert;
 mod guess;
 mod held_key;
@@ -33,6 +34,7 @@ pub mod typing_log;
 pub use app_rules::{
     AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
 };
+pub use coming_back::ComingBack;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, not_in_source, one_edit,
@@ -44,7 +46,7 @@ pub use lists::{
     set_dictionary_words_from,
 };
 pub use macros::{
-    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key, symbol_key_starts,
+    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, join_table, macros_on, parse_table, paste_text, pasted, set_macros, split_table, split_multi_sz, symbol_key, symbol_key_starts,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
@@ -53,7 +55,7 @@ pub use held_key::{HeldKey, formula, key_may_follow};
 pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, Around, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_around, retone_in_word, shortcut_edits};
-pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, with_capital};
+pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, shown_late, with_capital};
 pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
@@ -1682,6 +1684,16 @@ impl Word {
             return whole;
         }
         with_change(out, change)
+    }
+
+    /// The text to paste when a word end (Space, punctuation, Enter) follows
+    /// the word: where a macro may expand, and only for the whole word.
+    pub fn end_pastes(&self) -> Option<String> {
+        let whole = !self.raw && !self.literal && !self.rebuilt && !self.found_start && !self.joined && self.committed.is_empty();
+        if !whole || !self.macros_here || self.shown.is_empty() {
+            return None;
+        }
+        macros::paste_text(&self.shown)
     }
 
     /// Whether ending the word with `end` changes it beyond adding `end`.

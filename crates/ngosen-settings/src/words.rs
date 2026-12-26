@@ -119,16 +119,21 @@ pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] 
         "macros" => &[("macro-edit", "\u{E70F}", true), ("macro-delete", "\u{E74D}", true)],
         "learned" => &[("word-forget", "Quên", false)],
         "mine" => &[("mine-delete", "Xoá", false)],
+        // The whole row.
+        "templates" => &[("template-open", "", false)],
         "chat" => &[("chat-keep", "Để nguyên", false)],
         _ => &[],
     }
 }
 pub fn list_of(button: &str) -> Option<&'static str> {
-    ["macros", "learned", "mine", "chat"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
+    ["macros", "templates", "learned", "mine", "chat"]
+        .into_iter()
+        .find(|l| row_buttons(l).iter().any(|b| b.0 == button))
 }
 pub fn list_name(list: &str) -> &'static str {
     match list {
         "macros" => "Bảng gõ tắt",
+        "templates" => "Gõ tắt của bạn",
         "learned" => "Chữ mới đã học",
         "mine" => "Chữ của tôi",
         _ => "Chữ viết tắt khi chat",
@@ -143,6 +148,7 @@ pub fn button_name(id: &str, key: &str, kept: bool) -> String {
     match id {
         "macro-edit" => format!("Sửa gõ tắt {key}"),
         "macro-delete" => format!("Xoá gõ tắt {key}"),
+        "template-open" => format!("Mở gõ tắt {key}"),
         "word-forget" => format!("Quên “{key}”"),
         "mine-delete" => format!("Xoá “{key}”"),
         _ => format!("{} “{key}”", keep_button(kept)),
@@ -173,6 +179,12 @@ pub fn question(id: &str, left_out: usize) -> Question {
             ok: "Cả chữ đã học",
             second: Some("Chỉ cài đặt"),
         },
+        "template-close" => Question {
+            title: "Đóng mà bỏ mẫu chưa lưu?",
+            text: "Mẫu đang soạn chưa lưu được. Đóng bây giờ thì phần đang soạn mất.".into(),
+            ok: "Đóng",
+            second: None,
+        },
         _ => Question {
             title: "Quên những gì Đoán dấu đã học?",
             text: "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Nâng cao vẫn giữ. Việc này không hoàn tác được.".into(),
@@ -188,6 +200,9 @@ pub fn field_name(id: &str) -> (&'static str, &'static str) {
         "try" => ("Gõ thử", "Gõ thử ở đây"),
         "macro-key" => ("Chữ tắt", "Chữ tắt, ví dụ vn"),
         "macro-text" => ("Thay bằng", "Thay bằng, ví dụ Việt Nam"),
+        "template-key" => ("Chữ tắt", "Ví dụ: camon"),
+        "template-text" => ("Thay bằng", "Nội dung mẫu, Enter để xuống dòng"),
+        "template-find" => ("Tìm chữ tắt hoặc nội dung", "Tìm chữ tắt hoặc nội dung"),
         "macro-find" => ("Tìm gõ tắt", "Tìm gõ tắt"),
         "find-word" => ("Tìm chữ đã học", "Tìm chữ"),
         "source" => ("Chữ gốc", "Dán hoặc gõ chữ cần chuyển"),
@@ -232,7 +247,11 @@ pub fn letters(s: &str) -> usize {
 
 /// The title of a list opened from a page.
 pub fn sub_title(sub: &str) -> &'static str {
-    if sub == "learned" { "Chữ đã học" } else { "Chữ của tôi" }
+    match sub {
+        "learned" => "Chữ đã học",
+        "templates" => "Gõ tắt của bạn",
+        _ => "Chữ của tôi",
+    }
 }
 
 #[cfg(test)]

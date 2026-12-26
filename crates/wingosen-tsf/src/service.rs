@@ -165,6 +165,20 @@ enum Plan {
     /// `Symbol` where edits outside a composition are dropped (browsers,
     /// Electron): the key is composed over and its text committed.
     ComposedSymbol,
+    /// The end of a macro whose text is pasted (`Inner::paste_edit`): the
+    /// key goes behind the text.
+    Paste,
+}
+
+/// What `Plan::Paste` writes.
+struct PasteEdit {
+    ctx: usize,
+    /// Characters of the abbreviation.
+    erase: usize,
+    text: String,
+    /// What the key does when the text cannot be pasted; None when that would
+    /// type line breaks.
+    instead: Option<Plan>,
 }
 
 /// A focus change this soon after a letter is the app's doing, not the user's.
@@ -419,6 +433,7 @@ struct Inner {
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
     symbol_edit: Option<SymbolEdit>,
+    paste_edit: Option<PasteEdit>,
     /// Auto capitals: which are on, the keys followed, and whether the
     /// letter being planned is typed as a capital.
     capital_options: CapitalOptions,
@@ -646,6 +661,7 @@ impl TextService {
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
                 symbol_edit: None,
+                paste_edit: None,
                 capital_options: CapitalOptions::default(),
                 capital: Capitalizer::default(),
                 capital_presses: None,
@@ -1687,7 +1703,7 @@ impl TextService_Impl {
         }
         {
             let inner = self.inner.borrow();
-            if inner.as_keys || (inner.console && !self.console_on()) {
+            if inner.console && !self.console_on() {
                 return None;
             }
         }
@@ -1720,12 +1736,17 @@ impl TextService_Impl {
             return None;
         }
         let (lead, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+            .find_map(|k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)).map(|t| (run.len() - k.len(), t)))?;
         // A longer key may still be coming (`h2o.vn`). Not with a bracket
         // stepped over, which the run does not take.
         if let RunKey::Typed(c) = key
             && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
         {
+            return None;
+        }
+        let as_keys = self.inner.borrow().as_keys && !composed;
+        // Enter goes to the app at once there, as after a word.
+        if as_keys && end.is_none() && !wingosen_typing::pasted(&text) {
             return None;
         }
         // The field shows the letters as Vietnamese typing made them (`â1`
@@ -1755,13 +1776,23 @@ impl TextService_Impl {
             let shown = forms.into_iter().find(|f| wingosen_typing::at_word_start(&before, f))?;
             (Plan::WindowSymbol(hwnd.0 as usize), shown)
         } else {
-            if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
+            if self.has_queue(ctx) || (!composed && !as_keys && !self.sync_now(ctx)) {
                 return None;
             }
             let found = Rc::new(Cell::new(None));
             let found2 = found.clone();
             let ctx2 = ctx.clone();
             self.edit(ctx, false, move |ec| {
+                if as_keys {
+                    let units = forms.iter().map(|f| f.encode_utf16().count()).max().unwrap_or(0) + 1;
+                    if let Some(sel) = edit::selection(&ctx2, ec)?
+                        && edit::is_empty(&sel, ec)?
+                    {
+                        let before = edit::text_before(&sel, ec, units)?;
+                        found2.set(wingosen_typing::shown_late(&before, &forms).map(str::to_owned));
+                    }
+                    return Ok(());
+                }
                 for form in forms {
                     if symbol_at_caret(&ctx2, ec, &form)?.is_some() {
                         found2.set(Some(form));
@@ -2093,6 +2124,9 @@ impl TextService_Impl {
         if edit.ctx != ctx_id(ctx) {
             return false;
         }
+        if self.inner.borrow().as_keys {
+            return self.symbol_as_keys(&edit);
+        }
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
         let ctx2 = ctx.clone();
@@ -2121,6 +2155,29 @@ impl TextService_Impl {
             self.symbol_written(end);
         }
         done.get()
+    }
+
+    /// `symbol_write` for `as_keys`: sent straight to the window, as
+    /// `type_as_keys` does.
+    fn symbol_as_keys(&self, edit: &SymbolEdit) -> bool {
+        let (Some(hwnd), Some(_)) = (imm::focus(), edit.end) else { return false };
+        let to = edit.written();
+        imm::send_backspaces(hwnd, edit.key.encode_utf16().count());
+        imm::send_chars(hwnd, &to);
+        config::detail("as keys: symbol macro sent");
+        self.symbol_written(edit.end);
+        // The app may report the text between those keys too.
+        let mut inner = self.inner.borrow_mut();
+        let word = |shown: &str| trailing_word(shown).unwrap_or("").to_owned();
+        let ends = |s: &str| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect::<Vec<_>>();
+        for i in ends(&edit.key).into_iter().rev() {
+            own_set(&mut inner, word(&edit.key[..i]));
+        }
+        for i in ends(&to) {
+            own_set(&mut inner, word(&to[..i]));
+        }
+        inner.own_sent = Some(std::time::Instant::now());
+        true
     }
 
     /// `symbol_write` on a composition route: the open composition ends as
@@ -5368,6 +5425,148 @@ impl TextService_Impl {
         })
     }
 
+    fn plan_all(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        self.inner.borrow_mut().paste_edit = None;
+        let plan = self.plan(ctx, vk);
+        if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { self.keep_behind(vk, plan) }
+    }
+
+    /// Whether this key ends a macro whose text is pasted, with the whole
+    /// abbreviation just before the caret. Not in a console, where each line
+    /// would run, nor in a cell or an address or number field.
+    fn plan_paste(&self, ctx: &ITfContext, vk: usize, plan: Plan) -> bool {
+        let symbol = matches!(plan, Plan::Symbol | Plan::ComposedSymbol | Plan::WindowSymbol(_));
+        let ends = vk == VK_RETURN.0 as usize || word_end_char(vk).is_some();
+        let writes = symbol
+            || matches!(
+                plan,
+                Plan::Pass
+                    | Plan::Letter(_)
+                    | Plan::EndComposition
+                    | Plan::EndCompositionLine
+                    | Plan::EndLine
+                    | Plan::CommitWith(_)
+                    | Plan::Imm(_)
+                    | Plan::ImmLine
+                    | Plan::Quick(_)
+                    | Plan::WindowQuick(..)
+            );
+        if !ends || !writes || modifier_down() || self.composing_key(vk).is_some() {
+            return false;
+        }
+        let found = {
+            let inner = self.inner.borrow();
+            match &inner.symbol_edit {
+                Some(edit) if symbol => {
+                    wingosen_typing::pasted(&edit.text).then(|| (edit.key.clone(), edit.text.clone()))
+                }
+                _ => inner.word.end_pastes().map(|text| (inner.word.shown().to_owned(), text)),
+            }
+        };
+        let Some((key, text)) = found else { return false };
+        // Also with typing in consoles turned off.
+        if self.inner.borrow().console
+            || self.web_terminal_here()
+            || self.inner.borrow().sent_keys
+            || self.known_game(ctx)
+            || config::excel()
+            || read_only(ctx)
+            || self.has_queue(ctx)
+            || self.url_field(ctx)
+            || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true)
+            || !(symbol || self.word_before_caret(ctx, &key))
+        {
+            return false;
+        }
+        let instead = (!symbol || !text.contains('\n')).then_some(plan);
+        let edit = PasteEdit { ctx: ctx_id(ctx), erase: key.chars().count(), text, instead };
+        self.inner.borrow_mut().paste_edit = Some(edit);
+        true
+    }
+
+    /// Whether the word is whole: no letter before it, and shown where the
+    /// field can be read.
+    fn word_before_caret(&self, ctx: &ITfContext, word: &str) -> bool {
+        let whole = |before: &str, word: &str| {
+            before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
+        };
+        let composition = self.inner.borrow().composition.clone();
+        if composition.is_none() && is_imm_emulated(ctx) {
+            return imm::focus().and_then(imm::document_feed).is_some_and(|feed| !feed.has_selection() && whole(&feed.before(), word));
+        }
+        if composition.is_none() && self.inner.borrow().as_keys {
+            return true;
+        }
+        let units = word.encode_utf16().count() + 2;
+        let prefix = self.inner.borrow().prefix.clone();
+        let found = Rc::new(Cell::new(false));
+        let found2 = found.clone();
+        let ctx2 = ctx.clone();
+        let word = word.to_owned();
+        self.edit(ctx, false, move |ec| {
+            found2.set(match &composition {
+                Some(comp) => !composition_joins_letters(ec, comp, &prefix)?,
+                None => match edit::selection(&ctx2, ec)? {
+                    Some(sel) if edit::is_empty(&sel, ec)? => {
+                        whole(&edit::text_before(&sel, ec, units)?, &word)
+                    }
+                    _ => false,
+                },
+            });
+            Ok(())
+        });
+        found.get()
+    }
+
+    /// Pastes `Inner::paste_edit`, the key behind it. When that cannot be
+    /// done, the plan for the key instead.
+    fn paste_macro(&self, ctx: &ITfContext, vk: usize, lparam: LPARAM) -> Option<Plan> {
+        let edit = self.inner.borrow_mut().paste_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        if let Some(edit) = &edit
+            && crate::convert_key::paste::start(edit.erase, &edit.text)
+        {
+            crate::convert_key::paste::hold(vk, lparam);
+            // The keys just sent come behind this.
+            if self.inner.borrow().composition.is_some() {
+                self.end_composition(ctx);
+            }
+            let mut inner = self.inner.borrow_mut();
+            inner.symbol_edit = None;
+            inner.symbols.forget();
+            inner.recall = None;
+            inner.word.moved();
+            return None;
+        }
+        Some(edit.and_then(|e| e.instead).unwrap_or_else(|| {
+            self.inner.borrow_mut().symbol_edit = None;
+            let usual = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
+            self.keep_behind(vk, usual)
+        }))
+    }
+
+    /// A key while a macro's text is pasted: ours goes to the app, the user's
+    /// waits to go behind the text. None when no paste is under way, and for
+    /// one of the user's that waited and is now typed.
+    fn key_in_paste(&self, vk: usize, lparam: LPARAM, down: bool) -> Option<bool> {
+        if !crate::convert_key::paste::holding() {
+            return None;
+        }
+        if imm::no_scan_code(lparam) {
+            let typed = !is_toggle_or_shift(vk) && !modifier_down() && crate::convert_key::paste::came_back(vk);
+            return if typed { None } else { Some(false) };
+        }
+        if is_toggle_or_shift(vk) || modifier_down() {
+            self.tap_down(vk);
+            return Some(false);
+        }
+        if down {
+            crate::convert_key::paste::hold(vk, lparam);
+        } else {
+            crate::convert_key::paste::claim();
+        }
+        Some(true)
+    }
+
     fn commit_with(&self, ctx: &ITfContext, c: char) -> bool {
         let this = self.to_object();
         let ctx2 = ctx.clone();
@@ -6556,6 +6755,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) || self.sent_key_back(lparam, true) {
                 return Ok(false.into());
             }
+            if let Some(eaten) = self.key_in_paste(wparam.0, lparam, false) {
+                return Ok(eaten.into());
+            }
             if self.inner.borrow().english {
                 self.tap_down(wparam.0);
                 return Ok((self.english_plan(pic.as_ref(), wparam.0) != Plan::Pass).into());
@@ -6578,7 +6780,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
                 return Ok(true.into());
             }
-            let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
+            let plan = self.plan_all(ctx, wparam.0);
             self.watch_letter(ctx, wparam.0, plan);
             self.note_caret_key(wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
@@ -6593,6 +6795,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnKeyDown", || {
             if imm::is_ours(wparam.0) || self.sent_key_back(lparam, false) {
                 return Ok(false.into());
+            }
+            if let Some(eaten) = self.key_in_paste(wparam.0, lparam, true) {
+                return Ok(eaten.into());
             }
             if self.inner.borrow().english {
                 // Ctrl and Shift come here without OnTestKeyDown.
@@ -6622,11 +6827,23 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     if self.confirm_vanished(ctx, wparam.0) {
                         return Ok(true.into());
                     }
-                    let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
+                    let plan = self.plan_all(ctx, wparam.0);
                     self.watch_letter(ctx, wparam.0, plan);
                     self.note_caret_key(wparam.0, plan);
                     (false, plan)
                 }
+            };
+            let plan = if plan == Plan::Paste {
+                match self.paste_macro(ctx, wparam.0, lparam) {
+                    None => return Ok(true.into()),
+                    // Claimed and handed back, an IMM32 app drops the key.
+                    Some(Plan::Pass) if is_imm_emulated(ctx) => {
+                        return Ok(imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)).into());
+                    }
+                    Some(instead) => instead,
+                }
+            } else {
+                plan
             };
             let mut symbol_kept = None;
             let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
@@ -6648,6 +6865,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 plan
             };
             let eaten = match plan {
+                // Written above.
+                Plan::Paste => true,
                 Plan::Pass => {
                     if !tested && self.console_on() {
                         self.console_pass(wparam.0);
@@ -6855,8 +7074,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
+            if imm::no_scan_code(l) {
+                crate::convert_key::paste::came_up(w.0);
+            }
             if self.inner.borrow().english {
                 self.tap_up(pic.as_ref(), w.0);
                 return Ok(false.into());
@@ -6869,8 +7091,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
+            if imm::no_scan_code(l) {
+                crate::convert_key::paste::came_up(w.0);
+            }
             if self.inner.borrow().english {
                 self.tap_up(pic.as_ref(), w.0);
                 return Ok(false.into());

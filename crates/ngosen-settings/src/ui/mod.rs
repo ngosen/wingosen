@@ -11,6 +11,7 @@ mod layout;
 mod lists;
 mod macros_page;
 mod popup;
+mod templates_page;
 mod typing;
 
 use crate::backup;
@@ -312,7 +313,9 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 impl App {
     fn entry(&self, list: &str, i: usize) -> (String, String) {
-        self.state.entries(list).get(i).cloned().unwrap_or_default()
+        let (key, text) = self.state.entries(list).get(i).cloned().unwrap_or_default();
+        let macros = matches!(list, "macros" | templates_page::LIST);
+        (key, if macros { crate::macros::in_row(&text) } else { text })
     }
     fn can_undo(&self) -> bool {
         self.undo.is_some() || self.restored.is_some()
@@ -475,9 +478,13 @@ fn refresh(hwnd: HWND) {
             let h = field.unwrap_or_else(|| new_field(hwnd, id, multi));
             let (w, tall) = (r.right - r.left, r.bottom - r.top);
             // A child window paints over the message bar below unless it is cut there.
-            let cut = r.bottom > clip.bottom;
-            SetWindowRgn(h, if cut { CreateRectRgn(0, 0, w, (clip.bottom - r.top).max(0)) } else { null_mut() }, 1);
-            SetWindowPos(h, null_mut(), r.left, r.top, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // Cut to nothing it would show whole, so then it goes below the window;
+            // hiding it would take the focus from it.
+            let gone = r.top >= clip.bottom;
+            let cut = r.bottom > clip.bottom && !gone;
+            SetWindowRgn(h, if cut { CreateRectRgn(0, 0, w, clip.bottom - r.top) } else { null_mut() }, 1);
+            let top = if gone { r.top.max(client.bottom) } else { r.top };
+            SetWindowPos(h, null_mut(), r.left, top, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         InvalidateRect(hwnd, null(), 0);
     }
@@ -634,7 +641,10 @@ fn show_saved(hwnd: HWND, saved: std::io::Result<Vec<Change>>, done: &str, refus
         Ok(changes) if changes.is_empty() => {}
         Ok(changes) => {
             let told = tsf::settings_changed();
-            with(|a| (a.undo, a.restored) = (Some(changes), None));
+            with(|a| {
+                (a.undo, a.restored) = (Some(changes), None);
+                a.state.template.undoable = false;
+            });
             message(hwnd, &format!("{done}{}", if told { "" } else { REOPEN }), true);
         }
         Err(_) => {
@@ -700,6 +710,7 @@ fn undo(hwnd: HWND) {
     let told = tsf::settings_changed();
     let from_button = with(|a| {
         a.undo = None;
+        a.state.template.undoable = false;
         a.focus.is_some_and(|f| f.id == "undo")
     }) == Some(true);
     reload(hwnd);
@@ -713,6 +724,10 @@ fn undo(hwnd: HWND) {
 }
 
 fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
+    // What cannot be saved waits there, and says so.
+    if with(|a| a.sub == Some(templates_page::LIST)) == Some(true) {
+        templates_page::commit(hwnd, true);
+    }
     // What had the focus goes with its page: a key must not reach it any more.
     let from_field = with(|a| {
         (a.page, a.sub, a.scroll, a.hover) = (page, sub, 0, None);
@@ -809,6 +824,10 @@ fn pushed(hwnd: HWND, act: Act) {
         "macro-add" => macros_page::save(hwnd),
         "macro-cancel" => macros_page::stop(hwnd),
         "macro-edit" => macros_page::edit(hwnd, act.row),
+        "templates" | "template-add" => templates_page::add(hwnd),
+        "template-open" => templates_page::pick(hwnd, act.row),
+        "template-delete" => templates_page::delete(hwnd),
+        "template-drop" => templates_page::drop_changes(hwnd),
         "macro-delete" => macros_page::delete(hwnd, act.row),
         "app-delete" => apps_page::delete(hwnd),
         "import" => macros_page::import(hwnd),
@@ -834,13 +853,22 @@ fn pushed(hwnd: HWND, act: Act) {
             let what = with(|a| a.dialog).flatten();
             ask(hwnd, None);
             match what {
+                Some("template-close") => unsafe {
+                    DestroyWindow(hwnd);
+                },
                 Some("forget") => lists::forget_all(hwnd),
                 Some("restore-file") => backup_page::restore(hwnd, act.id == "dialog-ok"),
                 Some("export") => macros_page::export(hwnd, Some(act.id == "dialog-ok")),
                 _ => {}
             }
         }
-        "dialog-cancel" => ask(hwnd, None),
+        "dialog-cancel" => {
+            let closing = with(|a| a.dialog == Some("template-close")) == Some(true);
+            ask(hwnd, None);
+            if closing {
+                templates_page::add(hwnd);
+            }
+        }
         _ => {}
     }
 }
@@ -1012,6 +1040,10 @@ fn key(hwnd: HWND, vk: u16) {
             _ => at,
         };
         let to = Act { id: b[col].0, row: row.min(n - 1), ..f };
+        if to != f && id == templates_page::LIST {
+            with(|a| a.ring = true);
+            return templates_page::pick(hwnd, to.row);
+        }
         if to != f {
             return focus(hwnd, to, true);
         }
@@ -1237,7 +1269,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 1
             }
-            WM_LBUTTONDOWN => {
+            WM_LBUTTONDBLCLK if lists::open_row(hwnd, x, y) => 0,
+            // The second click of two is one more on a button or a switch.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 if close_popup() {
                     return 0;
                 }
@@ -1300,6 +1334,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             InvalidateRect(hwnd, null(), 0);
                         }
                         EN_KILLFOCUS => {
+                            if matches!(id, "template-key" | "template-text") {
+                                templates_page::commit(hwnd, false);
+                            }
                             InvalidateRect(hwnd, null(), 0);
                         }
                         EN_CHANGE => {
@@ -1320,6 +1357,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetTextColor(wp as HDC, colorref(k.ink));
                 SetBkColor(wp as HDC, colorref(k.field));
                 brush as LRESULT
+            }
+            // Signing out: what can be saved is.
+            WM_QUERYENDSESSION => {
+                templates_page::commit(hwnd, false);
+                1
+            }
+            WM_CLOSE => {
+                let asked = with(|a| a.dialog == Some("template-close")) == Some(true);
+                if asked || templates_page::commit(hwnd, false) {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                ask(hwnd, Some("template-close"));
+                0
             }
             WM_DESTROY => {
                 access::gone(hwnd);
@@ -1399,6 +1449,7 @@ pub fn open(check: bool) {
             |m| LoadImageW(instance as _, 1 as _, IMAGE_ICON, GetSystemMetrics(m), GetSystemMetrics(m), 0) as HICON;
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(proc),
             hInstance: instance as _,
             lpszClassName: CLASS,
@@ -1512,6 +1563,7 @@ pub fn open(check: bool) {
                 && !down(VK_SHIFT)
                 && !down(VK_MENU)
                 && with(|a| a.can_undo()) == Some(true)
+                && !templates_page::holds_undo(m.hwnd)
                 && (m.hwnd == hwnd || SendMessageW(m.hwnd, EM_CANUNDO, 0, 0) == 0)
             {
                 undo(hwnd);

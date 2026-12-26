@@ -36,7 +36,7 @@ pub fn new_field(hwnd: HWND, id: &'static str, multi: bool) -> HWND {
             SetPropW(h, w!("NgoSen.FreeField"), 1 as _);
         }
         // And that abbreviations are written here, not expanded.
-        if id == "macro-key" {
+        if matches!(id, "macro-key" | "template-key") {
             SetPropW(h, w!("NgoSen.AbbreviationField"), 1 as _);
         }
         access::name_field(h, field_name(id).0);
@@ -60,6 +60,13 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             {
                 return 0;
             }
+            // Ctrl+Backspace and other chords put a control character in the text, which no macro may hold.
+            WM_CHAR
+                if field_id(hwnd) == "template-text"
+                    && matches!(wp, 2 | 4..=7 | 9 | 11 | 12 | 14..=21 | 23 | 25 | 27..=31 | 127) =>
+            {
+                return 0;
+            }
             // A word is added by Enter. Escape empties the field first, then leaves the page.
             WM_KEYDOWN if wp as u16 == VK_RETURN && field_id(hwnd) == "mine-word" => {
                 act(parent, push("mine-add"));
@@ -69,6 +76,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 act(parent, push("macro-add"));
                 return 0;
             }
+            WM_KEYDOWN if wp as u16 == VK_RETURN && field_id(hwnd) == "template-key" => {
+                templates_page::key_done(parent);
+                return 0;
+            }
             WM_KEYDOWN if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "macro-key" | "macro-text") => {
                 if with(|a| a.state.editing.is_some()) == Some(true) {
                     act(parent, push("macro-cancel"));
@@ -76,7 +87,8 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             WM_KEYDOWN
-                if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "mine-word" | "find-word" | "macro-find") =>
+                if wp as u16 == VK_ESCAPE
+                    && matches!(field_id(hwnd), "mine-word" | "find-word" | "macro-find" | "template-find") =>
             {
                 if lists::clear_field(field_id(hwnd)) {
                     return 0;
@@ -85,6 +97,8 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             WM_PASTE if field_id(hwnd) == "mine-word" && lists::paste_word(parent, hwnd) => return 0,
+            WM_PASTE if field_id(hwnd) == "macro-text" && templates_page::paste_outside(parent, hwnd) => return 0,
+            WM_PASTE if field_id(hwnd) == "template-text" && templates_page::paste(parent, hwnd) => return 0,
             WM_PASTE if field_id(hwnd) == "source" && convert_page::paste_lines(parent, hwnd) => return 0,
             WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
                 SendMessageW(parent, msg, wp, lp);

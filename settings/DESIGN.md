@@ -54,7 +54,7 @@ Linux; `ui/` places, draws and answers for it.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
   (what few people change), Theo từng app, then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
   with a back button beside its title, while the pane keeps its parent lit: Chữ đã học from Gõ chữ, Chữ của tôi
-  from Nâng cao. Opening one puts the focus on the back button; going back puts it on the button that led there.
+  from Nâng cao, Gõ tắt của bạn from Gõ nhanh. Opening one puts the focus on the back button; going back puts it on the button that led there.
 - Every setting of `keys.tsv` is on one page, checked by a test, but two that Linux left out of its window too:
   "Gõ nguyên chữ bắt đầu bằng /" (RawWordAfterSlash) and "Viết hoa theo chữ tắt" (CapitalizeMacros, still in the tray
   menu). A value set before stays in use and in backups. "Cách bỏ dấu" (ModernStyle) stays, unlike on Linux: people
@@ -131,9 +131,19 @@ Linux; `ui/` places, draws and answers for it.
 - An action that cannot be undone asks first in a dialog: the question as the title, one line on
   what it changes and that it cannot be undone, the action as a red primary button named with the
   same words, and Huỷ. Afterwards a note says it is done, without Undo.
+- Gõ tắt của bạn, from "Soạn mẫu nhiều dòng…" on Gõ nhanh: the same table with room for texts of several lines. The list
+  is on the left (abbreviation, number of lines, first line) and the open entry on the right; below each other in a narrow
+  window. It opens on a new entry, or on the one asked for. Choosing a row, also with the arrow keys, opens it; choosing it
+  again goes to its text. There is no Save button: the abbreviation and the text are saved when their field is left, and
+  each opening of an entry has one Undo, back to how it was opened. What cannot be saved (an abbreviation in use, over
+  2.000 characters, a part still empty) says why under the text and stays: another entry cannot be opened before it is put
+  right or dropped with "Bỏ thay đổi", and closing the window asks first. Several lines pasted into the one-line field of
+  Gõ nhanh are carried here with the abbreviation typed there. A table that cannot be read is never written over.
 - Gõ tắt, on Gõ nhanh: the switch, a card to add or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint
   that says why a key is refused, then the table with search, import and export. Abbreviations and texts show at the
-  typed size. Each add, edit, delete or import saves the whole table at once, with Undo. The table scrolls by itself, so
+  typed size. Each add, edit, delete or import saves the whole table at once, with Undo. A text of several lines shows as its first line and
+  "(6 dòng)"; its pencil, two clicks on its row, or its abbreviation typed in the card (the button is then "Sửa mẫu…") opens
+  it on the page below, so that one line never takes the place of several. The table scrolls by itself, so
   a long one leaves the settings below within reach. Then the chat abbreviations: a card with a switch ("Bung chữ
   viết tắt khi chat", off by default, two examples at the typed size), one line
   naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list

@@ -34,6 +34,8 @@ use wingosen_typing::ConvertMiss;
 
 use crate::config;
 
+pub mod paste;
+
 const CF_UNICODETEXT: u32 = 13;
 const CF_ENHMETAFILE: u32 = 14;
 const TICK_MS: u32 = 20;
@@ -123,6 +125,7 @@ pub fn cancel() {
     if STEPPING.get() {
         CANCELLED.set(true);
     }
+    paste::cancel();
     if let Some(mut run) = RUN.take() {
         give_back_now(&mut run);
         end(&run);
@@ -791,7 +794,9 @@ fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
         (unsafe { RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")) }, zero),
     ];
     for (format, bytes) in formats.iter().chain(private.iter()) {
-        ok &= if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
+        ok &= if bytes.is_empty() && *format == CF_UNICODETEXT {
+            paste::promise(*format)
+        } else if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
     }
     let _ = unsafe { CloseClipboard() };
     config::log(&format!("clipboard written ({}), {}", if ok { "all" } else { "partly" }, clip_state()));
@@ -841,6 +846,7 @@ fn now() -> u64 {
 }
 
 unsafe extern "system" fn owner_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _ = std::panic::catch_unwind(|| paste::on_message(hwnd, msg, wp));
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 

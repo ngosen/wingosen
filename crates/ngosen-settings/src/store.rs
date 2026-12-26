@@ -2,6 +2,7 @@
 //! tested on Linux.
 
 use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START};
+use crate::macros;
 use crate::words::{CAPITALS_COMMAND, ONE_CAPITALS_COMMAND};
 use std::io::{Error, ErrorKind, Result};
 
@@ -158,6 +159,48 @@ pub fn save_list<S: AsRef<str>>(
     let mut done = vec![];
     put(reg, &mut done, area, name, Some(Value::list(lines)))?;
     Ok(done)
+}
+
+/// Saves the macro table as one change, in the two parts it is stored in. The part kept apart goes first:
+/// a macro that moves between them is in both for a moment, never in neither.
+pub fn save_macros(reg: &mut dyn Registry, table: &[(String, String)]) -> Result<Vec<Change>> {
+    let (lines, apart) = wingosen_typing::split_table(table);
+    let mut done = vec![];
+    let all = [(macros::TEMPLATES, apart), (macros::NAME, lines)].into_iter().try_for_each(|(name, part)| {
+        if part.is_empty() && reg.read(Area::Macros, name)?.is_none() {
+            return Ok(());
+        }
+        put(reg, &mut done, Area::Macros, name, Some(Value::list(&part)))
+    });
+    if let Err(e) = all {
+        let _ = undo(reg, &done);
+        return Err(e);
+    }
+    Ok(done)
+}
+
+/// Two saves one after the other as one, whose Undo goes back to before the first. When another save came
+/// in between, only the later one.
+pub fn join(first: &[Change], later: &[Change]) -> Vec<Change> {
+    let same = |a: &Change, b: &Change| a.area == b.area && a.name == b.name;
+    let mut all = later.to_vec();
+    for f in first {
+        match all.iter_mut().find(|l| same(l, f)) {
+            Some(l) if l.before == f.after => l.before.clone_from(&f.before),
+            Some(_) => return later.to_vec(),
+            None => all.push(f.clone()),
+        }
+    }
+    all
+}
+
+/// The saved macro table; an error when it cannot be read, which is not an empty one.
+pub fn macro_table(reg: &dyn Registry) -> Result<Vec<(String, String)>> {
+    let part = |name: &str| {
+        let not_one = || Error::new(ErrorKind::InvalidData, format!("{name} is not a list"));
+        reg.read(Area::Macros, name)?.map_or(Ok(vec![]), |v| v.as_list().ok_or_else(not_one))
+    };
+    Ok(wingosen_typing::parse_table(&wingosen_typing::join_table(part(macros::NAME)?, &part(macros::TEMPLATES)?)))
 }
 
 /// A saved list; empty when there is none.
@@ -373,5 +416,39 @@ mod tests {
         assert!(still_saved(&reg, &done));
         save_list(&mut reg, Area::Macros, "Table", &[] as &[&str]).unwrap();
         assert_eq!(reg.read(Area::Macros, "Table").unwrap().unwrap().as_list().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn macros_of_several_lines_are_kept_apart_from_the_table() {
+        let all = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect()
+        };
+        let mut reg = marked();
+        save_macros(&mut reg, &all(&[("vn", "Việt Nam")])).unwrap();
+        assert!(reg.read(Area::Macros, "Templates").unwrap().is_none(), "nothing to keep apart, nothing written");
+        let table = all(&[("mau", "một\n\nhai 😀"), ("vn", "Việt Nam"), ("dai", &"x".repeat(501))]);
+        let done = save_macros(&mut reg, &table).unwrap();
+        assert_eq!(list(&reg, Area::Macros, "Table"), ["vn\tViệt Nam"]);
+        assert_eq!(macro_table(&reg).unwrap(), table);
+        assert!(still_saved(&reg, &done));
+        undo(&mut reg, &done).unwrap();
+        assert_eq!(macro_table(&reg).unwrap(), all(&[("vn", "Việt Nam")]));
+
+        // Two saves, one Undo.
+        let first = save_macros(&mut reg, &all(&[("vn", "một\nhai")])).unwrap();
+        let later = save_macros(&mut reg, &all(&[("vn", "ba")])).unwrap();
+        let both = join(&first, &later);
+        assert!(still_saved(&reg, &both));
+        undo(&mut reg, &both).unwrap();
+        assert_eq!(macro_table(&reg).unwrap(), all(&[("vn", "Việt Nam")]));
+        assert_eq!(join(&later, &later)[0].before, later[0].before, "not one after the other");
+        reg.values.retain(|k, _| k.1 != "Templates");
+
+        // Refused halfway, nothing changed.
+        reg.locked = "Table";
+        assert!(save_macros(&mut reg, &table).is_err());
+        assert!(reg.read(Area::Macros, "Templates").unwrap().is_none());
+        reg.closed = true;
+        assert!(macro_table(&reg).is_err());
     }
 }

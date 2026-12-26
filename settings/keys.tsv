@@ -3,7 +3,8 @@
 # (crates/wingosen-typing/tests/settings_keys.rs) checks the input method
 # reads each key and uses the same default.
 # The macro table itself is not here: it is a list of lines kept in the
-# subkey Macros (value Table), which app containers may not read.
+# subkey Macros (value Table; those of several lines or over 500 characters in
+# value Templates, with their place), which app containers may not read.
 # DictionaryWords (REG_MULTI_SZ, main key) holds the words EnableDictionary adds:
 # not secret, so app containers read it too.
 # AppRules (REG_MULTI_SZ, main key) holds the settings of single apps, a line each:

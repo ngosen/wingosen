@@ -1,16 +1,19 @@
 //! What the macro table and the chat abbreviations on Gõ nhanh do.
 use super::*;
 use crate::macros::{self, Pair};
-use crate::store::Area;
 use crate::{chat, sys};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 
 /// The saved table and what is kept as typed, read again.
 pub fn read() {
-    let table = macros::from_lines(&store::list(&User, Area::Macros, macros::NAME));
+    let stored = store::macro_table(&User);
+    let unread = stored.is_err();
     let kept = chat::kept(&counts()).ok();
     with(|a| {
+        a.state.macros_unread = unread;
+        // What was read before stays in sight when it cannot be read now.
+        let table = stored.unwrap_or_else(|_| a.state.entries("macros").to_vec());
         if a.state.entries("macros") != table {
             let gone = a.state.editing.as_ref().is_some_and(|e| macros::find(&table, e).is_none());
             // An offer stays only while the table it was made for does.
@@ -26,6 +29,7 @@ pub fn read() {
             lists::fill(a, "chat", all);
         }
     });
+    templates_page::follow();
 }
 
 pub fn counts() -> PathBuf {
@@ -45,8 +49,9 @@ fn to_field(hwnd: HWND, id: Id) {
 }
 
 fn write(hwnd: HWND, next: &[Pair], done: &str) -> bool {
-    let saved = in_turn(|| store::save_list(&mut User, Area::Macros, macros::NAME, &macros::to_lines(next)));
-    show_saved(hwnd, saved, done, "Không lưu được gõ tắt: Windows không cho ghi cài đặt.")
+    // A table that cannot be read now may not be the one `next` was made from.
+    let saved = in_turn(|| store::macro_table(&User).and_then(|_| store::save_macros(&mut User, next)));
+    show_saved(hwnd, saved, done, "Không lưu được gõ tắt: Windows không cho đọc hoặc ghi cài đặt.")
 }
 
 pub fn save(hwnd: HWND) {
@@ -55,6 +60,10 @@ pub fn save(hwnd: HWND) {
     }) else {
         return;
     };
+    let all = table();
+    if let Some(i) = macros::template(&all, editing.as_deref(), &key) {
+        return templates_page::open_at(hwnd, &all[i].0);
+    }
     let (next, done) = macros::put(&table(), editing.as_deref(), &key, &text);
     if write(hwnd, &next, &done) {
         stop(hwnd);
@@ -63,17 +72,24 @@ pub fn save(hwnd: HWND) {
 
 /// Empties the two fields, whether a line was being changed or added.
 pub fn stop(hwnd: HWND) {
+    empty_fields();
+    refresh(hwnd);
+    to_field(hwnd, "macro-key");
+}
+
+pub fn empty_fields() {
     with(|a| a.state.editing = None);
     set_field("macro-key", "");
     set_field("macro-text", "");
-    refresh(hwnd);
-    to_field(hwnd, "macro-key");
 }
 
 pub fn edit(hwnd: HWND, row: u32) {
     let Some(key) = with(|a| a.row_key("macros", row)) else { return };
     let all = table();
     let Some(i) = macros::find(&all, &key) else { return };
+    if all[i].1.contains('\n') {
+        return templates_page::open_at(hwnd, &key);
+    }
     with(|a| a.state.editing = Some(key));
     set_field("macro-key", &all[i].0);
     set_field("macro-text", &all[i].1);
@@ -91,9 +107,7 @@ pub fn delete(hwnd: HWND, row: u32) {
     next.retain(|p| !macros::same_key(&p.0, &key));
     let was_edited = with(|a| a.state.editing.as_ref().is_some_and(|e| macros::same_key(e, &key))) == Some(true);
     if write(hwnd, &next, &format!("Đã xoá gõ tắt “{key}”.")) && was_edited {
-        with(|a| a.state.editing = None);
-        set_field("macro-key", "");
-        set_field("macro-text", "");
+        empty_fields();
         refresh(hwnd);
     }
     lists::keep_focus(hwnd, "macros");
