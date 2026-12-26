@@ -97,6 +97,8 @@ const HOTKEY_SWITCH: i32 = 1;
 const MSG_UPDATE: u32 = WM_APP + 3;
 /// From the language watch: Windows' keyboard list changed.
 const MSG_LANGUAGES: u32 = WM_APP + 4;
+/// From the switch key watch: Windows' own keys changed.
+const MSG_SWITCH_KEYS: u32 = WM_APP + 5;
 const ICON_ID: u32 = 1;
 /// Carries a notice while the user hides the icon: Windows shows none without
 /// an icon.
@@ -223,6 +225,8 @@ enum Balloon {
 struct Before {
     app: HWND,
     on: bool,
+    /// Another keyboard than Ngo Sen, and the mode under it, in the UniKey style.
+    other: Option<bool>,
     layout: u32,
     /// With Ngo Sen still owed after an unlock, when it is.
     lock: Lock,
@@ -408,7 +412,7 @@ pub fn main() {
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_OVERWRITTEN, MSGFLT_ALLOW, None);
-        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_APP_SWITCH_TAP, MSGFLT_ALLOW, None);
+        // Not MSG_APP_SWITCH_TAP: only apps with higher rights send it.
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_FOLLOWS_MODE, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
         // Told of a sign-out before the apps: as they close, windows left in
@@ -489,6 +493,9 @@ pub fn main() {
     sys::watch_languages(move || {
         let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_LANGUAGES, WPARAM(0), LPARAM(0)) };
     });
+    sys::watch_switch_keys(move || {
+        let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_SWITCH_KEYS, WPARAM(0), LPARAM(0)) };
+    });
     sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
     sys::log(&format!(
         "tray: Ngo Sen listed {:?}, plain Vietnamese keyboard listed {}, in the session {}",
@@ -504,7 +511,7 @@ pub fn main() {
         app.add_icon();
         app.watch_lock();
         app.follow_hotkey();
-        app.enter_style();
+        app.enter_style(true);
         app.signed_in();
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
@@ -584,7 +591,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_INPUT => {
-            let now = unsafe { GetTickCount64() };
+            let now = sent_at();
             if with(|app| app.keys.as_mut().is_some_and(|k| k.input(lparam, now))).unwrap_or(false) {
                 hotkey_pressed();
             }
@@ -825,6 +832,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_HOTKEY if wparam.0 as i32 == HOTKEY_SWITCH => {
             hotkey_pressed();
+            LRESULT(0)
+        }
+        MSG_SWITCH_KEYS => {
+            with(|app| app.follow_switch_key());
             LRESULT(0)
         }
         MSG_LANGUAGES => {
@@ -1071,7 +1082,7 @@ impl App {
 
     /// The UniKey style begins: the mode as it was left, on Ngo Sen's keyboard. Nothing to do in
     /// the Windows style.
-    fn enter_style(&mut self) {
+    fn enter_style(&mut self, starting: bool) {
         self.follow_switch_key();
         if self.home == state::LANG_VI || self.removed {
             return;
@@ -1079,7 +1090,8 @@ impl App {
         self.english = sys::dword(ENGLISH) == Some(1);
         let told = mode::set_english(self.english);
         // At sign-in `signed_in` does it, once the desktop is up.
-        let done = (std::env::args().nth(1).as_deref() != Some(SIGN_IN)).then(|| self.keyboard_ours());
+        let signing_in = starting && std::env::args().nth(1).as_deref() == Some(SIGN_IN);
+        let done = (!signing_in).then(|| self.keyboard_ours());
         sys::log(&format!("tray: own mode, English {}, told {told:?}, keyboard {done:?}", self.english));
     }
 
@@ -1427,12 +1439,11 @@ impl App {
         if pid == std::process::id() {
             return;
         }
-        let was_on = self.threads.latest(tid, pid).map(|r| r.on);
+        let was_on = self.threads.latest(tid, pid).map_or(self.ours, |r| r.on);
         self.threads.set(tid, pid, on);
         // When it was sent: starting the settings window can hold this program
         // up for longer than an app takes to go back.
-        let now = unsafe { GetTickCount64() };
-        let now = now.saturating_sub((now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32) as u64);
+        let now = sent_at();
         sys::log(&format!("tray: thread {tid} of {pid} {}, front {} at {now} ms", if on { "on" } else { "off" }, self.fg_pid));
         self.catch_up(pid);
         let front = unsafe { GetForegroundWindow() };
@@ -1649,7 +1660,7 @@ impl App {
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
             self.leave_style();
             self.home = home;
-            self.enter_style();
+            self.enter_style(false);
             self.follow_hidden();
             self.shown = None;
             self.show(true);
@@ -1974,7 +1985,8 @@ fn toggle() {
         let on = if given.is_some() { app.on } else { app.typing_on() };
         let seen = app.field().2;
         let layout = given.and_then(|(_, layout)| layout).filter(|_| (seen & 0xFFFF) as u16 == state::LANG_VI).unwrap_or(seen);
-        let now = Before { app: app.last_app, on, layout, lock: app.lock };
+        let other = (app.home != state::LANG_VI && !app.ours).then_some(app.english);
+        let now = Before { app: app.last_app, on, other, layout, lock: app.lock };
         let waiting = app.back.take().and_then(|(before, _)| before);
         app.clicks.switched(waiting.unwrap_or(now));
         // The icon still shows what that one is about to undo.
@@ -2050,7 +2062,14 @@ fn put_back(hwnd: HWND) {
 }
 
 fn put_keyboard_back(window: HWND, b: &Before) {
-    if switch_to(window, b.on, (!b.on).then_some(b.layout)) {
+    let done = match b.other {
+        Some(english) => {
+            let told = with(|app| app.set_english(english));
+            switch_keyboard(window, false, Some(b.layout)) && told.is_some_and(|t| t.is_ok())
+        }
+        None => switch_to(window, b.on, (!b.on).then_some(b.layout)),
+    };
+    if done {
         expect_back(window);
     }
     with(|app| {
@@ -2113,10 +2132,14 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
         return switch_keyboard(last, false, None);
     }
     give_focus(last);
-    with(|app| {
+    let switched = with(|app| {
         // From another keyboard, Vietnamese brings Ngo Sen back too.
         let back = vietnamese.then(|| app.keyboard_ours());
         sys::log(&format!("tray: own mode, Vietnamese {vietnamese}, keyboard {back:?}"));
+        if back.is_some_and(|b| b.is_err()) {
+            app.show(false);
+            return false;
+        }
         if vietnamese {
             app.asked_at = unsafe { GetTickCount64() };
             app.given = Some((Instant::now(), None));
@@ -2130,9 +2153,10 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
             // No app reports a switch of the mode.
             unsafe { SetTimer(Some(app.hwnd), TIMER_SETTLED, SETTLE_MS, None) };
         }
+        true
     });
     sys::trim_memory();
-    true
+    switched.unwrap_or(false)
 }
 
 fn switch_keyboard(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
@@ -2200,6 +2224,12 @@ fn switch_keyboard(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     }
     sys::trim_memory();
     switched
+}
+
+/// When the message being handled was sent, on GetTickCount64's clock.
+fn sent_at() -> u64 {
+    let now = unsafe { GetTickCount64() };
+    now.saturating_sub((now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32) as u64)
 }
 
 /// "Thoát Ngó Sen": English, then the icon goes. The keyboard stays in

@@ -76,6 +76,7 @@ impl Threads {
     /// switch. Returns its process. When its report was the process's latest,
     /// the older "off" ones it had outdated go with it.
     pub fn forget(&mut self, tid: u32) -> Option<u32> {
+        self.follow.remove(&tid);
         let ended = self.map.remove(&tid)?;
         if ended.on {
             self.map.retain(|_, e| e.pid != ended.pid || e.on || e.seq > ended.seq);

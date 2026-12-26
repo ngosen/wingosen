@@ -27,7 +27,7 @@ pub struct KeyWatch {
     hwnd: HWND,
     key: SwitchKey,
     tap: SwitchTap,
-    /// The mouse is listened to only while the two keys are held: it tells every move.
+    /// The mouse is listened to only while a tap may be under way: it tells every move.
     mouse: bool,
 }
 
@@ -101,7 +101,7 @@ impl KeyWatch {
         } else {
             false
         };
-        self.listen_to_mouse(self.tap.armed());
+        self.listen_to_mouse(self.tap.open());
         done
     }
 
@@ -112,7 +112,7 @@ impl KeyWatch {
         match held(vk) {
             Some(key) if up => self.tap.up(key, now_ms),
             Some(key) => {
-                self.tap.check(|k| k == key || is_down(k));
+                self.tap.check(now_ms, |k| k == key || is_down(k));
                 let armed = self.tap.armed();
                 self.tap.down(key, now_ms);
                 if self.key == SwitchKey::AltShift && self.tap.armed() && !armed {

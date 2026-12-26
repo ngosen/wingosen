@@ -69,14 +69,23 @@ impl SwitchTap {
         Self { key, held: [false; 3], both: false, spoiled: false, started_ms: 0 }
     }
 
+    /// A gesture that may still become a tap: any click ends it.
+    pub fn open(&self) -> bool {
+        self.held != [false; 3] && !self.spoiled
+    }
+
     /// The two keys are held and nothing else was pressed yet.
     pub fn armed(&self) -> bool {
         self.both && !self.spoiled
     }
 
     /// Lets go of keys that Windows says are up: a release over an administrator's window is not
-    /// seen here.
-    pub fn check(&mut self, down: impl Fn(Held) -> bool) {
+    /// seen here. Only of a gesture too old for a tap: this program may be behind the keyboard, and
+    /// then a quick tap is up already while its presses are read.
+    pub fn check(&mut self, now_ms: u64, down: impl Fn(Held) -> bool) {
+        if now_ms.saturating_sub(self.started_ms) <= MAX_TAP_MS {
+            return;
+        }
         for key in [Held::Ctrl, Held::Alt, Held::Shift] {
             self.held[key as usize] &= down(key);
         }
@@ -115,9 +124,10 @@ impl SwitchTap {
 const IN_FRONT_MS: u64 = 500;
 
 /// Whether an app's report that Ngó Sen is on means the user came back to it with Win+Space, which
-/// asks for Vietnamese: from another keyboard, in the window in front.
-pub fn back_from_other_keyboard(was_on: Option<bool>, on: bool, in_front_ms: u64, own_switch: bool) -> bool {
-    on && was_on == Some(false) && in_front_ms >= IN_FRONT_MS && !own_switch
+/// asks for Vietnamese: from another keyboard, in the window in front. `was_on` is the app's last
+/// report, or the session's keyboard when it has made none.
+pub fn back_from_other_keyboard(was_on: bool, on: bool, in_front_ms: u64, own_switch: bool) -> bool {
+    on && !was_on && in_front_ms >= IN_FRONT_MS && !own_switch
 }
 
 /// What the input method knows when Ctrl+Shift was tapped in an app.
@@ -192,9 +202,9 @@ mod tests {
     fn a_release_that_was_not_seen_does_not_stick() {
         let mut t = SwitchTap::new(SwitchKey::CtrlShift);
         t.down(Alt, 0);
-        t.check(|_| false);
+        t.check(5000, |_| false);
         t.down(Ctrl, 5000);
-        t.check(|k| k == Ctrl);
+        t.check(5020, |_| false);
         t.down(Shift, 5020);
         assert!(!t.up(Shift, 5060));
         assert!(t.up(Ctrl, 5080));
@@ -211,11 +221,11 @@ mod tests {
 
     #[test]
     fn win_space_back_to_ngosen_asks_for_vietnamese() {
-        assert!(back_from_other_keyboard(Some(false), true, 2000, false));
-        // An app just opened, one just brought forward, and this program's own switch.
-        assert!(!back_from_other_keyboard(None, true, 2000, false));
-        assert!(!back_from_other_keyboard(Some(false), true, 100, false));
-        assert!(!back_from_other_keyboard(Some(false), true, 2000, true));
+        assert!(back_from_other_keyboard(false, true, 2000, false));
+        // An app just opened on Ngó Sen, one just brought forward, and this program's own switch.
+        assert!(!back_from_other_keyboard(true, true, 2000, false));
+        assert!(!back_from_other_keyboard(false, true, 100, false));
+        assert!(!back_from_other_keyboard(false, true, 2000, true));
     }
 
     #[test]

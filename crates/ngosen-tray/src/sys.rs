@@ -270,6 +270,11 @@ pub fn watch_languages(changed: impl Fn() + Send + 'static) {
     watch(USER_PROFILE, true, changed);
 }
 
+/// The same for Windows' own switch keys.
+pub fn watch_switch_keys(changed: impl Fn() + Send + 'static) {
+    watch(TOGGLE, false, changed);
+}
+
 fn watch(path: PCWSTR, subkeys: bool, changed: impl Fn() + Send + 'static) {
     use windows::Win32::System::Registry::{
         KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW,
