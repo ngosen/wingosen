@@ -78,9 +78,13 @@ fn restore_default_matches_the_core() {
 
 
 #[test]
-fn short_typing_is_off_until_1_as_in_the_core() {
+fn short_typing_and_preferring_english_are_off_until_1_as_in_the_core() {
     let core = TypingSettings::default();
-    for (name, field, on) in [("ShortFinals", "short_finals", core.short_finals), ("ShortOnsets", "short_onsets", core.short_onsets)] {
+    for (name, field, on) in [
+        ("ShortFinals", "short_finals", core.short_finals),
+        ("ShortOnsets", "short_onsets", core.short_onsets),
+        ("PreferEnglish", "prefers_english", core.prefers_english),
+    ] {
         let k = key(name);
         assert_eq!(k.values, ["1", "0"]);
         assert_eq!(k.default, if on { "1" } else { "0" });

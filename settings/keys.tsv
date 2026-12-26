@@ -26,6 +26,7 @@ ShortFinals	dword	0	1|0
 ShortOnsets	dword	0	1|0
 RawWordAfterSlash	dword	1	1|0
 AutoNonVnRestore	dword	1	1|0
+PreferEnglish	dword	0	1|0
 OutputCharset	string	Unicode	Unicode|TCVN3 (ABC)|VNI Windows
 EnableDictionary	dword	0	1|0
 DoubleSpaceToPeriod	dword	0	1|0

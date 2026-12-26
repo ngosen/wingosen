@@ -370,6 +370,7 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// BracketTransform keep the Linux names and values too (disabled,
 /// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
 /// back the keys of a word that is not Vietnamese (`rose`, `windows`).
+/// PreferEnglish, off unless 1, keeps `is` and `of` where they would type í and ò.
 /// ShortFinals and ShortOnsets, off unless 1, type ng nh ch and đ ph gi qu
 /// with one key; the core does so in Telex and VNI only.
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
@@ -387,6 +388,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
+    settings.prefers_english = dword_value(&w!("PreferEnglish")) == Some(1);
     if let Some(value) = string_value(&w!("W2U")) {
         match wingosen_typing::w2u_mode(&value) {
             Some(mode) => settings.w2u = mode,
