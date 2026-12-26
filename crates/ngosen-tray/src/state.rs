@@ -447,69 +447,6 @@ impl<B> Clicks<B> {
     }
 }
 
-/// Which switches the corner notice tells of: only a keyboard other than the
-/// one last told, once it has settled. Coming to an app reads its state more
-/// than once, and the first answer may be out of date.
-#[derive(Clone, Copy, Default)]
-pub struct Switches {
-    told: Option<bool>,
-}
-
-impl Switches {
-    /// The state was read again: whether there is something to tell once it
-    /// settles.
-    pub fn news(&self, on: bool) -> bool {
-        self.told != Some(on)
-    }
-
-    /// The state settled: whether to tell it. `quiet` takes it as known.
-    pub fn settled(&mut self, on: bool, quiet: bool) -> bool {
-        self.told.replace(on).is_some_and(|told| told != on) && !quiet
-    }
-
-    /// The next state is where things start, not a switch.
-    pub fn forget(&mut self) {
-        self.told = None;
-    }
-}
-
-/// Where the notice shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Corner {
-    BottomRight,
-    BottomLeft,
-    TopRight,
-    TopLeft,
-}
-
-impl Corner {
-    /// SwitchNotice; None when it is off.
-    pub fn from_setting(value: Option<&str>) -> Option<Self> {
-        match value.unwrap_or_default().to_ascii_lowercase().as_str() {
-            "off" => None,
-            "bottom-left" => Some(Corner::BottomLeft),
-            "top-right" => Some(Corner::TopRight),
-            "top-left" => Some(Corner::TopLeft),
-            _ => Some(Corner::BottomRight),
-        }
-    }
-
-    /// The top left point of a `size` box in this corner of `work` (left,
-    /// top, right, bottom).
-    pub fn place(self, work: (i32, i32, i32, i32), size: (i32, i32), margin: i32) -> (i32, i32) {
-        let (left, top, right, bottom) = work;
-        let x = match self {
-            Corner::BottomLeft | Corner::TopLeft => left + margin,
-            _ => right - size.0 - margin,
-        };
-        let y = match self {
-            Corner::TopLeft | Corner::TopRight => top + margin,
-            _ => bottom - size.1 - margin,
-        };
-        (x, y)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,45 +489,6 @@ mod tests {
         assert_eq!(h.taken_back(1, true, 1260), None);
         assert_eq!(h.taken_back(1, false, 1270), None, "given up for good");
         assert_eq!(Held::default().taken_back(1, false, 0), None);
-    }
-
-    #[test]
-    fn only_a_settled_switch_is_told() {
-        let mut s = Switches::default();
-        // The first state after starting is no switch.
-        assert!(s.news(true));
-        assert!(!s.settled(true, false));
-        assert!(!s.news(true));
-        assert!(s.news(false));
-        assert!(s.settled(false, false));
-        // Read again, or back before it settled.
-        assert!(!s.settled(false, false));
-        // A switch in a full-screen app is not told later either.
-        assert!(!s.settled(true, true));
-        assert!(!s.news(true));
-        s.forget();
-        assert!(!s.settled(false, false));
-        assert!(s.settled(true, false));
-    }
-
-    #[test]
-    fn each_value_of_the_setting_has_its_corner() {
-        let line = include_str!("../../../settings/keys.tsv").lines().find(|l| l.starts_with("SwitchNotice\t")).unwrap();
-        let values: Vec<_> = line.split('\t').nth(3).unwrap().split('|').map(|v| Corner::from_setting(Some(v))).collect();
-        use Corner::*;
-        assert_eq!(values, [Some(BottomRight), Some(BottomLeft), Some(TopRight), Some(TopLeft), None]);
-        assert_eq!(Corner::from_setting(None), Some(BottomRight));
-    }
-
-    #[test]
-    fn the_notice_stays_inside_the_work_area() {
-        // A second screen left of the main one, its taskbar at the bottom.
-        let work = (-1920, 0, 0, 1040);
-        let at = |c: Corner| c.place(work, (160, 56), 12);
-        assert_eq!(at(Corner::BottomRight), (-172, 972));
-        assert_eq!(at(Corner::BottomLeft), (-1908, 972));
-        assert_eq!(at(Corner::TopRight), (-172, 12));
-        assert_eq!(at(Corner::TopLeft), (-1908, 12));
     }
 
     #[test]

@@ -24,8 +24,6 @@ mod keywatch;
 #[cfg(windows)]
 mod mode;
 #[cfg(windows)]
-mod notice;
-#[cfg(windows)]
 mod profiles;
 #[cfg(windows)]
 mod savelog;

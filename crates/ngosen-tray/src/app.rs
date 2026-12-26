@@ -42,10 +42,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Icons, Look};
-use crate::state::{self, Clicks, Corner, ListNews, Lock, Selected, Switches, Threads};
+use crate::state::{self, Clicks, ListNews, Lock, Selected, Threads};
 use crate::update::{self, Version};
 use crate::rivals::Why;
-use crate::{fetch, keywatch, methods, mode, notice, profiles, rivals, savelog, sys};
+use crate::{fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -127,7 +127,8 @@ const LIST_SETTLE_MS: u32 = 3000;
 const REMOVAL_TOLD: PCWSTR = w!("KeyboardRemovalTold");
 /// Takes the notice's icon away again.
 const TIMER_NOTICE_ICON: usize = 11;
-/// The keyboard read last has stood for SETTLE_MS: time to tell of it.
+/// Reads the state once more, SETTLE_MS after it changed: the first answer of
+/// an app just come to may be out of date, and not every switch is reported.
 const TIMER_SETTLED: usize = 12;
 const SETTLE_MS: u32 = 150;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
@@ -277,10 +278,8 @@ struct App {
     on_before_plain: bool,
     /// Ngo Sen's state as last read, also when the icon could not show it.
     on: bool,
-    /// The keyboard the user knows of, for the corner notice.
-    switches: Switches,
-    /// SwitchNotice as last read.
-    corner: Option<Corner>,
+    /// `on` changed and is still to be read once more.
+    settling: bool,
     lock: Lock,
     clicks: Clicks<Before>,
     /// What to put back once the settings window is in front, and since when.
@@ -446,8 +445,7 @@ pub fn main() {
             tried: false,
             on_before_plain: false,
             on: false,
-            switches: Switches::default(),
-            corner: notice_corner(),
+            settling: true,
             clicks: Clicks::default(),
             back: None,
             exiting: None,
@@ -805,7 +803,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     with(|app| app.end_notice());
                 }
                 TIMER_SETTLED => {
-                    with(|app| app.tell_switch());
+                    with(|app| {
+                        app.show(false);
+                        app.settling = false;
+                        let _ = unsafe { KillTimer(Some(hwnd), TIMER_SETTLED) };
+                    });
                 }
                 TIMER_LIST => {
                     unsafe {
@@ -827,7 +829,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| {
                 app.follow_hidden();
                 app.show(true);
-                app.follow_corner();
                 app.follow_hotkey();
                 app.follow_switch_key();
             });
@@ -1258,20 +1259,14 @@ impl App {
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
+        self.settling |= on != self.on;
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
             // What comes after is another switch.
             self.asked = None;
         }
         self.set_icon(on);
-        unsafe {
-            if self.switches.news(on) {
-                // Each read starts the wait again.
-                SetTimer(Some(self.hwnd), TIMER_SETTLED, SETTLE_MS, None);
-            } else {
-                let _ = KillTimer(Some(self.hwnd), TIMER_SETTLED);
-            }
-        }
+        self.read_again();
         self.tell_settings(0);
         if self.removed {
             return;
@@ -1300,29 +1295,11 @@ impl App {
         }
     }
 
-    /// The keyboard settled: a notice in the corner when it is another one.
-    fn tell_switch(&mut self) {
-        // What the field says now, not when the timer was set.
-        self.show(false);
-        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_SETTLED) };
-        if self.lock.locked() {
-            return;
+    /// Starts the wait over with each read, until the state has stood.
+    fn read_again(&self) {
+        if self.settling {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_SETTLED, SETTLE_MS, None) };
         }
-        // Right after an unlock Windows switches, and this program back.
-        let quiet = self.removed
-            || self.exiting.is_some()
-            || self.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS.into())
-            || sys::full_screen();
-        if self.switches.settled(self.on, quiet)
-            && let Some(corner) = self.corner
-        {
-            self.show_notice(corner);
-        }
-    }
-
-    fn show_notice(&self, corner: Corner) {
-        let legacy = self.icons.as_ref().is_some_and(|i| i.look.charset != "Unicode");
-        notice::show(self.on, legacy, corner, unsafe { GetForegroundWindow() });
     }
 
     /// SwitchHotkey was saved, or this program has just started: Windows is
@@ -1352,19 +1329,6 @@ impl App {
         // Written only when it changes: the write itself comes back as a saved setting.
         if sys::string(w!("SwitchHotkeyHeld")).unwrap_or_default() != held {
             sys::set_string(w!("SwitchHotkeyHeld"), &held);
-        }
-    }
-
-    /// SwitchNotice was saved: the notice shows where it will come from now on.
-    fn follow_corner(&mut self) {
-        let corner = notice_corner();
-        if corner == self.corner {
-            return;
-        }
-        self.corner = corner;
-        match corner {
-            Some(c) if !self.removed && !self.lock.locked() => self.show_notice(c),
-            _ => notice::hide(),
         }
     }
 
@@ -1593,8 +1557,7 @@ impl App {
         self.back = None;
         self.sign_in = Default::default();
         self.lock.lock(on);
-        self.switches.forget();
-        notice::hide();
+        self.settling = true;
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FIX);
@@ -1852,10 +1815,6 @@ impl App {
             self.balloon = Balloon::Update(v);
         }
     }
-}
-
-fn notice_corner() -> Option<Corner> {
-    Corner::from_setting(sys::string(w!("SwitchNotice")).as_deref())
 }
 
 fn icon_hidden(home: u16) -> bool {
@@ -2200,14 +2159,11 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
             app.given = Some((Instant::now(), None));
         }
         app.tried = true;
+        app.settling |= app.on != vietnamese;
         app.on = vietnamese;
         app.set_icon(vietnamese);
+        app.read_again();
         app.tell_settings(0);
-        let switch = app.switches.news(vietnamese);
-        if switch {
-            // No app reports a switch of the mode.
-            unsafe { SetTimer(Some(app.hwnd), TIMER_SETTLED, SETTLE_MS, None) };
-        }
         true
     });
     sys::trim_memory();
