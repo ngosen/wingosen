@@ -478,9 +478,13 @@ fn refresh(hwnd: HWND) {
             let h = field.unwrap_or_else(|| new_field(hwnd, id, multi));
             let (w, tall) = (r.right - r.left, r.bottom - r.top);
             // A child window paints over the message bar below unless it is cut there.
-            let cut = r.bottom > clip.bottom;
-            SetWindowRgn(h, if cut { CreateRectRgn(0, 0, w, (clip.bottom - r.top).max(0)) } else { null_mut() }, 1);
-            SetWindowPos(h, null_mut(), r.left, r.top, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // Cut to nothing it would show whole, so then it goes below the window;
+            // hiding it would take the focus from it.
+            let gone = r.top >= clip.bottom;
+            let cut = r.bottom > clip.bottom && !gone;
+            SetWindowRgn(h, if cut { CreateRectRgn(0, 0, w, clip.bottom - r.top) } else { null_mut() }, 1);
+            let top = if gone { r.top.max(client.bottom) } else { r.top };
+            SetWindowPos(h, null_mut(), r.left, top, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         InvalidateRect(hwnd, null(), 0);
     }
