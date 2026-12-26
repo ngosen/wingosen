@@ -17,6 +17,7 @@ mod learning;
 mod lists;
 mod macros;
 mod overwrite;
+pub mod own_mode;
 mod profile;
 mod capital;
 mod quick;

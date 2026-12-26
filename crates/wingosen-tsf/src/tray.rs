@@ -31,6 +31,17 @@ const MSG_ENDED: u32 = WM_APP + 0x102;
 /// `MSG_OVERWRITTEN`.
 const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
 
+/// Ctrl+Shift was tapped in an app whose keys Windows hides from the program. Must match
+/// ngosen-tray's `MSG_APP_SWITCH_TAP`.
+const MSG_APP_SWITCH_TAP: u32 = WM_APP + 0x107;
+/// wParam: a thread whose input method follows the UniKey style's mode. A message of its own: an
+/// older program takes any lParam but 0 of `MSG_STATE` for "on". Must match ngosen-tray's
+/// `MSG_FOLLOWS_MODE`.
+const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
+/// Property of the program's window while it wants `MSG_APP_SWITCH_TAP`. Must match ngosen-tray's
+/// `ASKS_FOR_TAPS`.
+const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
+
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
 }
@@ -76,6 +87,10 @@ thread_local! {
 }
 
 pub fn tell(on: bool) {
+    if on {
+        // First, so that the program knows it when the state comes.
+        post(MSG_FOLLOWS_MODE, 0);
+    }
     TOLD.set(post(MSG_STATE, on as isize).map_or(0, |h| h.0 as isize));
 }
 
@@ -90,6 +105,23 @@ pub fn tell_new() {
 /// Tells that this thread ends, which is no switch.
 pub fn tell_ended() {
     post(MSG_ENDED, 0);
+}
+
+/// What decides where a tap of Ctrl+Shift goes.
+pub fn tapped() -> wingosen_typing::own_mode::Tapped {
+    let window = window();
+    wingosen_typing::own_mode::Tapped {
+        tray: window.is_some(),
+        tray_asks: window.is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ASKS_FOR_TAPS) }.0.is_null()),
+        elevated: crate::config::elevated(),
+        sandboxed: crate::langbar::sandboxed(),
+        taken: crate::config::ctrl_shift_taken(),
+    }
+}
+
+/// Asks the program to switch.
+pub fn tell_switch_tap() {
+    post(MSG_APP_SWITCH_TAP, 0);
 }
 
 /// Tells that another program rewrote a word typed in this thread.
