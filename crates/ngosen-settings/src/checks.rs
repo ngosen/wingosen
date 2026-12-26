@@ -172,6 +172,8 @@ fn switch_key() -> Check {
                 format!(
                     "{own} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác ở trang Gõ chữ. Win+Space vẫn đổi được."
                 )
+            } else if style == Some(Style::English) {
+                format!("Bấm {own} để đổi V / E khi biểu tượng Ngó Sen đang chạy.")
             } else {
                 format!(
                     "Bấm {own} để đổi giữa tiếng Anh và Ngó Sen khi biểu tượng Ngó Sen đang chạy. Win+Space cũng được."
@@ -180,7 +182,7 @@ fn switch_key() -> Check {
         }
         (Key::None, _) => "Chỉ Win+Space đổi giữa tiếng Anh và Ngó Sen. Chọn thêm phím ở trang Gõ chữ.".to_string(),
         (key, Some(Style::English)) => {
-            format!("Bấm {} để đổi giữa bàn phím tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name())
+            format!("Bấm {} để đổi V / E. Win+Space đổi sang bàn phím khác của Windows.", key.name())
         }
         (key, _) => format!("Bấm {} để đổi giữa tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name()),
     };
