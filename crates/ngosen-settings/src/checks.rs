@@ -181,6 +181,10 @@ fn switch_key() -> Check {
             }
         }
         (Key::None, _) => "Chỉ Win+Space đổi giữa tiếng Anh và Ngó Sen. Chọn thêm phím ở trang Gõ chữ.".to_string(),
+        // Without the tray program Windows has its key back, and moves between keyboards with it.
+        (key, Some(Style::English)) if sys::tray_window().is_null() => {
+            format!("Bấm {} để đổi giữa bàn phím tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name())
+        }
         (key, Some(Style::English)) => {
             format!("Bấm {} để đổi V / E. Win+Space đổi sang bàn phím khác của Windows.", key.name())
         }
