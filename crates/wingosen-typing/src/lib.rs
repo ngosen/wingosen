@@ -37,7 +37,7 @@ pub use app_rules::{
 pub use coming_back::ComingBack;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
-    copied_without_selection, in_place_edits, letter_edits, not_in_source, one_edit,
+    copied_without_selection, in_place_edits, letter_edits, made_dibv5, not_in_source, one_edit,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_misspellings, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, forget_word, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning, learned_text, take_in_learned};
