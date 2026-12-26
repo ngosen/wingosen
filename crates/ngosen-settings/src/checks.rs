@@ -19,7 +19,7 @@ use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleNa
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessId};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, UnloadKeyboardLayout};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETLANGTOGGLE, SystemParametersInfoW};
 use wingosen_typing::hotkey::Hotkey;
 use wingosen_typing::own_mode;
@@ -330,6 +330,8 @@ try {
     exit $code
 } catch { exit 1 }";
 const ADDED_VIETNAMESE: i32 = 3;
+/// `SWITCH` took the last Vietnamese keyboard off and the US layout under it with it.
+const REMOVED_VIETNAMESE: i32 = 4;
 
 /// Moves the keyboard to the other place and writes Windows' two keys. The keyboard comes off every
 /// language first; a Vietnamese left empty goes, an English one gets its own keyboard back. English is
@@ -394,7 +396,6 @@ try {
             $tip = $id + $suffix
             $en.InputMethodTips.Add($tip)
             Set-WinUserLanguageList $list -Force
-            Remove-ItemProperty 'HKCU:\Software\Microsoft\CTF\HiddenDummyLayouts' '0000042a' -ErrorAction SilentlyContinue
         } else {
             $tip = '042A' + $suffix
             $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
@@ -431,6 +432,36 @@ try {
             Set-WinUserLanguageList $list -Force
         }
         $added = $false
+        if ($to -eq 'en') {
+            # The US layout Ngo Sen typed on stays behind as the entry Vietnamese - US: as
+            # Remove-LeftoverLayout and Hide-DummyLayout in installer/common.ps1.
+            $layouts = 'HKCU:\Keyboard Layout'
+            $hidden = 'HKCU:\Software\Microsoft\CTF\HiddenDummyLayouts'
+            $substitutes = Get-Item ($layouts + '\Substitutes') -ErrorAction SilentlyContinue
+            $left = @($now | Where-Object { $_.LanguageTag -match '^vi(-|$)' })
+            if ($substitutes -and $substitutes.GetValue('0000042a') -eq '00000409') {
+                if ($left.Count -eq 0) {
+                    $preload = Get-Item ($layouts + '\Preload') -ErrorAction SilentlyContinue
+                    $names = @($preload | Where-Object { $_ } | ForEach-Object { $_.GetValueNames() } | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
+                    $keep = @($names | ForEach-Object { $preload.GetValue($_) } | Where-Object { $_ -ne '0000042a' })
+                    if ($keep.Count -gt 0) {
+                        for ($i = 0; $i -lt $names.Count; $i++) {
+                            if ($i -lt $keep.Count) { Set-ItemProperty ($layouts + '\Preload') $names[$i] $keep[$i] -Type String }
+                            else { Remove-ItemProperty ($layouts + '\Preload') $names[$i] }
+                        }
+                        Remove-ItemProperty ($layouts + '\Substitutes') '0000042a'
+                        Remove-ItemProperty $hidden '0000042a' -ErrorAction SilentlyContinue
+                        $code = 4
+                    }
+                } elseif (@($left | ForEach-Object { $_.InputMethodTips }) -icontains '042A:00000409') {
+                    # The user's own, back from the saved ones: shown again.
+                    Remove-ItemProperty $hidden '0000042a' -ErrorAction SilentlyContinue
+                } else {
+                    if (-not (Test-Path $hidden)) { New-Item $hidden -Force | Out-Null }
+                    Set-ItemProperty $hidden '0000042a' '00000409' -Type String
+                }
+            }
+        }
         # Back in the list now: the uninstaller has nothing left to restore.
         if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
@@ -490,9 +521,13 @@ pub fn set_switching(now: Style, to: Option<Style>, key: Key) -> bool {
     if code == Some(ADDED_VIETNAMESE) && stock_layout_loaded() {
         registry::create_volatile(SIGN_IN);
     }
+    if code == Some(REMOVED_VIETNAMESE) {
+        // The registry counts from the next sign-in; this is for the running session.
+        unsafe { UnloadKeyboardLayout(0x0409_042A as _) };
+    }
     // The running session reads the keys again.
     unsafe { SystemParametersInfoW(SPI_SETLANGTOGGLE, 0, std::ptr::null_mut(), 0) };
-    matches!(code, Some(0 | ADDED_VIETNAMESE)) && switching() == (Some(style), key)
+    matches!(code, Some(0 | ADDED_VIETNAMESE | REMOVED_VIETNAMESE)) && switching() == (Some(style), key)
 }
 
 /// Whether the session has Windows' own Vietnamese layout, whose number row types Vietnamese letters.

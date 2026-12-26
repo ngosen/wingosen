@@ -474,6 +474,20 @@ public static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
     $false
 }
 
+# In the style of UniKey, with a Vietnamese keyboard of the user's own.
+function Hide-DummyLayout {
+    $tips = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -match '^vi(-|$)' } | ForEach-Object { $_.InputMethodTips })
+    if ($tips.Count -eq 0) { return }
+    if ($tips -icontains '042A:00000409') {
+        Remove-ItemProperty $HiddenLayoutsKey '0000042a' -ErrorAction SilentlyContinue
+        return
+    }
+    $substitutes = Get-Item 'HKCU:\Keyboard Layout\Substitutes' -ErrorAction SilentlyContinue
+    if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
+    if (-not (Test-Path $HiddenLayoutsKey)) { New-Item $HiddenLayoutsKey -Force | Out-Null }
+    Set-ItemProperty $HiddenLayoutsKey '0000042a' '00000409' -Type String
+}
+
 function Repair-LoadedLayout {
     $stock = '042A:0000042A'
     $list = Get-WinUserLanguageList
@@ -494,6 +508,31 @@ function Test-OurTip([string]$tip) {
     $tip.Length -eq 4 + $TipSuffix.Length -and $tip.EndsWith($TipSuffix, [StringComparison]::OrdinalIgnoreCase)
 }
 
+# The US layout Ngo Sen typed on under Vietnamese stays in the keyboard list as
+# "Vietnamese - US" after Vietnamese left the language list, also after the
+# next sign-in, and Windows' settings do not show it to take off.
+function Remove-LeftoverLayout {
+    if (@(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -match '^vi(-|$)' }).Count -gt 0) { return }
+    $layouts = 'HKCU:\Keyboard Layout'
+    $substitutes = Get-Item "$layouts\Substitutes" -ErrorAction SilentlyContinue
+    if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
+    $preload = Get-Item "$layouts\Preload" -ErrorAction SilentlyContinue
+    if (-not $preload) { return }
+    $names = @($preload.GetValueNames() | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
+    $keep = @($names | ForEach-Object { $preload.GetValue($_) } | Where-Object { $_ -ne '0000042a' })
+    if ($keep.Count -eq 0) { return }
+    # Windows reads the numbers up to the first gap.
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        if ($i -lt $keep.Count) { Set-ItemProperty "$layouts\Preload" $names[$i] $keep[$i] -Type String }
+        else { Remove-ItemProperty "$layouts\Preload" $names[$i] }
+    }
+    Remove-ItemProperty "$layouts\Substitutes" '0000042a'
+    Remove-ItemProperty $HiddenLayoutsKey '0000042a' -ErrorAction SilentlyContinue
+    if (-not (Test-SignedInUser)) { return }
+    Add-Type -Namespace NgoSen -Name Leftover -MemberDefinition '[DllImport("user32.dll")] public static extern bool UnloadKeyboardLayout(IntPtr layout);' -ErrorAction SilentlyContinue
+    [void][NgoSen.Leftover]::UnloadKeyboardLayout([IntPtr]0x0409042A)
+}
+
 # The user picked the style of UniKey in the settings window: the keyboard
 # sits under an English language, the taskbar keeps showing English, and
 # Windows' Ctrl+Shift between the keyboards of one language switches the two.
@@ -506,7 +545,7 @@ function Test-EnglishStyle {
 
 function Add-TipToUser {
     # An install leaves that style as the user set it up.
-    if (Test-EnglishStyle) { return }
+    if (Test-EnglishStyle) { Remove-LeftoverLayout; Hide-DummyLayout; return }
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
     $list = Get-WinUserLanguageList
@@ -607,6 +646,7 @@ function Remove-TipFromUser {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
     if ($changed) { Set-WinUserLanguageList $list -Force }
+    Remove-LeftoverLayout
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
     if (Test-OurTip (Get-DefaultInputMethod)) {
