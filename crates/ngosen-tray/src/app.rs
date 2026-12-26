@@ -1061,10 +1061,11 @@ impl App {
     }
 
     /// Whether a field with this report and layout is on Ngo Sen, whatever the mode. Under English
-    /// the layout does not tell: an app that has not reported yet is on the session's keyboard.
+    /// the layout does not tell: an app that has not reported yet is on the session's keyboard, unless
+    /// Windows keeps one for each window.
     fn on_ours(&self, report: Option<state::Report>, hkl: u32) -> bool {
         if self.home != state::LANG_VI && report.is_none() {
-            return !self.removed && (hkl & 0xFFFF) as u16 == self.home && self.ours;
+            return !self.removed && (hkl & 0xFFFF) as u16 == self.home && self.ours && sys::one_keyboard_for_all();
         }
         types_ngosen(report, hkl, !self.removed, self.home)
     }
@@ -1453,7 +1454,7 @@ impl App {
         if pid == std::process::id() {
             return;
         }
-        let was_on = self.threads.latest(tid, pid).map_or(self.ours, |r| r.on);
+        let was_on = self.threads.latest(tid, pid).map_or_else(|| self.ours || !sys::one_keyboard_for_all(), |r| r.on);
         self.threads.set(tid, pid, on);
         // When it was sent: starting the settings window can hold this program
         // up for longer than an app takes to go back.
