@@ -89,9 +89,7 @@ Linux; `ui/` places, draws and answers for it.
     tray tip names the charset, as on Linux.
   - Below the groups, under "Khác", what would be a group of one: Chữ của tôi (EnableDictionary, off as on Linux) with
     "Xem và thêm chữ", "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and
-    address bars), "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey
-    users expect; not a saved setting, it changes Windows' language list aside; here and not on Gõ chữ so that page
-    fits the default window) and the taskbar icon.
+    address bars) and the taskbar icon.
 - Chữ của tôi: a box to add one word (letters only; Enter adds, Escape clears) and the added words with Xoá. The words,
   DictionaryWords, are a REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a
   newer built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
@@ -239,7 +237,7 @@ kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back b
 
 "Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
 with everything else. One exception: with the keyboard listed under English
-("Kiểu cũ"), Windows shows ENG for both, so the icon stays. A notice then comes
+("Kiểu UniKey"), Windows shows ENG for both, so the icon stays. A notice then comes
 from an icon of its own, taken away after 30 seconds or the click.
 
 "Báo khi đổi Anh / Việt" (SwitchNotice, bottom right by default) names the corner where the tray program
