@@ -20,6 +20,9 @@ const HOLD_MS: u64 = 3000;
 /// From the app's read to the keys: it still has to insert the text.
 const INSERT_MS: u64 = 40;
 
+/// How long held keys sent on may take to come through.
+const ARRIVE_MS: u64 = 300;
+
 struct Paste {
     started: u64,
     timer: usize,
@@ -37,9 +40,10 @@ impl Paste {
     }
 }
 
+/// A key the user typed during the paste. It is sent on with no scan code,
+/// which tells it from the keys typed since.
 struct HeldKey {
     vk: u16,
-    scan: u16,
     extended: bool,
     shift: bool,
 }
@@ -51,6 +55,11 @@ thread_local! {
     static READ: Cell<Option<u64>> = const { Cell::new(None) };
     static HOLDING: Cell<bool> = const { Cell::new(false) };
     static HELD: RefCell<Vec<HeldKey>> = const { RefCell::new(Vec::new()) };
+    /// Held keys sent on: how many, when, and how many came through.
+    static SENT: Cell<(usize, u64)> = const { Cell::new((0, 0)) };
+    static ARRIVED: Cell<usize> = const { Cell::new(0) };
+    /// The app asks about a key before it hands it over.
+    static ASKS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Erases `erase` characters before the caret and pastes `text` there. False,
@@ -88,6 +97,9 @@ pub fn start(erase: usize, text: &str) -> bool {
     }
     let (foreground, focus) = unsafe { (GetForegroundWindow(), GetFocus()) };
     HELD.take();
+    SENT.set((0, 0));
+    ARRIVED.set(0);
+    ASKS.set(false);
     HOLDING.set(true);
     let sent = send(&paste_keys(erase));
     config::log(&format!("paste macro: {} units, {} formats kept, keys sent: {sent}", text.encode_utf16().count(), saved.len()));
@@ -141,7 +153,6 @@ pub fn holding() -> bool {
 pub fn hold(vk: usize, lparam: LPARAM) {
     let key = HeldKey {
         vk: vk as u16,
-        scan: (lparam.0 >> 16 & 0xFF) as u16,
         extended: lparam.0 >> 24 & 1 == 1,
         // As it was for this key, which an app busy pasting may take late.
         shift: unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0,
@@ -149,13 +160,42 @@ pub fn hold(vk: usize, lparam: LPARAM) {
     HELD.with_borrow_mut(|held| held.push(key));
 }
 
-fn release_keys(paste: &Paste) {
-    if !HOLDING.replace(false) {
+/// A key without a scan code came while keys are held. Whether it is one of
+/// the user's, sent on; else it is the paste's own.
+pub fn came_back(asks: bool) -> bool {
+    if SENT.get().0 == 0 {
+        return false;
+    }
+    if asks {
+        ASKS.set(true);
+    }
+    if asks || !ASKS.get() {
+        ARRIVED.set(ARRIVED.get() + 1);
+    }
+    true
+}
+
+/// Sends the held keys on. Keys typed meanwhile are held too, until these
+/// came through: one already on its way would overtake them. `last`: no
+/// more waiting.
+fn release_keys(paste: &Paste, last: bool) {
+    if !HOLDING.get() {
+        return;
+    }
+    let (sent, at) = SENT.get();
+    if !last && ARRIVED.get() < sent && now().saturating_sub(at) < ARRIVE_MS {
         return;
     }
     let held = HELD.take();
+    if held.is_empty() || last {
+        HOLDING.set(false);
+    }
+    if held.is_empty() {
+        return;
+    }
     if !paste.has_focus() {
         config::log("paste macro: another field has the focus, held keys dropped");
+        HOLDING.set(false);
         return;
     }
     let shifted = shift_down();
@@ -170,9 +210,11 @@ fn release_keys(paste: &Paste) {
     for key in &held {
         shift(&mut keys, key.shift);
         let flags = if key.extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
-        keys.extend([input(key.vk, key.scan, flags), input(key.vk, key.scan, flags | KEYEVENTF_KEYUP)]);
+        keys.extend([input(key.vk, 0, flags), input(key.vk, 0, flags | KEYEVENTF_KEYUP)]);
     }
     shift(&mut keys, shifted);
+    ARRIVED.set(0);
+    SENT.set((held.len(), now()));
     let sent = send(&keys);
     config::log(&format!("paste macro: {} held keys sent: {sent}", held.len()));
 }
@@ -251,7 +293,7 @@ fn advance(paste: &mut Paste) -> bool {
     }
     let Some(read) = paste.read else {
         if t.saturating_sub(paste.started) > HOLD_MS {
-            release_keys(paste);
+            release_keys(paste, false);
         }
         // Never read, the text stays: the user's copy put back now could
         // still be what a late paste sends.
@@ -263,7 +305,7 @@ fn advance(paste: &mut Paste) -> bool {
     };
     let since = t.saturating_sub(read);
     if since >= INSERT_MS {
-        release_keys(paste);
+        release_keys(paste, false);
     }
     since >= PASTE_MS && (give_back(paste) || since > PASTE_MS + GIVE_BACK_MS)
 }
@@ -286,7 +328,7 @@ fn give_back(paste: &Paste) -> bool {
 
 fn end(paste: &Paste) {
     let _ = unsafe { KillTimer(None, paste.timer) };
-    release_keys(paste);
+    release_keys(paste, true);
     end_owner();
     TEXT.take();
     RUNNING.store(0, Ordering::Release);

@@ -5473,13 +5473,15 @@ impl TextService_Impl {
     }
 
     /// A key while a macro's text is pasted: ours goes to the app, the user's
-    /// waits to go behind the text. None when no paste is under way.
+    /// waits to go behind the text. None when no paste is under way, and for
+    /// one of the user's that waited and is now typed.
     fn key_in_paste(&self, vk: usize, lparam: LPARAM, down: bool) -> Option<bool> {
         if !crate::convert_key::paste::holding() {
             return None;
         }
         if imm::no_scan_code(lparam) {
-            return Some(false);
+            let typed = !is_toggle_or_shift(vk) && !modifier_down() && crate::convert_key::paste::came_back(!down);
+            return if typed { None } else { Some(false) };
         }
         if is_toggle_or_shift(vk) || modifier_down() {
             self.tap_down(vk);
