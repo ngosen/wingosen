@@ -7099,6 +7099,8 @@ impl TextService_Impl {
         };
         let set = value.is_some_and(|v| i32::try_from(&v) == Ok(1));
         let english = set && crate::tray::under_english();
+        // Also when nothing changes here: the thread's service before this one may have left it.
+        crate::langbar::set_english(english);
         if english == std::mem::replace(&mut self.inner.borrow_mut().english, english) {
             return;
         }
@@ -7114,7 +7116,6 @@ impl TextService_Impl {
         inner.capital.forget();
         drop(inner);
         self.preserve_convert_key();
-        crate::langbar::set_english(english);
         let button = self.inner.borrow().button.clone();
         if let Some(button) = button {
             button.redraw_icon();
