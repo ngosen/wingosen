@@ -278,8 +278,8 @@ struct App {
     on_before_plain: bool,
     /// Ngo Sen's state as last read, also when the icon could not show it.
     on: bool,
-    /// `on` changed and is still to be read once more.
-    settling: bool,
+    /// `on` when it was last read once more; None before that.
+    stood: Option<bool>,
     lock: Lock,
     clicks: Clicks<Before>,
     /// What to put back once the settings window is in front, and since when.
@@ -445,7 +445,7 @@ pub fn main() {
             tried: false,
             on_before_plain: false,
             on: false,
-            settling: true,
+            stood: None,
             clicks: Clicks::default(),
             back: None,
             exiting: None,
@@ -805,7 +805,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 TIMER_SETTLED => {
                     with(|app| {
                         app.show(false);
-                        app.settling = false;
+                        app.stood = Some(app.on);
                         let _ = unsafe { KillTimer(Some(hwnd), TIMER_SETTLED) };
                     });
                 }
@@ -1259,7 +1259,6 @@ impl App {
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
-        self.settling |= on != self.on;
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
             // What comes after is another switch.
@@ -1297,8 +1296,12 @@ impl App {
 
     /// Starts the wait over with each read, until the state has stood.
     fn read_again(&self) {
-        if self.settling {
-            unsafe { SetTimer(Some(self.hwnd), TIMER_SETTLED, SETTLE_MS, None) };
+        unsafe {
+            if self.stood != Some(self.on) {
+                SetTimer(Some(self.hwnd), TIMER_SETTLED, SETTLE_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SETTLED);
+            }
         }
     }
 
@@ -1557,7 +1560,7 @@ impl App {
         self.back = None;
         self.sign_in = Default::default();
         self.lock.lock(on);
-        self.settling = true;
+        self.stood = None;
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FIX);
@@ -2159,7 +2162,6 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
             app.given = Some((Instant::now(), None));
         }
         app.tried = true;
-        app.settling |= app.on != vietnamese;
         app.on = vietnamese;
         app.set_icon(vietnamese);
         app.read_again();
