@@ -5480,7 +5480,7 @@ impl TextService_Impl {
             return None;
         }
         if imm::no_scan_code(lparam) {
-            let typed = !is_toggle_or_shift(vk) && !modifier_down() && crate::convert_key::paste::came_back(!down);
+            let typed = !is_toggle_or_shift(vk) && !modifier_down() && crate::convert_key::paste::came_back(vk);
             return if typed { None } else { Some(false) };
         }
         if is_toggle_or_shift(vk) || modifier_down() {
@@ -5489,6 +5489,8 @@ impl TextService_Impl {
         }
         if down {
             crate::convert_key::paste::hold(vk, lparam);
+        } else {
+            crate::convert_key::paste::claim();
         }
         Some(true)
     }
@@ -6985,8 +6987,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
+            if imm::no_scan_code(l) {
+                crate::convert_key::paste::came_up(w.0);
+            }
             if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
@@ -6995,8 +7000,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
+            if imm::no_scan_code(l) {
+                crate::convert_key::paste::came_up(w.0);
+            }
             if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }

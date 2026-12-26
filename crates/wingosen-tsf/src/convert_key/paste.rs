@@ -12,6 +12,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, KEYEVENTF_EXTENDEDKEY, VK_BACK};
 use windows::Win32::UI::WindowsAndMessaging::{WM_RENDERALLFORMATS, WM_RENDERFORMAT};
 use windows_core::PWSTR;
+use wingosen_typing::ComingBack;
 
 /// How long the app may take to read the text.
 const READ_MS: u64 = 8000;
@@ -20,8 +21,11 @@ const HOLD_MS: u64 = 3000;
 /// From the app's read to the keys: it still has to insert the text.
 const INSERT_MS: u64 = 40;
 
-/// How long held keys sent on may take to come through.
-const ARRIVE_MS: u64 = 300;
+/// Held keys sent on and not seen by then are taken as arrived: an app may
+/// keep them from input methods. Long, as an app may be busy.
+const ARRIVE_MS: u64 = 1000;
+/// From the app asking about a key to handing it over.
+const HAND_OVER_MS: u64 = 300;
 
 struct Paste {
     started: u64,
@@ -57,11 +61,12 @@ thread_local! {
     static READ: Cell<Option<u64>> = const { Cell::new(None) };
     static HOLDING: Cell<bool> = const { Cell::new(false) };
     static HELD: RefCell<Vec<HeldKey>> = const { RefCell::new(Vec::new()) };
-    /// Held keys sent on: how many, when, and how many came through.
-    static SENT: Cell<(usize, u64)> = const { Cell::new((0, 0)) };
-    static ARRIVED: Cell<usize> = const { Cell::new(0) };
-    /// The app asks about a key before it hands it over.
-    static ASKS: Cell<bool> = const { Cell::new(false) };
+    /// Held keys sent on, and when the last of them were.
+    static SENT: RefCell<ComingBack> = RefCell::new(ComingBack::default());
+    static SENT_AT: Cell<u64> = const { Cell::new(0) };
+    /// When the app was told that a key of the user's will be taken: it does
+    /// not type that key any more, so it has to be held.
+    static CLAIMED: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// Erases `erase` characters before the caret and pastes `text` there. False,
@@ -99,9 +104,8 @@ pub fn start(erase: usize, text: &str) -> bool {
     }
     let (foreground, focus) = unsafe { (GetForegroundWindow(), GetFocus()) };
     HELD.take();
-    SENT.set((0, 0));
-    ARRIVED.set(0);
-    ASKS.set(false);
+    SENT.take();
+    CLAIMED.set(None);
     HOLDING.set(true);
     let sent = send(&paste_keys(erase));
     config::log(&format!("paste macro: {} units, {} formats kept, keys sent: {sent}", text.encode_utf16().count(), saved.len()));
@@ -160,21 +164,28 @@ pub fn hold(vk: usize, lparam: LPARAM) {
         shift: unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0,
     };
     HELD.with_borrow_mut(|held| held.push(key));
+    CLAIMED.set(None);
+}
+
+/// The app asked about a key that `hold` will keep.
+pub fn claim() {
+    CLAIMED.set(Some(now()));
 }
 
 /// A key without a scan code came while keys are held. Whether it is one of
 /// the user's, sent on; else it is the paste's own.
-pub fn came_back(asks: bool) -> bool {
-    if SENT.get().0 == 0 {
-        return false;
+pub fn came_back(vk: usize) -> bool {
+    SENT.with_borrow_mut(|sent| {
+        sent.went_down(vk as u16);
+        sent.any()
+    })
+}
+
+/// A key without a scan code was let go.
+pub fn came_up(vk: usize) {
+    if HOLDING.get() {
+        SENT.with_borrow_mut(|sent| sent.came_up(vk as u16));
     }
-    if asks {
-        ASKS.set(true);
-    }
-    if asks || !ASKS.get() {
-        ARRIVED.set(ARRIVED.get() + 1);
-    }
-    true
 }
 
 /// Sends the held keys on. Keys typed meanwhile are held too, until these
@@ -184,9 +195,17 @@ fn release_keys(paste: &Paste, last: bool) {
     if !HOLDING.get() {
         return;
     }
-    let (sent, at) = SENT.get();
-    if !last && ARRIVED.get() < sent && now().saturating_sub(at) < ARRIVE_MS {
-        return;
+    if !last {
+        if CLAIMED.get().is_some_and(|at| now().saturating_sub(at) < HAND_OVER_MS) {
+            return;
+        }
+        if !SENT.with_borrow(ComingBack::all_in) {
+            if now().saturating_sub(SENT_AT.get()) < ARRIVE_MS {
+                return;
+            }
+            config::log("paste macro: held keys not seen again");
+            SENT.with_borrow_mut(ComingBack::give_up);
+        }
     }
     let held = HELD.take();
     if held.is_empty() || last {
@@ -215,8 +234,8 @@ fn release_keys(paste: &Paste, last: bool) {
         keys.extend([input(key.vk, 0, flags), input(key.vk, 0, flags | KEYEVENTF_KEYUP)]);
     }
     shift(&mut keys, shifted);
-    ARRIVED.set(0);
-    SENT.set((held.len(), now()));
+    SENT.with_borrow_mut(|sent| sent.sent(held.iter().map(|key| key.vk)));
+    SENT_AT.set(now());
     let sent = send(&keys);
     config::log(&format!("paste macro: {} held keys sent: {sent}", held.len()));
 }
