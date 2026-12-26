@@ -2305,7 +2305,8 @@ fn exit() {
     if with(|app| profiles::alone(app.home)) == Some(true) {
         // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once, but for
         // one still open since before an update.
-        if with(|app| app.deaf_in(last)) == Some(true) && !switch_keyboard(last, false, None) {
+        let deaf = with(|app| app.deaf_in(last)) == Some(true);
+        if deaf && !switch_keyboard(last, false, None) {
             message(REOPEN_APP, MB_ICONWARNING);
             return;
         }
@@ -2313,6 +2314,11 @@ fn exit() {
         sys::log(&format!("tray: exit with Ngo Sen alone, English told {told:?}"));
         if !matches!(told, Some(Ok(()))) {
             message("Chưa thoát được: không chuyển được sang tiếng Anh. Hãy thử lại.", MB_ICONWARNING);
+            return;
+        }
+        if deaf {
+            // Asked for a real switch of the keyboard: not before that app made it.
+            wait_to_exit(hwnd, last);
             return;
         }
         give_focus(last);
@@ -2324,18 +2330,22 @@ fn exit() {
         give_focus(last);
     }
     if !on || switch_keyboard(last, false, None) {
-        // Not before the app in front types English (TIMER_EXIT).
-        with(|app| {
-            app.exiting = Some((last, Instant::now()));
-            app.off_since = None;
-        });
-        unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
+        wait_to_exit(hwnd, last);
     } else {
         message(
             "Chưa thoát được: không chuyển được sang tiếng Anh.\n\nHãy chuyển sang tiếng Anh bằng Win+Space rồi thoát lại. Nếu chưa có tiếng Anh, thêm trong Cài đặt Windows, mục Thời gian & ngôn ngữ.",
             MB_ICONWARNING,
         );
     }
+}
+
+/// Closes once the app in front types English (TIMER_EXIT).
+fn wait_to_exit(hwnd: HWND, last: HWND) {
+    with(|app| {
+        app.exiting = Some((last, Instant::now()));
+        app.off_since = None;
+    });
+    unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
 }
 
 fn close_for_good(hwnd: HWND) {

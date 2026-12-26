@@ -380,11 +380,12 @@ try {
         # The English keyboards taken off for Ngo Sen alone, back in their languages.
         $kept = @((Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
         foreach ($k in $kept) {
-            $tag, $t = $k.Split('=')
+            $tag, $t, $at = $k.Split('=')
             $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
             # A layout uninstalled since would not be taken.
             if (-not $lang -or -not (Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $t.Split(':')[1]))) { continue }
-            if ($lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t) }
+            # Where it was: the first one is the language's own.
+            if ($lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Insert([Math]::Min([int]$at, $lang.InputMethodTips.Count), $t) }
             $want += $t
         }
         foreach ($lang in @($list)) {
@@ -438,9 +439,10 @@ try {
             }
             $en.InputMethodTips.Add($tip)
             if ($to -eq 'alone') {
-                foreach ($t in @($en.InputMethodTips | Where-Object { $_ -match $plain })) {
+                $all = @($en.InputMethodTips)
+                foreach ($t in @($all | Where-Object { $_ -match $plain })) {
                     [void]$en.InputMethodTips.Remove($t)
-                    $off += $en.LanguageTag + '=' + $t
+                    $off += $en.LanguageTag + '=' + $t + '=' + [Array]::IndexOf($all, $t)
                 }
                 # Before the list changes, or they could be lost.
                 Set-ItemProperty $settings 'RemovedEnglish' ([string[]]$off) -Type MultiString
