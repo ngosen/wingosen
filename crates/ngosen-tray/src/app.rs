@@ -1140,6 +1140,11 @@ impl App {
         let taken = sys::string(TAKEN);
         let key = own_mode::users_key(&windows, taken.as_deref());
         let Some(key) = key.filter(|_| self.home != state::LANG_VI && !self.removed) else {
+            // The settings window just moved it under English and saved the key as taken: `list_changed`
+            // follows.
+            if !self.removed && home_language() != self.home {
+                return;
+            }
             self.give_key_back();
             return;
         };
@@ -1186,6 +1191,11 @@ impl App {
             }
         }
         sys::set_string(TAKEN, "");
+    }
+
+    /// Whether that window's app does not know the UniKey style's mode.
+    fn deaf_in(&self, window: HWND) -> bool {
+        self.keyboard_in(window).is_some_and(|(tid, pid, _)| self.threads.deaf(tid, pid))
     }
 
     fn set_english(&mut self, english: bool) -> windows_core::Result<()> {
@@ -2167,9 +2177,13 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
     };
     // An app that did not reopen since an update does not know the mode.
     let deaf = !vietnamese
-        && with(|app| !profiles::alone(app.home) && app.keyboard_in(last).is_some_and(|(tid, pid, _)| app.threads.deaf(tid, pid))).unwrap_or(false);
+        && with(|app| app.deaf_in(last)).unwrap_or(false);
     if deaf {
-        return switch_keyboard(last, false, None);
+        let done = switch_keyboard(last, false, None);
+        if !done {
+            message(REOPEN_APP, MB_ICONWARNING);
+        }
+        return done;
     }
     give_focus(last);
     let switched = with(|app| {
@@ -2289,7 +2303,12 @@ fn exit() {
         return;
     };
     if with(|app| profiles::alone(app.home)) == Some(true) {
-        // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once.
+        // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once, but for
+        // one still open since before an update.
+        if with(|app| app.deaf_in(last)) == Some(true) && !switch_keyboard(last, false, None) {
+            message(REOPEN_APP, MB_ICONWARNING);
+            return;
+        }
         let told = with(|app| app.set_english(true));
         sys::log(&format!("tray: exit with Ngo Sen alone, English told {told:?}"));
         if !matches!(told, Some(Ok(()))) {
@@ -2564,6 +2583,8 @@ fn save_log() {
     }
     SAVING.set(false);
 }
+
+const REOPEN_APP: &str = "App này mở từ trước khi cập nhật Ngó Sen nên chưa đổi sang tiếng Anh được. Hãy đóng app rồi mở lại.";
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Ngó Sen"), MB_OK | MB_SETFOREGROUND | icon) };

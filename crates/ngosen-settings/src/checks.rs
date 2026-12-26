@@ -382,7 +382,8 @@ try {
         foreach ($k in $kept) {
             $tag, $t = $k.Split('=')
             $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
-            if (-not $lang) { continue }
+            # A layout uninstalled since would not be taken.
+            if (-not $lang -or -not (Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $t.Split(':')[1]))) { continue }
             if ($lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t) }
             $want += $t
         }

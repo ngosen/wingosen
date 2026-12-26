@@ -619,7 +619,7 @@ function Remove-TipFromUser {
     foreach ($e in $english) {
         $tag, $t = $e.Split('=')
         $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
-        if ($lang -and $lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t); $changed = $true }
+        if ($lang -and (Test-InputMethodPresent $t) -and $lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t); $changed = $true }
     }
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
