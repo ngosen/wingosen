@@ -19,7 +19,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use wingosen_typing::hotkey::Hotkey;
-use wingosen_typing::own_mode::{self, NO_KEY};
+use wingosen_typing::own_mode::{self, NO_KEY, SwitchKey};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, HKL, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
     UnregisterHotKey,
@@ -294,6 +294,8 @@ struct App {
     sign_in: state::SignIn,
     /// Whether Ngo Sen was on when Windows asked to end the session.
     ending: Option<bool>,
+    /// The session is ending: the switch key stays with Windows.
+    session_over: bool,
     /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
     given: Option<(Instant, Option<u32>)>,
     /// That switch, with Ngo Sen listed under English: an app may take it back.
@@ -450,6 +452,7 @@ pub fn main() {
             unlocked_at: Instant::now(),
             sign_in: Default::default(),
             ending: None,
+            session_over: false,
             given: None,
             held: Default::default(),
             held_in: HWND::default(),
@@ -575,7 +578,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         MSG_APP_SWITCH_TAP => {
             // Any app may post it: only while asked for.
-            if with(|app| app.keys.is_some()).unwrap_or(false) {
+            if !unsafe { GetPropW(hwnd, ASKS_FOR_TAPS) }.0.is_null() {
                 hotkey_pressed();
             }
             LRESULT(0)
@@ -1061,7 +1064,8 @@ impl App {
     fn keyboard_ours(&mut self) -> windows_core::Result<()> {
         self.asked_ours = Some(Instant::now());
         let done = profiles::activate_ngosen(self.home);
-        self.ours |= done.is_ok();
+        // The Windows style reads it from the app alone.
+        self.ours |= done.is_ok() && self.home != state::LANG_VI;
         done
     }
 
@@ -1092,6 +1096,9 @@ impl App {
     /// In the UniKey style, takes over the key that Windows switches keyboards with, so that it
     /// switches the mode instead.
     fn follow_switch_key(&mut self) {
+        if self.session_over {
+            return;
+        }
         let windows = sys::windows_layout_key();
         let taken = sys::string(TAKEN);
         let key = own_mode::users_key(&windows, taken.as_deref());
@@ -1118,8 +1125,11 @@ impl App {
                 return;
             }
         }
-        if !sys::elevated() {
+        // The input method does not see Alt go down, so it can tell of Ctrl+Shift only.
+        if key == SwitchKey::CtrlShift && !sys::elevated() {
             let _ = unsafe { SetPropW(self.hwnd, ASKS_FOR_TAPS, Some(HANDLE(1 as *mut _))) };
+        } else {
+            let _ = unsafe { RemovePropW(self.hwnd, ASKS_FOR_TAPS) };
         }
     }
 
@@ -1582,6 +1592,7 @@ impl App {
         let on = self.ending.take().unwrap_or_else(|| self.users_state());
         if ends {
             // The next sign-in may come without this program.
+            self.session_over = true;
             self.give_key_back();
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
             sys::log(&format!("tray: session ends, Ngo Sen on {on}"));

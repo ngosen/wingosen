@@ -514,6 +514,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_app_with_an_input_method_from_before_the_mode_is_deaf() {
+        let mut t = Threads::default();
+        t.set(1, 10, true);
+        assert!(t.deaf(1, 10));
+        t.follows(2, 10);
+        assert!(!t.deaf(1, 10), "one of its threads knows the mode");
+        assert!(!t.deaf(3, 30), "nothing known yet");
+        t.set(4, 40, false);
+        assert!(!t.deaf(4, 40), "on another keyboard");
+        t.retain(|tid| tid == 1);
+        assert!(t.deaf(1, 10), "that thread ended");
+    }
+
+    #[test]
     fn a_switch_taken_back_at_once_is_made_again_once() {
         for want in [true, false] {
             let mut h = Held::new(1, want, Some(7), 1000);
