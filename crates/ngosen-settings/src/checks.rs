@@ -370,6 +370,7 @@ try {
     $saveKey = 'HKCU:\Software\NgoSen\WindowsInputMethods'
     $plain = '^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{8}$'
     $kept = @()
+    $want = @()
     $off = @()
     $restored = $false
     $code = 0
@@ -381,7 +382,9 @@ try {
         foreach ($k in $kept) {
             $tag, $t = $k.Split('=')
             $lang = $list | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
-            if ($lang -and $lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t) }
+            if (-not $lang) { continue }
+            if ($lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Add($t) }
+            $want += $t
         }
         foreach ($lang in @($list)) {
             $ours = @($lang.InputMethodTips | Where-Object { $_ -ilike ('*' + $suffix) })
@@ -475,7 +478,9 @@ try {
             $now = Get-WinUserLanguageList
             $there = @($now | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -ieq $tip }).Count -gt 0
             $left = @($now | Where-Object { $_.InputMethodTips -icontains $tip } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
-            if ($there -and ($to -ne 'alone' -or $left.Count -eq 0)) { break }
+            $all = @($now | ForEach-Object { $_.InputMethodTips })
+            $lost = @($want | Where-Object { $all -inotcontains $_ })
+            if ($there -and $(if ($to -eq 'alone') { $left.Count -eq 0 } else { $lost.Count -eq 0 })) { break }
             if ($try -eq 3) { throw 'not kept' }
             Set-WinUserLanguageList $list -Force
         }

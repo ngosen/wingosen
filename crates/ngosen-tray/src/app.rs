@@ -1101,6 +1101,7 @@ impl App {
         // Alone, the input method went on switching while this program was away.
         if starting && profiles::alone(self.home) {
             self.english = mode::english().unwrap_or(self.english);
+            sys::set_dword(ENGLISH, self.english as u32);
         }
         let told = mode::set_english(self.english);
         // At sign-in `signed_in` does it, once the desktop is up.
@@ -1629,7 +1630,9 @@ impl App {
         if ends {
             // The next sign-in may come without this program.
             self.session_over = true;
-            self.give_key_back();
+            if !profiles::alone(self.home) {
+                self.give_key_back();
+            }
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
             sys::log(&format!("tray: session ends, Ngo Sen on {on}"));
         }
