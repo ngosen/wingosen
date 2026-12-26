@@ -1690,7 +1690,7 @@ impl TextService_Impl {
         }
         {
             let inner = self.inner.borrow();
-            if inner.as_keys || (inner.console && !self.console_on()) {
+            if inner.console && !self.console_on() {
                 return None;
             }
         }
@@ -1731,6 +1731,11 @@ impl TextService_Impl {
         {
             return None;
         }
+        let as_keys = self.inner.borrow().as_keys && !composed;
+        // Enter goes to the app at once there, as after a word.
+        if as_keys && end.is_none() && !wingosen_typing::pasted(&text) {
+            return None;
+        }
         // The field shows the letters as Vietnamese typing made them (`â1`
         // for `aa1`); the symbols before the key stay as typed.
         // Begun inside a word, only the plain keys tell the run from it.
@@ -1758,13 +1763,23 @@ impl TextService_Impl {
             let shown = forms.into_iter().find(|f| wingosen_typing::at_word_start(&before, f))?;
             (Plan::WindowSymbol(hwnd.0 as usize), shown)
         } else {
-            if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
+            if self.has_queue(ctx) || (!composed && !as_keys && !self.sync_now(ctx)) {
                 return None;
             }
             let found = Rc::new(Cell::new(None));
             let found2 = found.clone();
             let ctx2 = ctx.clone();
             self.edit(ctx, false, move |ec| {
+                if as_keys {
+                    let units = forms.iter().map(|f| f.encode_utf16().count()).max().unwrap_or(0) + 1;
+                    if let Some(sel) = edit::selection(&ctx2, ec)?
+                        && edit::is_empty(&sel, ec)?
+                    {
+                        let before = edit::text_before(&sel, ec, units)?;
+                        found2.set(wingosen_typing::shown_late(&before, &forms).map(str::to_owned));
+                    }
+                    return Ok(());
+                }
                 for form in forms {
                     if symbol_at_caret(&ctx2, ec, &form)?.is_some() {
                         found2.set(Some(form));
@@ -2096,6 +2111,9 @@ impl TextService_Impl {
         if edit.ctx != ctx_id(ctx) {
             return false;
         }
+        if self.inner.borrow().as_keys {
+            return self.symbol_as_keys(&edit);
+        }
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
         let ctx2 = ctx.clone();
@@ -2124,6 +2142,29 @@ impl TextService_Impl {
             self.symbol_written(end);
         }
         done.get()
+    }
+
+    /// `symbol_write` for `as_keys`: sent straight to the window, as
+    /// `type_as_keys` does.
+    fn symbol_as_keys(&self, edit: &SymbolEdit) -> bool {
+        let (Some(hwnd), Some(_)) = (imm::focus(), edit.end) else { return false };
+        let to = edit.written();
+        imm::send_backspaces(hwnd, edit.key.encode_utf16().count());
+        imm::send_chars(hwnd, &to);
+        config::detail("as keys: symbol macro sent");
+        self.symbol_written(edit.end);
+        // The app may report the text between those keys too.
+        let mut inner = self.inner.borrow_mut();
+        let word = |shown: &str| trailing_word(shown).unwrap_or("").to_owned();
+        let ends = |s: &str| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect::<Vec<_>>();
+        for i in ends(&edit.key).into_iter().rev() {
+            own_set(&mut inner, word(&edit.key[..i]));
+        }
+        for i in ends(&to) {
+            own_set(&mut inner, word(&to[..i]));
+        }
+        inner.own_sent = Some(std::time::Instant::now());
+        true
     }
 
     /// `symbol_write` on a composition route: the open composition ends as
