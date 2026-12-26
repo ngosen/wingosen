@@ -108,7 +108,9 @@ pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) ->
     let clash = |v: &str| key != Key::None && Key::from(v) == key;
     match style {
         Style::Windows => (key.value(), if clash(layout) { "3" } else { layout }),
-        Style::English | Style::Alone => {
+        // Ctrl+Shift is what the input method falls back to: never Windows' key between languages.
+        Style::Alone => (if clash(language) || Key::from(language) == Key::CtrlShift { "3" } else { language }, key.value()),
+        Style::English => {
             let other = if key == Key::CtrlShift { Key::AltShift } else { Key::CtrlShift };
             (if clash(language) { other.value() } else { language }, key.value())
         }
@@ -162,6 +164,10 @@ mod tests {
         assert_eq!(values(Style::English, Key::CtrlShift, "1", "2"), ("1", "2"));
         assert_eq!(values(Style::English, Key::AltShift, "1", "2"), ("2", "1"));
         assert_eq!(values(Style::English, Key::None, "2", "2"), ("2", "3"));
+        // Alone, Ctrl+Shift stays free for the input method whatever the key.
+        assert_eq!(values(Style::Alone, Key::AltShift, "1", "2"), ("3", "1"));
+        assert_eq!(values(Style::Alone, Key::AltShift, "2", "2"), ("3", "1"));
+        assert_eq!(values(Style::Alone, Key::CtrlShift, "1", "2"), ("1", "2"));
         // The grave accent, which Windows offers for some languages, stays where the user put it.
         assert_eq!(values(Style::English, Key::AltShift, "4", "2"), ("4", "1"));
         assert_eq!(values(Style::Windows, Key::CtrlShift, "1", "4"), ("2", "4"));

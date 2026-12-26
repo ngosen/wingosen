@@ -139,7 +139,7 @@ pub fn tapped() -> wingosen_typing::own_mode::Tapped {
         elevated: crate::config::elevated(),
         sandboxed: crate::langbar::sandboxed(),
         taken: crate::config::ctrl_shift_taken(),
-        alone: !tray && alone().unwrap_or(false),
+        alone: !tray && !crate::config::windows_has_ctrl_shift() && alone().unwrap_or(false),
     }
 }
 

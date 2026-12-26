@@ -41,6 +41,10 @@ pub enum Transitory {
 }
 
 fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
+    string_at(w!("Software\\NgoSen"), *name)
+}
+
+fn string_at(key: windows_core::PCWSTR, name: windows_core::PCWSTR) -> Option<String> {
     // Room for lists of executable names; a value that does not fit fails
     // the whole read (ERROR_MORE_DATA).
     let mut buf = [0u16; 1024];
@@ -48,8 +52,8 @@ fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\NgoSen"),
-            *name,
+            key,
+            name,
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr().cast()),
@@ -701,6 +705,13 @@ pub fn tray_letters() -> bool {
 /// Whether ngosen-tray turned Windows' Ctrl+Shift off, to switch itself.
 pub fn ctrl_shift_taken() -> bool {
     string_value(&w!("SwitchTapTaken")).as_deref() == Some(wingosen_typing::own_mode::CTRL_SHIFT_TAKEN)
+}
+
+/// Whether Windows switches between languages with Ctrl+Shift.
+pub fn windows_has_ctrl_shift() -> bool {
+    let key = w!("Keyboard Layout\\Toggle");
+    let value = string_at(key, w!("Language Hotkey")).or_else(|| string_at(key, w!("Hotkey")));
+    value.as_deref() == Some("2")
 }
 
 /// TrayIcon=hidden: neither the background program's icon nor the V button.

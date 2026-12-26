@@ -426,6 +426,12 @@ try {
                 $added = $true
             }
             $tip = $id + $suffix
+            if ($to -eq 'en' -and @($en.InputMethodTips | Where-Object { $_ -match $plain }).Count -eq 0) {
+                # Another input method kept this language from getting one above.
+                $own = '0000' + $id
+                if (-not (Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $own))) { $own = '00000409' }
+                $en.InputMethodTips.Add($id + ':' + $own)
+            }
             $en.InputMethodTips.Add($tip)
             if ($to -eq 'alone') {
                 foreach ($t in @($en.InputMethodTips | Where-Object { $_ -match $plain })) {
@@ -474,7 +480,6 @@ try {
             Set-WinUserLanguageList $list -Force
         }
         $added = $false
-        if ($to -ne 'alone') { Remove-ItemProperty $settings 'RemovedEnglish' -ErrorAction SilentlyContinue }
         if ($to -ne 'vi') {
             # The US layout Ngo Sen typed on stays behind as the entry Vietnamese - US: as
             # Remove-LeftoverLayout and Hide-DummyLayout in installer/common.ps1.
@@ -508,7 +513,18 @@ try {
         # Back in the list now: the uninstaller has nothing left to restore.
         if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
-        $gone = ($to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip) -or ($off -ilike ('*=' + $default)).Count -gt 0
+        $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
+        $before = [string](Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedEnglishDefault
+        if ($to -eq 'alone') {
+            if ($default -and ($off -ilike ('*=' + $default)).Count -gt 0) {
+                Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
+                $gone = $true
+            }
+        } elseif ($before -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $before) {
+            # The default from before Ngo Sen was alone, unless the user picked one since.
+            Set-WinDefaultInputMethodOverride -InputTip $before
+            $default = ''
+        }
         if ($gone -or ($default -ilike ('*' + $suffix) -and $default -ine $tip)) { Set-WinDefaultInputMethodOverride -InputTip $tip }
     }
     $toggle = 'HKCU:\Keyboard Layout\Toggle'
@@ -534,12 +550,14 @@ try {
     # The installer leaves the keys alone from now on.
     if (-not (Test-Path 'HKCU:\Software\NgoSen')) { New-Item 'HKCU:\Software\NgoSen' -Force | Out-Null }
     Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchKeyChosen' 1 -Type DWord
+    # Last: a failure above puts the old list back, which still needs these.
+    if ($to -ne 'keep' -and $to -ne 'alone') { Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
     exit $code
 } catch {
     try { if ($was) { Set-WinUserLanguageList $was -Force } } catch {}
     # English that did not get into the list is not ours to remove later.
     if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
-    if ($off.Count -gt 0 -and $kept.Count -eq 0) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'RemovedEnglish' -ErrorAction SilentlyContinue }
+    if ($off.Count -gt 0 -and $kept.Count -eq 0) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
     exit 1
 }";
 

@@ -1098,6 +1098,10 @@ impl App {
             return;
         }
         self.english = sys::dword(ENGLISH) == Some(1);
+        // Alone, the input method went on switching while this program was away.
+        if starting && profiles::alone(self.home) {
+            self.english = mode::english().unwrap_or(self.english);
+        }
         let told = mode::set_english(self.english);
         // At sign-in `signed_in` does it, once the desktop is up.
         let signing_in = starting && std::env::args().nth(1).as_deref() == Some(SIGN_IN);
@@ -2283,6 +2287,10 @@ fn exit() {
         // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once.
         let told = with(|app| app.set_english(true));
         sys::log(&format!("tray: exit with Ngo Sen alone, English told {told:?}"));
+        if !matches!(told, Some(Ok(()))) {
+            message("Chưa thoát được: không chuyển được sang tiếng Anh. Hãy thử lại.", MB_ICONWARNING);
+            return;
+        }
         give_focus(last);
         close_for_good(hwnd);
         return;
