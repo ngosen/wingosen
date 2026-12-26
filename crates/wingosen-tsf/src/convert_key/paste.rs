@@ -20,6 +20,9 @@ const READ_MS: u64 = 8000;
 const HOLD_MS: u64 = 3000;
 /// From the app's read to the keys: it still has to insert the text.
 const INSERT_MS: u64 = 40;
+/// The same in a chat app that takes changes as keys. Zalo loses or moves
+/// what is typed 50 ms after a paste makes its box grow; 150 ms was enough.
+const CHAT_INSERT_MS: u64 = 200;
 
 /// Held keys sent on and not seen by then are taken as arrived: an app may
 /// keep them from input methods. Long, as an app may be busy.
@@ -34,6 +37,9 @@ struct Paste {
     foreground: HWND,
     focus: HWND,
     saved: Formats,
+    /// In a chat app that takes changes as keys, the held keys go one at a
+    /// time: sent together, Telegram moves a space behind the letters.
+    chat: bool,
     /// When the app read the text.
     read: Option<u64>,
     /// The clipboard is settled; only held keys may still be on their way.
@@ -109,7 +115,7 @@ pub fn start(erase: usize, text: &str) -> bool {
     HOLDING.set(true);
     let sent = send(&paste_keys(erase));
     config::log(&format!("paste macro: {} units, {} formats kept, keys sent: {sent}", text.encode_utf16().count(), saved.len()));
-    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, read: None, settled: false }));
+    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, chat: config::listed_as_keys(), read: None, settled: false }));
     true
 }
 
@@ -207,7 +213,10 @@ fn release_keys(paste: &Paste, last: bool) {
             SENT.with_borrow_mut(ComingBack::give_up);
         }
     }
-    let held = HELD.take();
+    let mut held = HELD.take();
+    if paste.chat && !last && held.len() > 1 {
+        HELD.set(held.split_off(1));
+    }
     if held.is_empty() || last {
         HOLDING.set(false);
     }
@@ -216,6 +225,7 @@ fn release_keys(paste: &Paste, last: bool) {
     }
     if !paste.has_focus() {
         config::log("paste macro: another field has the focus, held keys dropped");
+        HELD.take();
         HOLDING.set(false);
         return;
     }
@@ -330,7 +340,8 @@ fn advance(paste: &mut Paste) -> bool {
         return over;
     };
     let since = t.saturating_sub(read);
-    if since >= INSERT_MS {
+    let insert = if paste.chat { CHAT_INSERT_MS } else { INSERT_MS };
+    if since >= insert {
         release_keys(paste, false);
     }
     since >= PASTE_MS && (give_back(paste) || since > PASTE_MS + GIVE_BACK_MS)
