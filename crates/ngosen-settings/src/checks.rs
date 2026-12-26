@@ -22,6 +22,7 @@ use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessI
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETLANGTOGGLE, SystemParametersInfoW};
 use wingosen_typing::hotkey::Hotkey;
+use wingosen_typing::own_mode;
 
 // Same as $Clsid and $ProfileId in installer/common.ps1.
 const CLSID: GUID = GUID::from_u128(0xfef335c1_45c7_4881_bd3f_eff4de739b68);
@@ -96,10 +97,15 @@ fn listed_language() -> Option<u16> {
 }
 
 /// The two keys of Windows in effect, between languages and between keyboards of one, as
-/// Get-EffectiveHotkey in installer/common.ps1 reads them.
+/// Get-EffectiveHotkey in installer/common.ps1 reads them. The second one is off in Windows while the
+/// tray program switches with it.
 fn toggles() -> (String, String) {
     let get = |name| user_value(TOGGLE, name).and_then(|v| v.as_text());
-    (get("Language Hotkey").or_else(|| get("Hotkey")).unwrap_or("1".into()), get("Layout Hotkey").unwrap_or("2".into()))
+    // Before SwitchTapTaken, which the tray program writes first.
+    let layout = get("Layout Hotkey").unwrap_or("2".into());
+    let taken = user_value(NGOSEN, "SwitchTapTaken").and_then(|v| v.as_text());
+    let layout = own_mode::users_key(&layout, taken.as_deref()).map_or(layout, |k| k.windows().into());
+    (get("Language Hotkey").or_else(|| get("Hotkey")).unwrap_or("1".into()), layout)
 }
 
 /// Where the keyboard is listed and the key that switches, for the first page.
@@ -432,12 +438,16 @@ try {
     $savedKey = 'HKCU:\Software\NgoSen\WindowsHotkeys'
     if (-not (Test-Path $savedKey)) { New-Item $savedKey -Force | Out-Null }
     $saved = Get-ItemProperty $savedKey
+    # The key the tray program holds is the user's; it takes the new one next.
+    $taken = [string](Get-ItemProperty 'HKCU:\Software\NgoSen' -Name 'SwitchTapTaken' -ErrorAction SilentlyContinue).SwitchTapTaken
     foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') {
         if ($saved.PSObject.Properties[$name]) { continue }
         $old = (Get-ItemProperty $toggle -Name $name -ErrorAction SilentlyContinue).$name
+        if ($name -eq 'Layout Hotkey' -and $old -eq '3' -and $taken) { $old = @{ 'alt-shift' = '1'; 'ctrl-shift' = '2' }[$taken] }
         if ($null -eq $old) { $old = '' }
         Set-ItemProperty $savedKey $name ([string]$old) -Type String
     }
+    Remove-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchTapTaken' -ErrorAction SilentlyContinue
     Set-ItemProperty $toggle 'Language Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Layout Hotkey' '{layout}' -Type String

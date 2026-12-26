@@ -802,10 +802,29 @@ function Get-HotkeyValue([string]$name) {
     return $null
 }
 
+# In the UniKey style the tray program turns Layout Hotkey off while it runs and
+# switches with that key itself (own_mode.rs). Its value, or nothing.
+function Get-TakenHotkey {
+    $taken = (Get-ItemProperty $SettingsKey -Name 'SwitchTapTaken' -ErrorAction SilentlyContinue).SwitchTapTaken
+    switch ($taken) { 'alt-shift' { '1' } 'ctrl-shift' { '2' } }
+}
+
+# Gives Windows its key back when the tray program was stopped before it could.
+function Restore-TakenHotkey {
+    $taken = Get-TakenHotkey
+    if ($taken -and (Get-HotkeyValue 'Layout Hotkey') -eq '3') {
+        Set-ItemProperty $ToggleKey 'Layout Hotkey' $taken -Type String
+        Update-WindowsHotkeys
+    }
+    Remove-ItemProperty $SettingsKey 'SwitchTapTaken' -ErrorAction SilentlyContinue
+}
+
 # What a hotkey does when it is unset: Layout Hotkey defaults to Ctrl+Shift;
 # Language Hotkey falls back to the older Hotkey value, then Left Alt+Shift.
 function Get-EffectiveHotkey([string]$name) {
     $value = Get-HotkeyValue $name
+    $taken = if ($name -eq 'Layout Hotkey' -and $value -eq '3') { Get-TakenHotkey }
+    if ($taken) { return $taken }
     if ($null -ne $value) { return $value }
     switch ($name) {
         'Layout Hotkey' { return '2' }
@@ -886,6 +905,7 @@ function Get-SwitchKeys {
 }
 
 function Restore-WindowsCtrlShift {
+    Restore-TakenHotkey
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
     $current = [bool]$saved.PSObject.Properties['Written']
@@ -1487,7 +1507,7 @@ function Start-Tray {
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn', 'OwnModeEnglish') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath
