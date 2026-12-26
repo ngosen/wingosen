@@ -253,12 +253,15 @@ pub fn listed_console() -> bool {
     list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
 }
 
-/// Apps listed in SentKeysProcs (default acad.exe acadlt.exe) show neither
+/// Apps listed in SentKeysProcs (default AutoCAD and UltraViewer) show neither
 /// their text nor a composition: AutoCAD crashed on one in its command line
 /// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
 /// The word is kept from the keys, as in a console, and rewritten with
 /// Backspaces and characters queued with SendInput.
-const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe";
+/// UltraViewer's remote window takes no composition either: Windows showed
+/// one in a box of its own, and the text reached the other machine at Enter.
+/// It passes queued keys on.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe";
 
 pub fn listed_sent_keys() -> bool {
     listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
