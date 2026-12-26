@@ -1487,7 +1487,8 @@ impl Word {
     /// expected. Nothing is written for it. Anything else (a digit) ends the
     /// sentence.
     pub fn app_typed_end(&mut self, end: char) {
-        if self.reopened && self.is_word_end(end) && !self.end_changes(end) {
+        // A macro's text may still change in the engine, though not in the field.
+        if self.reopened && !self.rebuilt && self.is_word_end(end) && !self.end_changes(end) {
             let shown = self.shown.clone();
             self.type_key(end, &shown);
             self.app_ended = true;

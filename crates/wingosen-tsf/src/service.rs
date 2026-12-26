@@ -4347,6 +4347,7 @@ impl TextService_Impl {
             // in: it goes in as typed, rewriting nothing.
             Queued::Text(c) | Queued::Letter(c) if off => (0, c.to_string()),
             Queued::Back if empty => {
+                self.inner.borrow_mut().word.backspace();
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
@@ -5141,7 +5142,9 @@ impl TextService_Impl {
                             inner.word.moved();
                         }
                     }
-                    let letter_after = edit::char_after(&sel, ec)?.filter(|c| is_word_char(*c));
+                    let after = edit::char_after(&sel, ec);
+                    let after_known = after.is_ok();
+                    let letter_after = after.ok().flatten().filter(|c| is_word_char(*c));
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
                     let mode = this.inner.borrow().mode;
@@ -5149,7 +5152,7 @@ impl TextService_Impl {
                     let seed = match mode {
                         // Just rewritten by us: the app may not report it yet.
                         EditMode::Composition if next.is_some() => next,
-                        EditMode::Composition if !after_commit => word_to_recompose(ec, &sel, letter_after, &this.inner.borrow())?,
+                        EditMode::Composition if !after_commit && after_known => word_to_recompose(ec, &sel, letter_after, &this.inner.borrow())?,
                         _ => None,
                     };
                     // A word read from the text (not one we just wrote, which
