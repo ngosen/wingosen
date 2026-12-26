@@ -940,12 +940,33 @@ fn render() {
     if let Some(h) = reader {
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     }
+    // A clipboard watcher in front of the app would hide the app's own read:
+    // with nothing given, the promise stands for the next reader.
+    let mut front = 0u32;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
+    if reader.is_some() && pid != std::process::id() && pid != front {
+        config::log(&format!("paste macro: read by {} refused", exe_of(pid)));
+        return;
+    }
     let done = PASTE_TEXT.with_borrow(|t| set(CF_UNICODETEXT, t));
     let whose = if reader.is_none() { "unknown" } else if pid == std::process::id() { "this app" } else { "another app" };
     config::log(&format!("paste macro: read by {whose}, written {done}"));
     if whose != "another app" {
         RENDERED.set(Some(now()));
     }
+}
+
+fn exe_of(pid: u32) -> String {
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return "unknown".into() };
+    let mut name = [0u16; 512];
+    let mut len = name.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(name.as_mut_ptr()), &mut len) };
+    let _ = unsafe { windows::Win32::Foundation::CloseHandle(h) };
+    let path = String::from_utf16_lossy(&name[..if ok.is_ok() { len as usize } else { 0 }]);
+    path.rsplit('\\').next().unwrap_or_default().to_string()
 }
 
 /// Erases `backspaces` characters and pastes `text`. False, with nothing
