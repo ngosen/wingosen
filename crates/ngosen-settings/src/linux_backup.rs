@@ -432,7 +432,10 @@ mod tests {
         let old = config(
             "\"GuessDiacritics\":\"False\",\"CapitalizeStartOfText\":\"True\",\"AutoCapitalizeAfterPunctuation\":\"False\"",
         );
-        assert_eq!((setting(&old, "FixTypos"), setting(&old, "GuessDiacritics")), (Some(Some("0")), Some(None)));
+        assert_eq!(
+            (setting(&old, "FixTypos"), setting(&old, "GuessDiacritics")),
+            (Some(Some("0")), Some(None))
+        );
         assert_eq!(
             setting(&config("\"GuessDiacritics\":\"True\",\"FixTypos\":\"False\""), "GuessDiacritics"),
             Some(Some("1"))
