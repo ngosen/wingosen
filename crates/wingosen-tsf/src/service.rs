@@ -358,6 +358,9 @@ struct Inner {
     /// What follows the caret where suggestions are shown as text, see
     /// `config::suggests_after_caret`; None elsewhere.
     after_caret: Option<wingosen_typing::AfterCaret>,
+    /// The same for Firefox, which shows a suggestion a moment before it
+    /// selects it.
+    firefox_rest: wingosen_typing::AfterCaret,
     /// Contexts (by object address) that refused an in-place edit; they use a
     /// composition from then on.
     no_in_place: HashSet<usize>,
@@ -628,6 +631,7 @@ impl TextService {
                 logging: false,
                 ignore_after_caret: false,
                 after_caret: None,
+                firefox_rest: Default::default(),
                 no_in_place: HashSet::new(),
                 watch_letter: None,
                 vanished: None,
@@ -4566,8 +4570,10 @@ impl TextService_Impl {
         let eaten2 = eaten.clone();
         let dropped = Rc::new(Cell::new(false));
         let dropped2 = dropped.clone();
+        let firefox = imm::focus().is_some_and(imm::is_mozilla);
+        let firefox_bar = firefox && self.field_has_scope(ctx, &URL_SCOPE) == Some(true);
         let granted = self.request(ctx, sync_flags(true), move |ec| {
-            let Some(sel) = edit::selection(&ctx2, ec)? else {
+            let Some(mut sel) = edit::selection(&ctx2, ec)? else {
                 config::log("in-place: no selection");
                 this.refuse_in_place(&ctx2);
                 return Ok(());
@@ -4589,8 +4595,12 @@ impl TextService_Impl {
             // A selection running to the end of the text is an inline
             // suggestion (address bars). Firefox fills it in again as soon as
             // it is deleted, so there it goes in the same edit as the letter.
-            let suggestion =
-                !edit::is_empty(&sel, ec)? && edit::char_after(&sel, ec)?.is_none() && imm::focus().is_some_and(imm::is_mozilla);
+            let mut suggestion = firefox && !edit::is_empty(&sel, ec)? && edit::char_after(&sel, ec)?.is_none();
+            if firefox_bar && this.unselected_suggestion(&sel, ec)? {
+                config::detail("in-place: suggestion not selected yet");
+                sel = edit::to_end(&sel, ec)?;
+                suggestion = true;
+            }
             if !edit::is_empty(&sel, ec)? && !suggestion {
                 // Elsewhere it is dropped in an edit of its own and the
                 // letter typed in a second one: Chromium applies both in one
@@ -4739,6 +4749,23 @@ impl TextService_Impl {
         }
     }
 
+    /// Whether what follows the caret `sel` in Firefox's address bar is a
+    /// suggestion it has shown but not selected yet: text that came after a
+    /// caret at the end, with no key or click moving the caret since.
+    fn unselected_suggestion(&self, sel: &ITfRange, ec: u32) -> Result<bool> {
+        if !edit::is_empty(sel, ec)? {
+            return Ok(false);
+        }
+        let follows = edit::char_after(sel, ec)?.is_some();
+        let clicks = clicks_now();
+        let mut inner = self.inner.borrow_mut();
+        // Without the watch a click may have moved the caret unseen.
+        if clicks == CLICKS_UNKNOWN || inner.caret_gate.placed(clicks) {
+            inner.firefox_rest.moved();
+        }
+        Ok(follows && !inner.firefox_rest.inside_word(follows))
+    }
+
     /// Enter in a context that takes in-place edits: the word is rewritten as
     /// Enter ends it, if it still is one that changes. The key itself is
     /// left to the app either way, so nothing here can lose it.
@@ -4884,10 +4911,11 @@ impl TextService_Impl {
             // tap of the lock key counts it as handled.
             // Delete and Ctrl+V may put a letter after the caret as well.
             let edits = wingosen_typing::shortcut_edits(vk, key_down(VK_CONTROL.0), key_down(VK_SHIFT.0));
-            if (wingosen_typing::moves_caret(vk) || edits || inner.caret_gate.placed(clicks_now()))
-                && let Some(after) = &mut inner.after_caret
-            {
-                after.moved();
+            if wingosen_typing::moves_caret(vk) || edits || inner.caret_gate.placed(clicks_now()) {
+                inner.firefox_rest.moved();
+                if let Some(after) = &mut inner.after_caret {
+                    after.moved();
+                }
             }
             // A key claimed for a retone: `write_retone` notes what it typed.
             if !std::mem::take(&mut inner.retone_claimed) && !still && !is_toggle_or_shift(vk) {
@@ -6160,6 +6188,7 @@ impl TextService_Impl {
             if let Some(after) = &mut inner.after_caret {
                 after.moved();
             }
+            inner.firefox_rest.moved();
             inner.quick.forget();
             inner.symbols.forget();
             inner.symbol_edit = None;
@@ -8021,6 +8050,10 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 Some(sel) => edit::is_empty(sel, ec)?,
                 None => false,
             };
+            if let Some(sel) = sel.as_ref().filter(|_| caret && imm::focus().is_some_and(imm::is_mozilla)) {
+                let follows = edit::char_after(sel, ec)?.is_some();
+                inner.firefox_rest.inside_word(follows);
+            }
             let before = match &sel {
                 Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, LEAD_READ)?,
                 _ => String::new(),

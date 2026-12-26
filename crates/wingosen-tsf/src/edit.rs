@@ -98,6 +98,14 @@ pub fn text_after(at: &ITfRange, ec: u32, max: usize) -> Result<String> {
     read(&r, ec, max)
 }
 
+/// `at` with its end moved to the end of the text, at most 65536 units on.
+pub fn to_end(at: &ITfRange, ec: u32) -> Result<ITfRange> {
+    let r = unsafe { at.Clone()? };
+    let mut moved = 0i32;
+    unsafe { r.ShiftEnd(ec, 0x1_0000, &mut moved, std::ptr::null())? };
+    Ok(r)
+}
+
 /// Deletes the text of `range`.
 pub fn clear(range: &ITfRange, ec: u32) -> Result<()> {
     unsafe { range.SetText(ec, 0, &[]) }
