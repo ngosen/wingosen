@@ -448,7 +448,16 @@ fn typing(s: &State) -> Vec<Block> {
         let buttons = Side::Two(("hotkey-cancel", "Huỷ"), ("hotkey-use", "Dùng phím này"));
         all.extend([Block::Gap(8), Block::Card(title, capture.says().0, buttons), Block::Gap(8), Block::Rule]);
     }
+    let switch_style = match s.style {
+        None => NOT_LISTED,
+        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
+        Some(Style::English) => {
+            "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
+        Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
+    };
     all.extend([
+        row("Cách chuyển Anh/Việt", switch_style, "", Side::Choice(SWITCH_STYLE)),
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa chữ gõ sai",
@@ -588,19 +597,11 @@ fn advanced(s: &State) -> Vec<Block> {
         ],
     );
     let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
-        "Vẫn hiện: ở Kiểu cũ, Windows luôn báo ENG, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
+        "Vẫn hiện: ở Kiểu UniKey, Windows luôn báo ENG, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
     } else if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
     } else {
         "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
-    };
-    let shown = match s.style {
-        None => NOT_LISTED,
-        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
-        Some(Style::English) => {
-            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
-        }
-        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
     };
     all.extend([
         Block::Heading("Khác"),
@@ -616,7 +617,6 @@ fn advanced(s: &State) -> Vec<Block> {
             "a--b → a—b",
             Side::Toggle("DoubleHyphenToEmDash"),
         ),
-        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")),
         row("Báo khi đổi Anh / Việt", "Hiện ô nhỏ ở góc màn hình trong 2 giây.", "", Side::Choice("SwitchNotice"))
             .last(),
@@ -1071,31 +1071,28 @@ mod tests {
         let mut s = defaults();
         let first = |s: &State| stops(s, &page(s, 0, None));
         // In no language: nothing to set, and the line says where to put it back.
-        // The listing is chosen on Nâng cao: the first page keeps to the default window.
-        let more = |s: &State| stops(s, &page(s, 2, None));
-        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
-        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("Kiểm tra máy"));
         assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Kiểm tra máy"));
         s.style = Some(Style::Windows);
-        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, STARTUP]);
-        assert!(more(&s).contains(&SWITCH_STYLE));
+        assert_eq!(first(&s)[..5], [VIETNAMESE, "InputMethod", SWITCH_KEY, SWITCH_STYLE, STARTUP]);
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
-            ("Ctrl+Shift", "Theo Windows (VIE / ENG)")
+            ("Ctrl+Shift", "Theo Windows")
         );
-        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("VIE và ENG"));
         assert_eq!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt"), "Win+Space lúc nào cũng dùng được.");
         s.switch_key = Key::AltShift;
         assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Windows có sẵn"));
         (s.style, s.switch_key) = (Some(Style::English), Key::None);
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
-            ("Chỉ Win+Space", "Kiểu cũ (như UniKey)")
+            ("Chỉ Win+Space", "Kiểu UniKey")
         );
-        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.
         s.fixing = true;
-        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
     }
 
     #[test]
@@ -1155,7 +1152,7 @@ mod tests {
         assert!(!first(&s).contains(&"hotkey-use"));
         s.capture = Some(Capture::default());
         // Tab skips the button that cannot be used yet.
-        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", STARTUP]);
+        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", SWITCH_STYLE]);
         assert!(!s.enabled("hotkey-use"), "nothing pressed yet");
         let says = |text: &str, taken| {
             let pressed = Hotkey::parse(text).unwrap();

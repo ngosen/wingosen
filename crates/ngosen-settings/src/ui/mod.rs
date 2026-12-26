@@ -1483,7 +1483,7 @@ pub fn open(check: bool) {
         typing::allow(hwnd);
         let work = work_area(hwnd);
         let fit = |v: i32, room: i32| ((v as f32 * scale) as i32).min(room);
-        let (w, h) = (fit(1056, work.right - work.left), fit(700, work.bottom - work.top));
+        let (w, h) = (fit(1056, work.right - work.left), fit(800, work.bottom - work.top));
         let (x, y) = ((work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2);
         SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER);
         dress(hwnd);

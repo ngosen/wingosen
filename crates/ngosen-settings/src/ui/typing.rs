@@ -312,8 +312,8 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
             read_switching();
             let said = match (done, to) {
                 (false, _) => "Không đổi được. Thử lại, hoặc chạy lại bộ cài Ngó Sen.".to_string(),
-                (true, Some(Style::English)) => "Đã đổi sang kiểu cũ. App đang mở cần mở lại.".to_string(),
-                (true, Some(Style::Windows)) => "Đã đổi về kiểu theo Windows. App đang mở cần mở lại.".to_string(),
+                (true, Some(Style::English)) => "Đã đổi sang Kiểu UniKey. App đang mở cần mở lại.".to_string(),
+                (true, Some(Style::Windows)) => "Đã đổi về Theo Windows. App đang mở cần mở lại.".to_string(),
                 (true, None) if key == Key::None => "Đã bỏ phím đổi. Win+Space vẫn đổi được.".to_string(),
                 (true, None) => format!("Phím chuyển Anh/Việt giờ là {}.", key.name()),
             };
