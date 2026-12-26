@@ -403,3 +403,43 @@ fn a_field_that_writes_abbreviations_expands_none() {
     w.set_macros_here(false);
     assert_eq!(type_keys(&mut w, "ddc "), "đc ");
 }
+
+fn shown_after(keys: &str) -> Word {
+    let mut w = Word::new();
+    type_keys(&mut w, keys);
+    w
+}
+
+#[test]
+fn a_text_with_lines_is_only_ever_pasted() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let long = "dài ".repeat(70);
+    let lines = ["mtn\tdòng một\ndòng hai", "mau1\tmột\nhai", "đc\ta\nb", "vn\tViệt Nam", &format!("dai\t{long}")];
+    set_macros(true, true, lines.iter().map(|s| s.to_string()).collect());
+    // Whatever types the word end leaves the abbreviation as it is.
+    for end in [' ', '.', ',', '\n'] {
+        assert_eq!(typed(&format!("mtn{end}")), format!("mtn{end}"));
+    }
+    assert_eq!(wingosen_typing::symbol_text("mau1"), None);
+    assert!(wingosen_typing::symbol_keys_on() && wingosen_typing::symbol_key_starts("mau1"));
+    assert_eq!(wingosen_typing::paste_text("mau1").as_deref(), Some("một\nhai"));
+
+    assert_eq!(shown_after("mtn").end_pastes().as_deref(), Some("dòng một\ndòng hai"));
+    assert_eq!(shown_after("Mtn").end_pastes().as_deref(), Some("Dòng một\ndòng hai"));
+    assert_eq!(shown_after("ddc").end_pastes().as_deref(), Some("a\nb"));
+    assert_eq!(shown_after("DDC").end_pastes().as_deref(), Some("A\nB"));
+    assert_eq!(shown_after("dc").end_pastes(), None);
+    assert_eq!(shown_after("vn").end_pastes(), None);
+    // Long and on one line: pasted where that can be done, typed elsewhere.
+    assert_eq!(shown_after("dai").end_pastes(), Some(long.clone()));
+    assert_eq!(typed("dai "), format!("{long} "));
+
+    let mut w = shown_after("mtn");
+    w.set_joined(true);
+    assert_eq!(w.end_pastes(), None);
+    let mut w = shown_after("mtn");
+    w.set_macros_here(false);
+    assert_eq!(w.end_pastes(), None);
+    set_macros(false, true, vec!["mtn\ta\nb".into()]);
+    assert_eq!(shown_after("mtn").end_pastes(), None);
+}

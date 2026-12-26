@@ -19,6 +19,7 @@ pub mod savings;
 pub mod startup;
 pub mod store;
 pub mod switching;
+pub mod templates;
 pub mod theme;
 pub mod update;
 pub mod words;

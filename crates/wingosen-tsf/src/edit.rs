@@ -98,6 +98,14 @@ pub fn text_after(at: &ITfRange, ec: u32, max: usize) -> Result<String> {
     read(&r, ec, max)
 }
 
+/// `at` with its end moved to the end of the text, at most 65536 units on.
+pub fn to_end(at: &ITfRange, ec: u32) -> Result<ITfRange> {
+    let r = unsafe { at.Clone()? };
+    let mut moved = 0i32;
+    unsafe { r.ShiftEnd(ec, 0x1_0000, &mut moved, std::ptr::null())? };
+    Ok(r)
+}
+
 /// Deletes the text of `range`.
 pub fn clear(range: &ITfRange, ec: u32) -> Result<()> {
     unsafe { range.SetText(ec, 0, &[]) }
@@ -116,6 +124,30 @@ pub fn replace_before(
 ) -> Result<()> {
     let r = write_before(ec, at, delete, insert, flags)?;
     let Some(r) = r else { return Err(windows::Win32::Foundation::E_FAIL.into()) };
+    set_caret(ctx, ec, &r)
+}
+
+/// `replace_before` where `at` may hold a selection, replaced with the units
+/// before it in the same edit.
+pub fn replace_with_selection(
+    ctx: &ITfContext,
+    ec: u32,
+    at: &ITfRange,
+    delete: usize,
+    insert: &str,
+    flags: u32,
+) -> Result<()> {
+    let r = unsafe { at.Clone()? };
+    unsafe {
+        let mut moved = 0i32;
+        r.ShiftStart(ec, -(delete as i32), &mut moved, std::ptr::null())?;
+        if moved != -(delete as i32) {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        let text: Vec<u16> = insert.encode_utf16().collect();
+        r.SetText(ec, flags, &text)?;
+        r.Collapse(ec, TF_ANCHOR_END)?;
+    }
     set_caret(ctx, ec, &r)
 }
 

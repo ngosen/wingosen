@@ -24,6 +24,8 @@ pub struct Report {
 pub struct Threads {
     map: HashMap<u32, Entry>,
     seq: u64,
+    /// Threads whose input method follows the UniKey style's mode, and their processes.
+    follow: HashMap<u32, u32>,
 }
 
 struct Entry {
@@ -36,6 +38,16 @@ impl Threads {
     pub fn set(&mut self, tid: u32, pid: u32, on: bool) {
         self.seq += 1;
         self.map.insert(tid, Entry { pid, on, seq: self.seq });
+    }
+
+    pub fn follows(&mut self, tid: u32, pid: u32) {
+        self.follow.insert(tid, pid);
+    }
+
+    /// Whether an app still runs an input method from before the mode, loaded before an update: it
+    /// goes on typing Vietnamese whatever the mode says.
+    pub fn deaf(&self, tid: u32, pid: u32) -> bool {
+        self.latest(tid, pid).is_some_and(|r| r.on) && !self.follow.values().any(|&p| p == pid)
     }
 
     /// Ngo Sen's state in the app typed in: the latest report from any of its
@@ -64,6 +76,7 @@ impl Threads {
     /// switch. Returns its process. When its report was the process's latest,
     /// the older "off" ones it had outdated go with it.
     pub fn forget(&mut self, tid: u32) -> Option<u32> {
+        self.follow.remove(&tid);
         let ended = self.map.remove(&tid)?;
         if ended.on {
             self.map.retain(|_, e| e.pid != ended.pid || e.on || e.seq > ended.seq);
@@ -79,6 +92,7 @@ impl Threads {
     /// thread ends.
     pub fn retain(&mut self, mut alive: impl FnMut(u32) -> bool) {
         self.map.retain(|&tid, _| alive(tid));
+        self.follow.retain(|&tid, _| alive(tid));
     }
 }
 
@@ -499,6 +513,20 @@ impl Corner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_with_an_input_method_from_before_the_mode_is_deaf() {
+        let mut t = Threads::default();
+        t.set(1, 10, true);
+        assert!(t.deaf(1, 10));
+        t.follows(2, 10);
+        assert!(!t.deaf(1, 10), "one of its threads knows the mode");
+        assert!(!t.deaf(3, 30), "nothing known yet");
+        t.set(4, 40, false);
+        assert!(!t.deaf(4, 40), "on another keyboard");
+        t.retain(|tid| tid == 1);
+        assert!(t.deaf(1, 10), "that thread ended");
+    }
 
     #[test]
     fn a_switch_taken_back_at_once_is_made_again_once() {

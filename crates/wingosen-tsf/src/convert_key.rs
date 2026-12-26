@@ -34,8 +34,12 @@ use wingosen_typing::ConvertMiss;
 
 use crate::config;
 
+pub mod paste;
+
+const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
 const CF_ENHMETAFILE: u32 = 14;
+const CF_DIBV5: u32 = 17;
 const TICK_MS: u32 = 20;
 /// How long the hotkey may stay down before the run gives up.
 const RELEASE_MS: u64 = 3000;
@@ -123,6 +127,7 @@ pub fn cancel() {
     if STEPPING.get() {
         CANCELLED.set(true);
     }
+    paste::cancel();
     if let Some(mut run) = RUN.take() {
         give_back_now(&mut run);
         end(&run);
@@ -657,6 +662,12 @@ fn read_all() -> Result<Formats, Keep> {
         let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
         let bytes = if format == CF_ENHMETAFILE { metafile_bytes(handle, left) } else { bytes_of(handle, left) };
         match bytes {
+            // Windows makes it again from CF_DIB. Put back as a copy of its
+            // own, apps got the picture 3 pixels off.
+            Ok(Some(bytes))
+                if format == CF_DIBV5
+                    && all.iter().any(|(f, _)| *f == CF_DIB)
+                    && wingosen_typing::made_dibv5(&bytes) => {}
             Ok(Some(bytes)) => {
                 left -= bytes.len();
                 all.push((format, bytes));
@@ -791,7 +802,9 @@ fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
         (unsafe { RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")) }, zero),
     ];
     for (format, bytes) in formats.iter().chain(private.iter()) {
-        ok &= if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
+        ok &= if bytes.is_empty() && *format == CF_UNICODETEXT {
+            paste::promise(*format)
+        } else if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
     }
     let _ = unsafe { CloseClipboard() };
     config::log(&format!("clipboard written ({}), {}", if ok { "all" } else { "partly" }, clip_state()));
@@ -841,6 +854,7 @@ fn now() -> u64 {
 }
 
 unsafe extern "system" fn owner_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _ = std::panic::catch_unwind(|| paste::on_message(hwnd, msg, wp));
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 

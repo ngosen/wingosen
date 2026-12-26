@@ -1,8 +1,9 @@
 //! What a save writes and what Undo puts back. The registry itself is behind a trait, so this is
 //! tested on Linux.
 
-use crate::keys::{self, CAPITALS, OLD_LINE_START};
-use crate::words::CAPITALS_COMMAND;
+use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START};
+use crate::macros;
+use crate::words::{CAPITALS_COMMAND, ONE_CAPITALS_COMMAND};
 use std::io::{Error, ErrorKind, Result};
 
 const SZ: u32 = 1;
@@ -80,8 +81,10 @@ pub struct Change {
 pub fn try_get(reg: &dyn Registry, name: &str) -> Result<&'static str> {
     let dword = |name: &str| reg.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
     let Some(spec) = keys::spec(name) else { return Ok("") };
-    if name == CAPITALS && dword(OLD_LINE_START)? == Some(1) {
-        return Ok("1");
+    if [CAPITALS, LINE_START].contains(&name) {
+        let on = wingosen_typing::capital_options(dword(CAPITALS)?, dword(LINE_START)?, dword(OLD_LINE_START)?);
+        let on = if name == CAPITALS { on.after_punctuation } else { on.start_of_text };
+        return Ok(if on { "1" } else { "0" });
     }
     let stored = reg.read(Area::Main, name)?;
     let stored = stored.and_then(|v| if spec.dword { v.as_dword().map(|n| n.to_string()) } else { v.as_text() });
@@ -119,9 +122,20 @@ pub fn save(reg: &mut dyn Registry, values: &[(&str, &str)]) -> Result<Vec<Chang
         if try_get(reg, spec.name)? == *value {
             return Ok(());
         }
-        // The one switch alone decides from now on. First, so a failure leaves it on, not both off.
-        if spec.name == CAPITALS && reg.read(Area::Main, OLD_LINE_START)?.is_some() {
-            put(reg, &mut done, Area::Main, OLD_LINE_START, None)?;
+        // Each switch decides alone from now on: the other keeps what it was under the one switch.
+        if [CAPITALS, LINE_START].contains(&spec.name) {
+            let other = if spec.name == CAPITALS { LINE_START } else { CAPITALS };
+            let split = reg.read(Area::Main, LINE_START)?.and_then(|v| v.as_dword()).is_some();
+            if !split {
+                let was = Value::dword((try_get(reg, other)? == "1") as u32);
+                put(reg, &mut done, Area::Main, other, Some(was))?;
+            }
+            let new = Value::dword((*value == "1") as u32);
+            put(reg, &mut done, Area::Main, spec.name, Some(new))?;
+            if reg.read(Area::Main, OLD_LINE_START)?.is_some() {
+                put(reg, &mut done, Area::Main, OLD_LINE_START, None)?;
+            }
+            return Ok(());
         }
         let new = if spec.dword { Value::dword(value.parse().unwrap_or(0)) } else { Value::text(value) };
         put(reg, &mut done, Area::Main, spec.name, Some(new))
@@ -145,6 +159,48 @@ pub fn save_list<S: AsRef<str>>(
     let mut done = vec![];
     put(reg, &mut done, area, name, Some(Value::list(lines)))?;
     Ok(done)
+}
+
+/// Saves the macro table as one change, in the two parts it is stored in. The part kept apart goes first:
+/// a macro that moves between them is in both for a moment, never in neither.
+pub fn save_macros(reg: &mut dyn Registry, table: &[(String, String)]) -> Result<Vec<Change>> {
+    let (lines, apart) = wingosen_typing::split_table(table);
+    let mut done = vec![];
+    let all = [(macros::TEMPLATES, apart), (macros::NAME, lines)].into_iter().try_for_each(|(name, part)| {
+        if part.is_empty() && reg.read(Area::Macros, name)?.is_none() {
+            return Ok(());
+        }
+        put(reg, &mut done, Area::Macros, name, Some(Value::list(&part)))
+    });
+    if let Err(e) = all {
+        let _ = undo(reg, &done);
+        return Err(e);
+    }
+    Ok(done)
+}
+
+/// Two saves one after the other as one, whose Undo goes back to before the first. When another save came
+/// in between, only the later one.
+pub fn join(first: &[Change], later: &[Change]) -> Vec<Change> {
+    let same = |a: &Change, b: &Change| a.area == b.area && a.name == b.name;
+    let mut all = later.to_vec();
+    for f in first {
+        match all.iter_mut().find(|l| same(l, f)) {
+            Some(l) if l.before == f.after => l.before.clone_from(&f.before),
+            Some(_) => return later.to_vec(),
+            None => all.push(f.clone()),
+        }
+    }
+    all
+}
+
+/// The saved macro table; an error when it cannot be read, which is not an empty one.
+pub fn macro_table(reg: &dyn Registry) -> Result<Vec<(String, String)>> {
+    let part = |name: &str| {
+        let not_one = || Error::new(ErrorKind::InvalidData, format!("{name} is not a list"));
+        reg.read(Area::Macros, name)?.map_or(Ok(vec![]), |v| v.as_list().ok_or_else(not_one))
+    };
+    Ok(wingosen_typing::parse_table(&wingosen_typing::join_table(part(macros::NAME)?, &part(macros::TEMPLATES)?)))
 }
 
 /// A saved list; empty when there is none.
@@ -173,7 +229,13 @@ pub fn menu(reg: &mut dyn Registry, name: &str, value: Option<&str>) -> Result<V
         put(reg, &mut done, Area::Main, old, Some(Value::dword(!on as u32)))?;
         return Ok(done);
     }
-    let name = if name == CAPITALS_COMMAND { CAPITALS } else { name };
+    if [CAPITALS_COMMAND, ONE_CAPITALS_COMMAND].contains(&name) {
+        // One item for both: off when either is on. The older menu shows only the first of them.
+        let lines = name == CAPITALS_COMMAND && try_get(reg, LINE_START)? == "1";
+        let on = lines || try_get(reg, CAPITALS)? == "1";
+        let value = if on { "0" } else { "1" };
+        return save(reg, &[(CAPITALS, value), (LINE_START, value)]);
+    }
     let value = match value {
         Some(v) => v,
         None if try_get(reg, name)? == "0" => "1",
@@ -279,7 +341,39 @@ mod tests {
     }
 
     #[test]
-    fn the_one_capital_switch_takes_the_old_value_with_it() {
+    fn a_capital_switch_saved_alone_leaves_the_other_as_it_was() {
+        let both = |reg: &Fake| (get(reg, CAPITALS), get(reg, LINE_START));
+        // As the one switch wrote them: both on, by either value.
+        for old in [CAPITALS, OLD_LINE_START] {
+            for (name, after) in [(CAPITALS, ("0", "1")), (LINE_START, ("1", "0"))] {
+                let mut reg = with(&[(old, Value::dword(1))]);
+                assert_eq!(both(&reg), ("1", "1"));
+                let done = save(&mut reg, &[(name, "0")]).unwrap();
+                assert_eq!(both(&reg), after, "{old}, {name}");
+                undo(&mut reg, &done).unwrap();
+                assert_eq!((both(&reg), reg.values.len()), (("1", "1"), 1));
+            }
+        }
+        for (name, after) in [(CAPITALS, ("1", "0")), (LINE_START, ("0", "1"))] {
+            let mut reg = Fake::default();
+            save(&mut reg, &[(name, "1")]).unwrap();
+            assert_eq!(both(&reg), after);
+            menu(&mut reg, CAPITALS_COMMAND, None).unwrap();
+            assert_eq!(both(&reg), ("0", "0"));
+            menu(&mut reg, CAPITALS_COMMAND, None).unwrap();
+            assert_eq!(both(&reg), ("1", "1"));
+        }
+        // The menu of an app opened before the upgrade shows it off here.
+        let mut reg = Fake::default();
+        save(&mut reg, &[(LINE_START, "1")]).unwrap();
+        menu(&mut reg, ONE_CAPITALS_COMMAND, None).unwrap();
+        assert_eq!(both(&reg), ("1", "1"));
+        menu(&mut reg, ONE_CAPITALS_COMMAND, None).unwrap();
+        assert_eq!(both(&reg), ("0", "0"));
+    }
+
+    #[test]
+    fn the_capital_switches_take_the_old_value_with_them() {
         let mut reg = with(&[(OLD_LINE_START, Value::dword(1)), ("SettingsVersion", Value::dword(1))]);
         assert_eq!(get(&reg, CAPITALS), "1");
         let done = save(&mut reg, &[(CAPITALS, "0")]).unwrap();
@@ -322,5 +416,39 @@ mod tests {
         assert!(still_saved(&reg, &done));
         save_list(&mut reg, Area::Macros, "Table", &[] as &[&str]).unwrap();
         assert_eq!(reg.read(Area::Macros, "Table").unwrap().unwrap().as_list().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn macros_of_several_lines_are_kept_apart_from_the_table() {
+        let all = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect()
+        };
+        let mut reg = marked();
+        save_macros(&mut reg, &all(&[("vn", "Việt Nam")])).unwrap();
+        assert!(reg.read(Area::Macros, "Templates").unwrap().is_none(), "nothing to keep apart, nothing written");
+        let table = all(&[("mau", "một\n\nhai 😀"), ("vn", "Việt Nam"), ("dai", &"x".repeat(501))]);
+        let done = save_macros(&mut reg, &table).unwrap();
+        assert_eq!(list(&reg, Area::Macros, "Table"), ["vn\tViệt Nam"]);
+        assert_eq!(macro_table(&reg).unwrap(), table);
+        assert!(still_saved(&reg, &done));
+        undo(&mut reg, &done).unwrap();
+        assert_eq!(macro_table(&reg).unwrap(), all(&[("vn", "Việt Nam")]));
+
+        // Two saves, one Undo.
+        let first = save_macros(&mut reg, &all(&[("vn", "một\nhai")])).unwrap();
+        let later = save_macros(&mut reg, &all(&[("vn", "ba")])).unwrap();
+        let both = join(&first, &later);
+        assert!(still_saved(&reg, &both));
+        undo(&mut reg, &both).unwrap();
+        assert_eq!(macro_table(&reg).unwrap(), all(&[("vn", "Việt Nam")]));
+        assert_eq!(join(&later, &later)[0].before, later[0].before, "not one after the other");
+        reg.values.retain(|k, _| k.1 != "Templates");
+
+        // Refused halfway, nothing changed.
+        reg.locked = "Table";
+        assert!(save_macros(&mut reg, &table).is_err());
+        assert!(reg.read(Area::Macros, "Templates").unwrap().is_none());
+        reg.closed = true;
+        assert!(macro_table(&reg).is_err());
     }
 }

@@ -39,6 +39,27 @@ pub fn activate_ngosen(home: u16) -> Result<()> {
     }
 }
 
+/// Whether Ngo Sen is under English with no plain keyboard on in that language: it types both, and
+/// Windows' key between keyboards has nowhere to go.
+pub fn alone(home: u16) -> bool {
+    let read = || -> Result<bool> {
+        let profiles = unsafe { manager()?.EnumProfiles(0)? };
+        loop {
+            let mut p = [TF_INPUTPROCESSORPROFILE::default()];
+            let mut got = 0u32;
+            if unsafe { profiles.Next(&mut p, &mut got) }.is_err() || got == 0 {
+                return Ok(true);
+            }
+            let p = p[0];
+            let on = p.dwFlags & TF_IPP_FLAG_ENABLED != 0;
+            if on && p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.langid == home {
+                return Ok(false);
+            }
+        }
+    };
+    home != LANG_VI && read().unwrap_or(false)
+}
+
 /// Switches to the user's first keyboard in another language, US English
 /// first: the one Ctrl+Shift would reach. Gives its layout, for the caller
 /// to ask the app as well; None when there is none. `layout` is taken before

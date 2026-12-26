@@ -41,6 +41,10 @@ pub enum Transitory {
 }
 
 fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
+    string_at(w!("Software\\NgoSen"), *name)
+}
+
+fn string_at(key: windows_core::PCWSTR, name: windows_core::PCWSTR) -> Option<String> {
     // Room for lists of executable names; a value that does not fit fails
     // the whole read (ERROR_MORE_DATA).
     let mut buf = [0u16; 1024];
@@ -48,8 +52,8 @@ fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\NgoSen"),
-            *name,
+            key,
+            name,
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr().cast()),
@@ -253,12 +257,15 @@ pub fn listed_console() -> bool {
     list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
 }
 
-/// Apps listed in SentKeysProcs (default acad.exe acadlt.exe) show neither
+/// Apps listed in SentKeysProcs (default AutoCAD and UltraViewer) show neither
 /// their text nor a composition: AutoCAD crashed on one in its command line
 /// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
 /// The word is kept from the keys, as in a console, and rewritten with
 /// Backspaces and characters queued with SendInput.
-const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe";
+/// UltraViewer's remote window takes no composition either: Windows showed
+/// one in a box of its own, and the text reached the other machine at Enter.
+/// It passes queued keys on.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe";
 
 pub fn listed_sent_keys() -> bool {
     listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
@@ -367,6 +374,7 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// BracketTransform keep the Linux names and values too (disabled,
 /// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
 /// back the keys of a word that is not Vietnamese (`rose`, `windows`).
+/// PreferEnglish, off unless 1, keeps `is` and `of` where they would type í and ò.
 /// ShortFinals and ShortOnsets, off unless 1, type ng nh ch and đ ph gi qu
 /// with one key; the core does so in Telex and VNI only.
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
@@ -384,6 +392,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
+    settings.prefers_english = dword_value(&w!("PreferEnglish")) == Some(1);
     if let Some(value) = string_value(&w!("W2U")) {
         match wingosen_typing::w2u_mode(&value) {
             Some(mode) => settings.w2u = mode,
@@ -433,12 +442,13 @@ pub fn raw_after_slash() -> bool {
     dword_value(&w!("RawWordAfterSlash")) != Some(0)
 }
 
-/// AutoCapitalizeAfterPunctuation, one switch for capitals after a sentence
-/// and at the start of a line, off unless 1, as on Linux; the earlier
-/// CapitalizeStartOfText at 1 counts too (`wingosen_typing::capital_options`).
+/// AutoCapitalizeAfterPunctuation and CapitalizeLineStart, off unless 1, as
+/// on Linux; see `wingosen_typing::capital_options` for the earlier
+/// CapitalizeStartOfText.
 pub fn capital_options() -> wingosen_typing::CapitalOptions {
     wingosen_typing::capital_options(
         dword_value(&w!("AutoCapitalizeAfterPunctuation")),
+        dword_value(&w!("CapitalizeLineStart")),
         dword_value(&w!("CapitalizeStartOfText")),
     )
 }
@@ -587,7 +597,7 @@ pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
 
 /// Largest macro table read, in UTF-16 units: the most lines the table may
 /// hold at their longest, with room to spare.
-const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
+const MAX_TABLE_UNITS: usize = 9 * 1024 * 1024;
 
 /// Held from reading the settings to handing them on: of two threads that
 /// read them, the one that read last publishes last.
@@ -595,7 +605,8 @@ static MACROS_LOADING: Mutex<()> = Mutex::new(());
 
 /// Gives the typing core the user's macros and the chat abbreviations: the
 /// Macros, CapitalizeMacros and ChatShorthand switches, and the table in the
-/// subkey Macros (value Table, lines of "abbreviation<TAB>text"). The subkey
+/// subkey Macros (value Table, lines of "abbreviation<TAB>text", and value
+/// Templates, see `split_table`). The subkey
 /// is not readable from app containers (Start search), where macros then stay
 /// off. Read on each activation and each save: a save while no service in the
 /// process was active reaches it at the next activation. Unchanged, it costs
@@ -616,7 +627,8 @@ pub fn load_macros() {
 /// The table's lines; none when the subkey is missing, unreadable or too
 /// large. The text is never logged.
 fn macro_lines() -> Vec<String> {
-    multi_sz(w!("Software\\NgoSen\\Macros"), w!("Table"))
+    let part = |value| multi_sz(w!("Software\\NgoSen\\Macros"), value);
+    wingosen_typing::join_table(part(w!("Table")), &part(w!("Templates")))
 }
 
 /// DictionaryWords: words counted as Vietnamese on top of the core's list
@@ -690,6 +702,18 @@ fn default_was_on(name: &windows_core::PCWSTR) -> Option<u32> {
 /// logo.
 pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
+}
+
+/// Whether ngosen-tray turned Windows' Ctrl+Shift off, to switch itself.
+pub fn ctrl_shift_taken() -> bool {
+    string_value(&w!("SwitchTapTaken")).as_deref() == Some(wingosen_typing::own_mode::CTRL_SHIFT_TAKEN)
+}
+
+/// Whether Windows switches between languages with Ctrl+Shift.
+pub fn windows_has_ctrl_shift() -> bool {
+    let key = w!("Keyboard Layout\\Toggle");
+    let value = string_at(key, w!("Language Hotkey")).or_else(|| string_at(key, w!("Hotkey")));
+    value.as_deref() == Some("2")
 }
 
 /// TrayIcon=hidden: neither the background program's icon nor the V button.

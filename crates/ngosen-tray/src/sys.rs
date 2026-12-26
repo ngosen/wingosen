@@ -270,6 +270,11 @@ pub fn watch_languages(changed: impl Fn() + Send + 'static) {
     watch(USER_PROFILE, true, changed);
 }
 
+/// The same for Windows' own switch keys.
+pub fn watch_switch_keys(changed: impl Fn() + Send + 'static) {
+    watch(TOGGLE, false, changed);
+}
+
 fn watch(path: PCWSTR, subkeys: bool, changed: impl Fn() + Send + 'static) {
     use windows::Win32::System::Registry::{
         KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW,
@@ -468,4 +473,43 @@ pub fn process_name(pid: u32) -> Option<String> {
     }
     read.ok()?;
     String::from_utf16_lossy(&buf[..len as usize]).rsplit('\\').next().map(str::to_string)
+}
+
+const TOGGLE: PCWSTR = w!("Keyboard Layout\\Toggle");
+/// Windows' key between the keyboards of one language.
+const LAYOUT_KEY: PCWSTR = w!("Layout Hotkey");
+
+/// Windows' value for that key; Ctrl+Shift when it was never set.
+pub fn windows_layout_key() -> String {
+    string_at(HKEY_CURRENT_USER, TOGGLE, LAYOUT_KEY).unwrap_or("2".into())
+}
+
+/// Writes that key; the session and the apps already open follow at once.
+pub fn set_windows_layout_key(value: &str) -> bool {
+    use windows::Win32::System::Registry::{REG_SZ, RegSetKeyValueW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_SETLANGTOGGLE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let written = unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, TOGGLE, LAYOUT_KEY, REG_SZ.0, Some(wide.as_ptr().cast()), (wide.len() * 2) as u32)
+    };
+    let _ = unsafe { SystemParametersInfoW(SPI_SETLANGTOGGLE, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    written.is_ok()
+}
+
+/// Whether this program has administrator rights. Taken as yes when Windows does not say.
+pub fn elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows::Win32::System::Threading::OpenProcessToken;
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return true;
+    }
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+    let read = unsafe { GetTokenInformation(token, TokenElevation, Some((&raw mut elevation).cast()), size, &mut size) };
+    let _ = unsafe { CloseHandle(token) };
+    read.is_err() || elevation.TokenIsElevated != 0
 }

@@ -123,7 +123,7 @@ def reset(**values):
                    for n, v in values.items())
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','FixMisspellings','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
-         "'DoubleHyphenToEmDash','TrayIcon','SwitchNotice','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
+         "'DoubleHyphenToEmDash','TrayIcon','SwitchNotice','AutoCapitalizeAfterPunctuation','CapitalizeLineStart','CapitalizeStartOfText','Macros',"
          "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
          "'ConvertFrom','ConvertTo','ConvertCase','ConvertStripDiacritics','ConvertHotkey','UpdateCheck','Log'){"
          "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
@@ -511,12 +511,12 @@ def keyboard():
     front()
     # The window opens on the page's own item.
     seen = [u('Foc')]
-    for _ in range(9):
+    for _ in range(10):
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
         'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Phím chuyển Anh/Việt [ComboBox]',
-        'Khởi động cùng Windows [Button]',
+        'Cách chuyển Anh/Việt [ComboBox]', 'Khởi động cùng Windows [Button]',
         'Sửa chữ gõ sai [Button]',
         'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ thử [Edit]', 'Gõ chữ [TabItem]']))
     shot('focus')
@@ -528,8 +528,8 @@ def keyboard():
     check('enter picks', u("\"$(Val InputMethod) $(Foc)\""), 'VNI Kiểu gõ [ComboBox]')
     keys('CTRL+z')
     check('ctrl+z puts it back', u('Val InputMethod'), 'unset')
-    # Past the box that changes Windows' keys, and the start switch.
-    keys('TAB', 'TAB', 'TAB', ' ')
+    # Past the two boxes that change Windows' keys and list, and the start switch.
+    keys('TAB', 'TAB', 'TAB', 'TAB', ' ')
     check('space turns a switch', u('Val FixTypos'), '0')
     keys('TAB', '\n')
     check('enter opens the list', u('Foc'), 'Quay lại [Button]')

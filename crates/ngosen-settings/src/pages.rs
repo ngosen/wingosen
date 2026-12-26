@@ -5,7 +5,7 @@ use crate::machine::{self, Check};
 use crate::switching::{Key, Style};
 use crate::update::{self, Version};
 use crate::words::{choices, count, lock_example, method_example};
-use crate::{apps, chat, keys, macros, mine, savings};
+use crate::{apps, chat, keys, macros, mine, savings, templates};
 use std::collections::{BTreeMap, BTreeSet};
 use wingosen_typing::hotkey::{ALT_Z, Clash, Hotkey, Refused};
 use wingosen_typing::{AppRule, is_console_exe, offered_input_methods};
@@ -66,6 +66,10 @@ pub struct State {
     pub update_off: bool,
     /// The macro whose line is being changed.
     pub editing: Option<String>,
+    /// The saved macros could not be read: nothing may be written over them.
+    pub macros_unread: bool,
+    /// What is open on the page for macros of several lines.
+    pub template: templates::Draft,
     /// A file's macros for keys the user has with another text, offered until the table changes.
     pub offer: Vec<macros::Pair>,
     /// The chat abbreviations kept as typed; None when that cannot be read.
@@ -132,6 +136,9 @@ impl State {
         }
         if id == SWITCH_KEY {
             let mut all: Vec<String> = choices(id).iter().map(|s| s.to_string()).collect();
+            if self.style == Some(Style::Alone) {
+                all[Key::ALL.len() - 1] = "Chỉ bấm biểu tượng V / E".into();
+            }
             all.push("Alt+Z (như UniKey)".into());
             all.extend(self.own_key.filter(|k| *k != ALT_Z).map(|k| k.label()));
             all.push("Phím khác…".into());
@@ -178,9 +185,13 @@ impl State {
             "backup-file" | "restore-file" | "with-learned" => !self.busy,
             // The Microsoft layout types ư ơ on [ ] whatever the setting says.
             "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
+            // Only Telex types a mark with a letter that also spells an English word.
+            "PreferEnglish" => self.is_on("AutoNonVnRestore") && self.value("InputMethod").starts_with("Telex"),
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
-            "macro-add" => self.edit().usable,
-            "export" => !self.entries("macros").is_empty(),
+            "macro-add" => !self.macros_unread && self.edit().usable,
+            "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
+            "template-delete" => self.template.saved.is_some(),
+            "export" => !self.macros_unread && !self.entries("macros").is_empty(),
             apps::METHOD | apps::CHARSET => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
             _ => true,
         }
@@ -189,6 +200,8 @@ impl State {
         self.texts.get(id).map_or("", String::as_str)
     }
     pub fn entries(&self, list: &str) -> &[(String, String)] {
+        // One table on two pages.
+        let list = if list == "templates" { "macros" } else { list };
         self.entries.get(list).map_or(&[], Vec::as_slice)
     }
     /// The entries a list shows, by their places.
@@ -202,6 +215,14 @@ impl State {
     pub fn edit(&self) -> macros::Edit {
         macros::edit(self.entries("macros"), self.editing.as_deref(), self.text("macro-key"), self.text("macro-text"))
     }
+    /// The abbreviation and the text on the page for macros of several lines.
+    pub fn typed_template(&self) -> (String, String) {
+        (self.text("template-key").trim().to_string(), self.text("template-text").to_string())
+    }
+    pub fn template_problem(&self) -> Option<templates::Problem> {
+        let (key, text) = self.typed_template();
+        self.template.problem(self.entries("macros"), &key, &text)
+    }
     pub fn is_kept(&self, key: &str) -> bool {
         self.kept.as_ref().is_some_and(|k| k.contains(&key.to_lowercase()))
     }
@@ -214,13 +235,19 @@ impl State {
     }
     /// Gives a list its entries.
     pub fn fill(&mut self, list: Id, entries: Vec<(String, String)>) {
+        let (was, now) = (self.entries(list).len(), entries.len());
         self.entries.insert(list, entries);
         self.search(list);
+        // An edited entry stays in sight and the rows in their places, whatever is searched for.
+        if list == "macros" && was != now {
+            self.search("templates");
+        }
     }
     /// Finds again what the list shows, after a change of it or of what is looked for.
     pub fn search(&mut self, list: Id) {
-        if list == "macros" {
-            let found = macros::search(self.entries(list), self.text("macro-find"));
+        if list == "macros" || list == "templates" {
+            let field = if list == "macros" { "macro-find" } else { "template-find" };
+            let found = macros::search(self.entries(list), self.text(field));
             self.shown.insert(list, found);
             return;
         }
@@ -317,6 +344,8 @@ pub enum Block {
     },
     /// The search over the macro table, with the buttons for files.
     MacroFind,
+    /// All of the page that edits macros of several lines.
+    Templates,
     /// A line and the button it offers.
     Offer(String, Id, &'static str),
     /// A line in the weight of a label.
@@ -358,6 +387,7 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
         (None, BACKUP) => backup(),
         (None, CHECK) => check(s),
         (Some("learned"), _) => learned(s),
+        (Some("templates"), _) => vec![Block::Templates],
         (Some(_), _) => my_words(s),
         _ => about(s),
     }
@@ -387,6 +417,7 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::Pair(a, b) => vec![*a, *b],
         Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
         Block::MacroFind => vec!["macro-find", "import", "export"],
+        Block::Templates => vec!["template-find", "template-add", "template-key", "template-text", "template-delete"],
         Block::Offer(_, id, _) | Block::Check(id, ..) => vec![*id],
         _ => vec![],
     });
@@ -407,17 +438,28 @@ fn typing(s: &State) -> Vec<Block> {
         _ if s.style.is_none() => NOT_LISTED.to_string(),
         Some(key) if s.own_key_lost => {
             format!(
-                "{} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác, hoặc dùng Win+Space.",
-                key.label()
+                "{} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác, hoặc {}.",
+                key.label(),
+                if s.style == Some(Style::Alone) { "bấm biểu tượng V / E" } else { "dùng Win+Space" }
             )
         }
         Some(key) if !s.starts => {
             format!(
-                "{} sẽ không chạy sau khi mở máy, vì biểu tượng Ngó Sen không tự bật. Bật lại ở dòng Khởi động cùng Windows, hoặc dùng Win+Space.",
-                key.label()
+                "{} sẽ không chạy sau khi mở máy, vì biểu tượng Ngó Sen không tự bật. Bật lại ở dòng Khởi động cùng Windows, hoặc dùng {}.",
+                key.label(),
+                if s.style == Some(Style::Alone) { "Ctrl+Shift" } else { "Win+Space" }
             )
         }
+        // Win+Space has no other keyboard to go to.
+        Some(_) if s.style == Some(Style::Alone) => {
+            "Cần biểu tượng Ngó Sen đang chạy. Khi không có thì dùng Ctrl+Shift.".to_string()
+        }
         Some(_) => "Cần biểu tượng Ngó Sen đang chạy. Win+Space lúc nào cũng được.".to_string(),
+        None if s.style == Some(Style::Alone) => match s.switch_key {
+            Key::CtrlShift => "Bấm biểu tượng V / E cạnh đồng hồ cũng đổi được.",
+            _ => "Bấm biểu tượng V / E cạnh đồng hồ cũng đổi được. Khi biểu tượng không chạy thì dùng Ctrl+Shift.",
+        }
+        .to_string(),
         None if s.style != Some(Style::English) && s.switch_key == Key::AltShift => {
             "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây.".to_string()
         }
@@ -448,7 +490,19 @@ fn typing(s: &State) -> Vec<Block> {
         let buttons = Side::Two(("hotkey-cancel", "Huỷ"), ("hotkey-use", "Dùng phím này"));
         all.extend([Block::Gap(8), Block::Card(title, capture.says().0, buttons), Block::Gap(8), Block::Rule]);
     }
+    let switch_style = match s.style {
+        None => NOT_LISTED,
+        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
+        Some(Style::English) => {
+            "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
+        Some(Style::Alone) => {
+            "Như Kiểu UniKey, và bỏ bàn phím tiếng Anh của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì bàn phím đó trở lại."
+        }
+        Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
+    };
     all.extend([
+        row("Cách chuyển Anh/Việt", switch_style, "", Side::Choice(SWITCH_STYLE)),
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa chữ gõ sai",
@@ -538,6 +592,11 @@ fn advanced(s: &State) -> Vec<Block> {
     } else {
         "Chỉ dùng khi bật Đoán dấu, và Học từ chữ bạn gõ ở trang Gõ chữ."
     };
+    let prefer_english = if s.enabled("PreferEnglish") {
+        "is, of giữ tiếng Anh. Tắt thì ra í, ò trước."
+    } else {
+        "Chỉ dùng khi gõ Telex và bật Tự khôi phục từ gõ sai."
+    };
     group(
         FIRST_GROUP,
         "Sửa chữ",
@@ -561,6 +620,12 @@ fn advanced(s: &State) -> Vec<Block> {
                 "Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này.",
                 "windows → windows    rose → rose",
                 Side::Toggle("AutoNonVnRestore"),
+            ),
+            row(
+                "Ưu tiên từ tiếng Anh trùng phím",
+                prefer_english,
+                "is → is    em is → em í",
+                Side::Toggle("PreferEnglish"),
             ),
             row(
                 "Phím chốt chữ",
@@ -587,20 +652,14 @@ fn advanced(s: &State) -> Vec<Block> {
             row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
         ],
     );
-    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
-        "Vẫn hiện: ở Kiểu cũ, Windows luôn báo ENG, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
+    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::Alone) {
+        "Vẫn hiện: chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
+    } else if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
+        "Vẫn hiện: ở Kiểu UniKey, Windows luôn báo ENG, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
     } else if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
     } else {
         "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
-    };
-    let shown = match s.style {
-        None => NOT_LISTED,
-        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
-        Some(Style::English) => {
-            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
-        }
-        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
     };
     all.extend([
         Block::Heading("Khác"),
@@ -616,7 +675,6 @@ fn advanced(s: &State) -> Vec<Block> {
             "a--b → a—b",
             Side::Toggle("DoubleHyphenToEmDash"),
         ),
-        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")),
         row("Báo khi đổi Anh / Việt", "Hiện ô nhỏ ở góc màn hình trong 2 giây.", "", Side::Choice("SwitchNotice"))
             .last(),
@@ -650,6 +708,11 @@ fn quick(s: &State) -> Vec<Block> {
             cancel: s.editing.is_some(),
         },
         Block::Note(edit.hint),
+        Block::Offer(
+            "Tin nhắn mẫu, địa chỉ, chữ ký có xuống dòng thì soạn ở trang riêng.".into(),
+            "templates",
+            "Soạn mẫu nhiều dòng…",
+        ),
         Block::Gap(12),
         Block::MacroFind,
     ]);
@@ -657,8 +720,10 @@ fn quick(s: &State) -> Vec<Block> {
         let keys = macros::some(&macros::keys(&s.offer));
         all.push(Block::Offer(format!("Tệp ghi khác ở: {keys}."), "take-file", "Dùng chữ của tệp"));
     }
-    all.push(if table.is_empty() {
-        note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey? Nhập tệp gõ tắt của nó (ukmacro.txt).")
+    all.push(if s.macros_unread {
+        note("Không đọc được bảng gõ tắt đã lưu, nên tạm không cho sửa để khỏi ghi đè. Đóng rồi mở lại cửa sổ này; vẫn vậy thì khôi phục từ bản sao lưu.")
+    } else if table.is_empty() {
+        note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey hay EVKey? Nhập tệp gõ tắt của nó (ukmacro.txt, evkmacro.txt).")
     } else if s.shown("macros").is_empty() {
         Block::Note(format!("Không có gõ tắt nào khớp “{}”.", s.text("macro-find").trim()))
     } else {
@@ -726,10 +791,16 @@ fn quick(s: &State) -> Vec<Block> {
         ),
         row("Hai dấu cách ra dấu chấm", "Gõ hai dấu cách liền nhau để kết câu.", "xong␣␣ → xong. ", Side::Toggle("DoubleSpaceToPeriod")),
         row(
-            "Tự viết hoa đầu câu và đầu dòng",
-            "Chữ đầu tiên sau . ! ? và dấu cách, sau Enter, hoặc ở đầu ô trống tự viết hoa. Đầu ô chỉ ở ô cho đọc được chữ.",
+            "Tự viết hoa đầu câu",
+            "Chữ đầu tiên sau . ! ? và dấu cách hoặc Enter.",
             "xong. roi → xong. Roi",
             Side::Toggle(keys::CAPITALS),
+        ),
+        row(
+            "Tự viết hoa đầu dòng",
+            "Chữ đầu tiên sau Enter hoặc ở đầu ô trống. Đầu ô chỉ ở ô cho đọc được chữ. Nên tắt nếu tên đăng nhập bị viết hoa.",
+            "xin → Xin",
+            Side::Toggle(keys::LINE_START),
         )
         .last(),
     ]);
@@ -1032,6 +1103,24 @@ mod tests {
     }
 
     #[test]
+    fn preferring_english_needs_telex_and_restoring() {
+        let mut s = defaults();
+        let name = "Ưu tiên từ tiếng Anh trùng phím";
+        assert!(s.enabled("PreferEnglish"));
+        assert!(help(&page(&s, 2, None), name).starts_with("is, of"));
+        for (key, value, on) in [
+            ("InputMethod", "Telex + VNI", true),
+            ("InputMethod", "VNI", false),
+            ("InputMethod", "Telex", true),
+            ("AutoNonVnRestore", "0", false),
+        ] {
+            s.values.insert(key, value);
+            assert_eq!(s.enabled("PreferEnglish"), on, "{key} {value}");
+        }
+        assert!(help(&page(&s, 2, None), name).starts_with("Chỉ dùng khi gõ Telex"));
+    }
+
+    #[test]
     fn a_closed_group_is_one_stop() {
         let mut s = defaults();
         s.open.clear();
@@ -1047,6 +1136,7 @@ mod tests {
                 "GuessDiacritics",
                 "KeepAfter",
                 "AutoNonVnRestore",
+                "PreferEnglish",
                 "LockWordKey",
                 "group-charset",
                 "OutputCharset",
@@ -1065,31 +1155,36 @@ mod tests {
         let mut s = defaults();
         let first = |s: &State| stops(s, &page(s, 0, None));
         // In no language: nothing to set, and the line says where to put it back.
-        // The listing is chosen on Nâng cao: the first page keeps to the default window.
-        let more = |s: &State| stops(s, &page(s, 2, None));
-        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
-        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("Kiểm tra máy"));
         assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Kiểm tra máy"));
         s.style = Some(Style::Windows);
-        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, STARTUP]);
-        assert!(more(&s).contains(&SWITCH_STYLE));
+        assert_eq!(first(&s)[..5], [VIETNAMESE, "InputMethod", SWITCH_KEY, SWITCH_STYLE, STARTUP]);
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
-            ("Ctrl+Shift", "Theo Windows (VIE / ENG)")
+            ("Ctrl+Shift", "Theo Windows")
         );
-        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("VIE và ENG"));
         assert_eq!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt"), "Win+Space lúc nào cũng dùng được.");
         s.switch_key = Key::AltShift;
         assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Windows có sẵn"));
         (s.style, s.switch_key) = (Some(Style::English), Key::None);
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
-            ("Chỉ Win+Space", "Kiểu cũ (như UniKey)")
+            ("Chỉ Win+Space", "Kiểu UniKey")
         );
-        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
+        s.style = Some(Style::Alone);
+        assert_eq!(
+            (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
+            ("Chỉ bấm biểu tượng V / E", "Chỉ Ngó Sen")
+        );
+        assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím tiếng Anh"));
+        s.style = Some(Style::English);
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.
         s.fixing = true;
-        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
     }
 
     #[test]
@@ -1149,7 +1244,7 @@ mod tests {
         assert!(!first(&s).contains(&"hotkey-use"));
         s.capture = Some(Capture::default());
         // Tab skips the button that cannot be used yet.
-        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", STARTUP]);
+        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", SWITCH_STYLE]);
         assert!(!s.enabled("hotkey-use"), "nothing pressed yet");
         let says = |text: &str, taken| {
             let pressed = Hotkey::parse(text).unwrap();
@@ -1238,16 +1333,19 @@ mod tests {
         s.kept = Some(BTreeSet::new());
         let page_ = |s: &State| page(s, 1, None);
         assert!(texts(&page_(&s)).contains("Đang bớt khoảng") && texts(&page_(&s)).contains("Chưa có gõ tắt nào"));
-        let first = ["Macros", "macro-key", "macro-text", "macro-find", "import", "chat-view", "ChatShorthand", "W2U"];
+        let first =
+            ["Macros", "macro-key", "macro-text", "templates", "macro-find", "import", "chat-view", "ChatShorthand"];
         assert_eq!(stops(&s, &page_(&s))[..8], first);
         s.fill("macros", vec![("vn".into(), "Việt Nam".into())]);
         s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
         s.offer = vec![("vn".into(), "Viet Nam".into())];
         s.editing = Some("vn".into());
-        assert_eq!(
-            stops(&s, &page_(&s))[1..9],
-            ["macro-key", "macro-text", "macro-add", "macro-cancel", "macro-find", "import", "export", "take-file"]
-        );
+        assert_eq!(stops(&s, &page_(&s))[1..6], ["macro-key", "macro-text", "macro-add", "macro-cancel", "templates"]);
+        assert_eq!(stops(&s, &page_(&s))[6..10], ["macro-find", "import", "export", "take-file"]);
+        s.macros_unread = true;
+        assert!(texts(&page_(&s)).contains("Không đọc được bảng gõ tắt"));
+        assert!(!["macro-add", "templates", "import", "export"].iter().any(|id| s.enabled(id)));
+        s.macros_unread = false;
         s.texts.insert("macro-find", "xyz".into());
         s.search("macros");
         assert!(texts(&page_(&s)).contains("khớp “xyz”"));
@@ -1260,6 +1358,25 @@ mod tests {
         );
         s.values.insert("InputMethod", "VNI");
         assert!(help(&page_(&s), "Phụ âm đầu một phím").contains("fan1"));
+    }
+
+    #[test]
+    fn the_page_for_several_lines_keeps_its_rows_while_an_entry_changes() {
+        let pair = |k: &str, t: &str| (k.to_string(), t.to_string());
+        let mut s = defaults();
+        s.fill("macros", vec![pair("bg", "Báo giá"), pair("stk", "123"), pair("gia", "9k")]);
+        assert_eq!(stops(&s, &page(&s, 1, Some("templates")))[..2], ["template-find", "template-add"]);
+        s.texts.insert("template-find", "giá".into());
+        s.search("templates");
+        assert_eq!((s.shown("templates"), s.shown("macros").len()), (&[0][..], 3));
+        s.template = templates::Draft::of(&pair("bg", "Báo giá"));
+        assert!(s.template_problem().is_some_and(|p| p.unfinished) && s.enabled("template-delete"));
+        s.texts.extend([("template-key", " STK ".to_string()), ("template-text", "x".into())]);
+        assert!(s.template_problem().unwrap().text.contains("“stk” đã dùng"));
+        s.fill("macros", vec![pair("bg", "khác"), pair("stk", "123"), pair("gia", "9k")]);
+        assert_eq!(s.shown("templates"), [0], "still there, though it no longer matches");
+        s.fill("macros", vec![pair("gia", "giá")]);
+        assert_eq!(s.shown("templates"), [0]);
     }
 
     #[test]

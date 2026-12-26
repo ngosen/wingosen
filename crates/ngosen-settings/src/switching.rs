@@ -2,6 +2,8 @@
 //! keyboard can be listed. Windows keeps two keys, one between languages and one between the keyboards
 //! of a language (`Keyboard Layout\Toggle`): "1" is Alt+Shift, "2" Ctrl+Shift, "3" none.
 
+use wingosen_typing::own_mode::SwitchKey;
+
 /// Where the keyboard is listed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Style {
@@ -10,6 +12,8 @@ pub enum Style {
     /// Under an English language, as UniKey users expect: the taskbar keeps showing ENG, and the key
     /// between the keyboards of a language switches.
     English,
+    /// As `English`, with Windows' plain keyboards of that language taken off: Ngó Sen types both.
+    Alone,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -23,7 +27,18 @@ pub enum Key {
 
 impl Style {
     /// In the order of the box's items.
-    pub const ALL: [Style; 2] = [Style::Windows, Style::English];
+    pub const ALL: [Style; 3] = [Style::Windows, Style::English, Style::Alone];
+
+    /// Whether Ngó Sen switches V / E itself instead of Windows switching keyboards.
+    pub fn own_mode(self) -> bool {
+        self != Style::Windows
+    }
+}
+
+/// A plain keyboard, such as 0409:00000409.
+fn plain(tip: &str) -> bool {
+    let hex = |s: &str, len| s.len() == len && u32::from_str_radix(s, 16).is_ok();
+    tip.split_once(':').is_some_and(|(language, layout)| hex(language, 4) && hex(layout, 8))
 }
 
 /// The end of Ngó Sen's entry in a language's keyboards, after the four digits of the language.
@@ -41,12 +56,25 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
     let ours: Vec<&str> = languages.iter().filter_map(|l| our_tip(&l.1)).collect();
     if ours.iter().any(|t| t[..4].eq_ignore_ascii_case("042A")) {
         Some(Style::Windows)
+    } else if ours.is_empty() {
+        None
+    } else if languages.iter().any(|l| our_tip(&l.1).is_some() && l.1.iter().any(|t| plain(t))) {
+        Some(Style::English)
     } else {
-        (!ours.is_empty()).then_some(Style::English)
+        Some(Style::Alone)
     }
 }
 
 impl Key {
+    /// As SwitchTapTaken keeps it: alone, the key is Ngó Sen's from the start, not Windows'.
+    pub fn taken(self) -> &'static str {
+        match self {
+            Key::AltShift => SwitchKey::AltShift.saved(),
+            Key::CtrlShift => SwitchKey::CtrlShift.saved(),
+            Key::None => "",
+        }
+    }
+
     /// In the order of the box's items.
     pub const ALL: [Key; 3] = [Key::CtrlShift, Key::AltShift, Key::None];
 
@@ -80,7 +108,7 @@ impl Key {
 pub fn key(style: Style, language: &str, layout: &str) -> Key {
     match style {
         Style::Windows => Key::from(language),
-        Style::English => Key::from(layout),
+        Style::English | Style::Alone => Key::from(layout),
     }
 }
 
@@ -91,6 +119,8 @@ pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) ->
     let clash = |v: &str| key != Key::None && Key::from(v) == key;
     match style {
         Style::Windows => (key.value(), if clash(layout) { "3" } else { layout }),
+        // Ctrl+Shift is what the input method falls back to: never Windows' key between languages.
+        Style::Alone => (if clash(language) || Key::from(language) == Key::CtrlShift { "3" } else { language }, key.value()),
         Style::English => {
             let other = if key == Key::CtrlShift { Key::AltShift } else { Key::CtrlShift };
             (if clash(language) { other.value() } else { language }, key.value())
@@ -112,6 +142,10 @@ mod tests {
         assert_eq!(style(&list(&[("en-GB", &["0809:00000809", &en])])), Some(Style::English));
         assert_eq!(style(&list(&[("en-GB", &[&en]), ("vi", &[&vi])])), Some(Style::Windows));
         assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &["042A:0000042A"])])), None);
+        // Without a plain keyboard beside it; those of other languages do not count.
+        assert_eq!(style(&list(&[("en-GB", &[&en]), ("en-US", &["0409:00000409"])])), Some(Style::Alone));
+        assert_eq!(style(&list(&[("en-GB", &["0809:00000452", &en])])), Some(Style::English));
+        assert_eq!(style(&list(&[("en-GB", &[]), ("vi", &[&vi])])), Some(Style::Windows));
         // Another input method's entry is as long but not ours.
         let other = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";
         assert_eq!(style(&list(&[("vi", &[other])])), None);
@@ -141,6 +175,10 @@ mod tests {
         assert_eq!(values(Style::English, Key::CtrlShift, "1", "2"), ("1", "2"));
         assert_eq!(values(Style::English, Key::AltShift, "1", "2"), ("2", "1"));
         assert_eq!(values(Style::English, Key::None, "2", "2"), ("2", "3"));
+        // Alone, Ctrl+Shift stays free for the input method whatever the key.
+        assert_eq!(values(Style::Alone, Key::AltShift, "1", "2"), ("3", "1"));
+        assert_eq!(values(Style::Alone, Key::AltShift, "2", "2"), ("3", "1"));
+        assert_eq!(values(Style::Alone, Key::CtrlShift, "1", "2"), ("1", "2"));
         // The grave accent, which Windows offers for some languages, stays where the user put it.
         assert_eq!(values(Style::English, Key::AltShift, "4", "2"), ("4", "1"));
         assert_eq!(values(Style::Windows, Key::CtrlShift, "1", "4"), ("2", "4"));
@@ -148,7 +186,7 @@ mod tests {
 
     #[test]
     fn what_is_written_reads_back_as_the_key() {
-        for style in [Style::Windows, Style::English] {
+        for style in Style::ALL {
             for k in [Key::CtrlShift, Key::AltShift, Key::None] {
                 for (language, layout) in [("1", "2"), ("2", "3"), ("3", "3"), ("2", "2"), ("1", "1")] {
                     let (a, b) = values(style, k, language, layout);

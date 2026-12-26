@@ -8,6 +8,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
+    TF_IPP_FLAG_ENABLED, TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetPropW, PostMessageW, WM_APP};
 use windows_core::{PCWSTR, w};
@@ -30,6 +31,17 @@ const MSG_ENDED: u32 = WM_APP + 0x102;
 /// Another program just rewrote a word typed here. Must match ngosen-tray's
 /// `MSG_OVERWRITTEN`.
 const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
+
+/// Ctrl+Shift was tapped in an app whose keys Windows hides from the program. Must match
+/// ngosen-tray's `MSG_APP_SWITCH_TAP`.
+const MSG_APP_SWITCH_TAP: u32 = WM_APP + 0x107;
+/// wParam: a thread whose input method follows the UniKey style's mode. A message of its own: an
+/// older program takes any lParam but 0 of `MSG_STATE` for "on". Must match ngosen-tray's
+/// `MSG_FOLLOWS_MODE`.
+const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
+/// Property of the program's window while it wants `MSG_APP_SWITCH_TAP`. Must match ngosen-tray's
+/// `ASKS_FOR_TAPS`.
+const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
 
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
@@ -76,6 +88,10 @@ thread_local! {
 }
 
 pub fn tell(on: bool) {
+    if on {
+        // First, so that the program knows it when the state comes.
+        post(MSG_FOLLOWS_MODE, 0);
+    }
     TOLD.set(post(MSG_STATE, on as isize).map_or(0, |h| h.0 as isize));
 }
 
@@ -90,6 +106,46 @@ pub fn tell_new() {
 /// Tells that this thread ends, which is no switch.
 pub fn tell_ended() {
     post(MSG_ENDED, 0);
+}
+
+/// Whether no plain keyboard is on in the language Ngo Sen is chosen under. As `alone` in
+/// ngosen-tray's profiles.rs.
+fn alone() -> windows_core::Result<bool> {
+    let Some(home) = active_profile().map(|p| p.langid) else { return Ok(false) };
+    unsafe {
+        let mgr: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        let profiles = mgr.EnumProfiles(0)?;
+        loop {
+            let mut p = [TF_INPUTPROCESSORPROFILE::default()];
+            let mut got = 0u32;
+            if profiles.Next(&mut p, &mut got).is_err() || got == 0 {
+                return Ok(true);
+            }
+            let p = p[0];
+            if p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.dwFlags & TF_IPP_FLAG_ENABLED != 0 && p.langid == home {
+                return Ok(false);
+            }
+        }
+    }
+}
+
+/// What decides where a tap of Ctrl+Shift goes.
+pub fn tapped() -> wingosen_typing::own_mode::Tapped {
+    let window = window();
+    let tray = window.is_some();
+    wingosen_typing::own_mode::Tapped {
+        tray,
+        tray_asks: window.is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ASKS_FOR_TAPS) }.0.is_null()),
+        elevated: crate::config::elevated(),
+        sandboxed: crate::langbar::sandboxed(),
+        taken: crate::config::ctrl_shift_taken(),
+        alone: !tray && !crate::config::windows_has_ctrl_shift() && alone().unwrap_or(false),
+    }
+}
+
+/// Asks the program to switch.
+pub fn tell_switch_tap() {
+    post(MSG_APP_SWITCH_TAP, 0);
 }
 
 /// Tells that another program rewrote a word typed in this thread.

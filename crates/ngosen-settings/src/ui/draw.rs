@@ -142,6 +142,10 @@ impl Canvas {
 
     /// One line, cut with an ellipsis when too long, centred on `mid`.
     pub fn line(&self, s: &str, font: HFONT, color: u32, x: i32, mid: i32, width: i32) {
+        // An empty vector's address is no address: Wine reads there even for no letters.
+        if s.is_empty() {
+            return;
+        }
         let wide: Vec<u16> = s.encode_utf16().collect();
         let mut r = RECT { left: x, top: mid - 200, right: x + width, bottom: mid + 200 };
         unsafe {
