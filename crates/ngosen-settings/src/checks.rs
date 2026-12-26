@@ -441,8 +441,8 @@ try {
             $left = @($now | Where-Object { $_.LanguageTag -match '^vi(-|$)' })
             if ($substitutes -and $substitutes.GetValue('0000042a') -eq '00000409') {
                 if ($left.Count -eq 0) {
-                    $preload = Get-Item ($layouts + '\Preload')
-                    $names = @($preload.GetValueNames() | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
+                    $preload = Get-Item ($layouts + '\Preload') -ErrorAction SilentlyContinue
+                    $names = @($preload | Where-Object { $_ } | ForEach-Object { $_.GetValueNames() } | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
                     $keep = @($names | ForEach-Object { $preload.GetValue($_) } | Where-Object { $_ -ne '0000042a' })
                     if ($keep.Count -gt 0) {
                         for ($i = 0; $i -lt $names.Count; $i++) {
@@ -453,7 +453,10 @@ try {
                         Remove-ItemProperty $hidden '0000042a' -ErrorAction SilentlyContinue
                         $code = 4
                     }
-                } elseif (@($left | ForEach-Object { $_.InputMethodTips }) -inotcontains '042A:00000409') {
+                } elseif (@($left | ForEach-Object { $_.InputMethodTips }) -icontains '042A:00000409') {
+                    # The user's own, back from the saved ones: shown again.
+                    Remove-ItemProperty $hidden '0000042a' -ErrorAction SilentlyContinue
+                } else {
                     if (-not (Test-Path $hidden)) { New-Item $hidden -Force | Out-Null }
                     Set-ItemProperty $hidden '0000042a' '00000409' -Type String
                 }

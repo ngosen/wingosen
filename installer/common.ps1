@@ -477,7 +477,11 @@ public static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
 # In the style of UniKey, with a Vietnamese keyboard of the user's own.
 function Hide-DummyLayout {
     $tips = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -match '^vi(-|$)' } | ForEach-Object { $_.InputMethodTips })
-    if ($tips.Count -eq 0 -or $tips -icontains '042A:00000409') { return }
+    if ($tips.Count -eq 0) { return }
+    if ($tips -icontains '042A:00000409') {
+        Remove-ItemProperty $HiddenLayoutsKey '0000042a' -ErrorAction SilentlyContinue
+        return
+    }
     $substitutes = Get-Item 'HKCU:\Keyboard Layout\Substitutes' -ErrorAction SilentlyContinue
     if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
     if (-not (Test-Path $HiddenLayoutsKey)) { New-Item $HiddenLayoutsKey -Force | Out-Null }
@@ -512,7 +516,8 @@ function Remove-LeftoverLayout {
     $layouts = 'HKCU:\Keyboard Layout'
     $substitutes = Get-Item "$layouts\Substitutes" -ErrorAction SilentlyContinue
     if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
-    $preload = Get-Item "$layouts\Preload"
+    $preload = Get-Item "$layouts\Preload" -ErrorAction SilentlyContinue
+    if (-not $preload) { return }
     $names = @($preload.GetValueNames() | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
     $keep = @($names | ForEach-Object { $preload.GetValue($_) } | Where-Object { $_ -ne '0000042a' })
     if ($keep.Count -eq 0) { return }
