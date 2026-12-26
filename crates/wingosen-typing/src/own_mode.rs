@@ -133,7 +133,7 @@ const IN_FRONT_MS: u64 = 500;
 
 /// Whether an app's report that Ngó Sen is on means the user came back to it with Win+Space, which
 /// asks for Vietnamese: from another keyboard, in the window in front. `was_on` is the app's last
-/// report, or the session's keyboard when it has made none.
+/// report; when it has made none, the session's keyboard, or true where each window has its own.
 pub fn back_from_other_keyboard(was_on: bool, on: bool, in_front_ms: u64, own_switch: bool) -> bool {
     on && !was_on && in_front_ms >= IN_FRONT_MS && !own_switch
 }
