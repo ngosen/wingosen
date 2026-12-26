@@ -51,4 +51,3 @@ ConvertHotkey	string	off	off|ctrl+shift+f9|ctrl+alt+f9
 Log	dword	0	0|1|2
 # Read by the tray program, not the input method (crates/ngosen-tray/src/app.rs).
 UpdateCheck	dword	1	1|0
-SwitchNotice	string	bottom-right	bottom-right|bottom-left|top-right|top-left|off

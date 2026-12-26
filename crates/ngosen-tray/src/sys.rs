@@ -324,15 +324,6 @@ pub fn light_taskbar() -> bool {
     ) == Some(1)
 }
 
-/// Whether apps are light: also when Windows does not say.
-pub fn light_apps() -> bool {
-    dword_at(
-        HKEY_CURRENT_USER,
-        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-        w!("AppsUseLightTheme"),
-    ) != Some(0)
-}
-
 /// Whether this is Windows 10 (build below 22000). Read from the registry:
 /// GetVersionEx answers for the version a manifest names.
 pub fn windows_10() -> bool {
@@ -431,14 +422,6 @@ pub fn fill<const N: usize>(field: &mut [u16; N], s: &str) {
         i += 1;
     }
     field[i] = 0;
-}
-
-/// Whether the screen is taken by a full-screen app: a game, a film, a
-/// presentation.
-pub fn full_screen() -> bool {
-    use windows::Win32::UI::Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
-    unsafe { SHQueryUserNotificationState() }
-        .is_ok_and(|s| [QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN].contains(&s))
 }
 
 /// Per-monitor DPI awareness, looked up at run time: the call arrived in

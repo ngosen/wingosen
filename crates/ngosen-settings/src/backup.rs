@@ -32,6 +32,9 @@ const NOT_ONE: &str = "Đây không phải tệp sao lưu của Ngó Sen, hoặc
 /// 1.3 or earlier, where that meant on.
 pub use crate::keys::SPELLED_OUT;
 
+/// Settings of earlier versions with nothing left to set: a file holding one restores in full.
+const REMOVED: &[&str] = &["SwitchNotice"];
+
 /// Where the settings and the kept abbreviations live.
 pub trait Place: Registry {
     /// The chat abbreviations kept as typed, in lower case.
@@ -293,6 +296,7 @@ impl Backup {
                         (Some(s), None) if matches!(value, Json::Null) => {
                             settings.insert(s.name, SPELLED_OUT.contains(&s.name).then_some("1"));
                         }
+                        _ if REMOVED.contains(&name.as_str()) => {}
                         _ => data.skipped += 1,
                     }
                 }
@@ -749,10 +753,18 @@ pub mod tests {
         let mut old = read(sample).unwrap();
         assert!(old.apps.replace(vec![]).is_none(), "a file from before leaves the apps alone");
         let settings = old.settings.as_mut().unwrap();
-        for new in ["SwitchNotice", "FixMisspellings", "PreferEnglish"] {
+        for new in ["FixMisspellings", "PreferEnglish"] {
             assert!(settings.insert(new, None).is_none(), "and a setting it did not know");
         }
         assert_eq!(old.write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
+    }
+
+    #[test]
+    fn a_setting_since_removed_is_no_loss() {
+        let read = |all: &str| read(&windows(&format!(r#""settings":{{{all}}}"#))).unwrap();
+        let old = read(r#""SwitchNotice":"top-left","LockWordKey":"shift""#);
+        assert_eq!((old.settings.unwrap().len(), old.skipped), (1, 0));
+        assert_eq!(read(r#""Unheard":"1""#).skipped, 1);
     }
 
     #[test]
