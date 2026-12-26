@@ -1,14 +1,13 @@
 //! What the macro table and the chat abbreviations on Gõ nhanh do.
 use super::*;
 use crate::macros::{self, Pair};
-use crate::store::Area;
 use crate::{chat, sys};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 
 /// The saved table and what is kept as typed, read again.
 pub fn read() {
-    let table = macros::from_lines(&store::list(&User, Area::Macros, macros::NAME));
+    let table = store::macro_table(&User).unwrap_or_default();
     let kept = chat::kept(&counts()).ok();
     with(|a| {
         if a.state.entries("macros") != table {
@@ -45,7 +44,7 @@ fn to_field(hwnd: HWND, id: Id) {
 }
 
 fn write(hwnd: HWND, next: &[Pair], done: &str) -> bool {
-    let saved = in_turn(|| store::save_list(&mut User, Area::Macros, macros::NAME, &macros::to_lines(next)));
+    let saved = in_turn(|| store::save_macros(&mut User, next));
     show_saved(hwnd, saved, done, "Không lưu được gõ tắt: Windows không cho ghi cài đặt.")
 }
 

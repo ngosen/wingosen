@@ -588,7 +588,7 @@ pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
 
 /// Largest macro table read, in UTF-16 units: the most lines the table may
 /// hold at their longest, with room to spare.
-const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
+const MAX_TABLE_UNITS: usize = 9 * 1024 * 1024;
 
 /// Held from reading the settings to handing them on: of two threads that
 /// read them, the one that read last publishes last.
@@ -596,7 +596,8 @@ static MACROS_LOADING: Mutex<()> = Mutex::new(());
 
 /// Gives the typing core the user's macros and the chat abbreviations: the
 /// Macros, CapitalizeMacros and ChatShorthand switches, and the table in the
-/// subkey Macros (value Table, lines of "abbreviation<TAB>text"). The subkey
+/// subkey Macros (value Table, lines of "abbreviation<TAB>text", and value
+/// Templates, see `split_table`). The subkey
 /// is not readable from app containers (Start search), where macros then stay
 /// off. Read on each activation and each save: a save while no service in the
 /// process was active reaches it at the next activation. Unchanged, it costs
@@ -617,7 +618,8 @@ pub fn load_macros() {
 /// The table's lines; none when the subkey is missing, unreadable or too
 /// large. The text is never logged.
 fn macro_lines() -> Vec<String> {
-    multi_sz(w!("Software\\NgoSen\\Macros"), w!("Table"))
+    let part = |value| multi_sz(w!("Software\\NgoSen\\Macros"), value);
+    wingosen_typing::join_table(part(w!("Table")), &part(w!("Templates")))
 }
 
 /// DictionaryWords: words counted as Vietnamese on top of the core's list

@@ -4,7 +4,7 @@
 use crate::keys;
 use crate::machine::{AppLines, Check, ExtraKeyboards, NGO_SEN, PLAIN, same};
 use crate::registry::{self, User, machine_text, user_value};
-use crate::store::{self, Area, Registry, Value};
+use crate::store::{self, Area, Value};
 use crate::switching::{self, Key, Style, TIP_SUFFIX};
 use crate::{dll, startup, sys};
 use std::fs::File;
@@ -633,8 +633,9 @@ pub fn report() -> String {
     lines.push("[Settings]".into());
     lines.extend(keys::ALL.iter().map(|s| format!("  {}: {}", s.name, store::get(&User, s.name))));
     // The macro key may be unreadable (a profile restored under another account); the rest still helps.
-    let macros = User.read(Area::Macros, "Table").map(|v| v.as_ref().and_then(Value::as_list).map_or(0, |l| l.len()));
-    lines.push(format!("  Macro lines: {}", macros.map_or("unreadable".into(), |n| n.to_string())));
+    let macros = crate::store::macro_table(&User).map(|t| (t.len(), t.iter().filter(|p| p.1.contains('\n')).count()));
+    let count = macros.map_or("unreadable".into(), |(all, long)| format!("{all}, {long} of several lines"));
+    lines.push(format!("  Macros: {count}"));
     let own = crate::store::list(&User, Area::Main, crate::apps::NAME);
     lines.extend(crate::apps::rules(&own).iter().map(|r| {
         let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");

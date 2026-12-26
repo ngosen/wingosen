@@ -9,6 +9,8 @@ use wingosen_typing::{
 };
 
 pub const NAME: &str = "Table";
+/// The macros of several lines or a long one, see `split_table`.
+pub const TEMPLATES: &str = "Templates";
 pub type Pair = (String, String);
 
 // Unikey reads the version from this line; 1 means UTF-8 text.
@@ -31,8 +33,14 @@ pub fn find(table: &[Pair], key: &str) -> Option<usize> {
 pub fn from_lines(lines: &[String]) -> Vec<Pair> {
     parse_table(lines)
 }
-pub fn to_lines(table: &[Pair]) -> Vec<String> {
-    table.iter().map(|(k, t)| format!("{k}\t{t}")).collect()
+
+/// Files hold a macro on one line: a line break in a text is written as EVKey does.
+const FILE_BREAK: char = '\u{fffe}';
+fn to_file(text: &str) -> String {
+    text.replace('\n', "\u{fffe}")
+}
+pub fn from_file(text: &str) -> String {
+    text.replace(FILE_BREAK, "\n")
 }
 
 /// The two fields over the table: what their button does, and the line under them.
@@ -122,12 +130,6 @@ pub fn decode(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// EVKey keeps a macro's text on one line by writing U+FFFE for each line break in it. None for such a
-/// text, as a text here is one line.
-fn evkey_text(text: &str) -> Option<&str> {
-    (!text.contains('\u{fffe}')).then_some(text)
-}
-
 /// What a macro file holds.
 #[derive(Default)]
 pub struct Parsed {
@@ -180,17 +182,17 @@ pub fn parse_file(text: &str) -> Parsed {
         // No key holds a tab or a colon, so the first of them ends the key. The text stays as written:
         // spaces in it are the user's.
         let parts = if evkey {
-            line.split_once("||").and_then(|(key, text)| Some((key, evkey_text(text)?)))
+            line.split_once("||")
         } else {
             line.split_once(['\t', ':'])
         };
         let (key, value) = parts.unwrap_or(("", ""));
-        let key = key.trim();
-        if !valid_abbreviation(key) || !valid_text(value) {
+        let (key, value) = (key.trim(), from_file(value));
+        if !valid_abbreviation(key) || !valid_text(&value) {
             skipped.push(i + 1);
             continue;
         }
-        let pair = (key.to_string(), value.to_string());
+        let pair = (key.to_string(), value);
         match at.get(&key.to_lowercase()) {
             Some(&n) => found[n] = pair,
             None => {
@@ -312,7 +314,7 @@ pub fn unikey_rows(table: &[Pair]) -> Vec<&Pair> {
     let mut kept = vec![];
     for p in table {
         let fits = p.0.len() <= UNIKEY_MAX_KEY
-            && p.0.len() + 1 + p.1.len() + 2 <= UNIKEY_MAX_LINE
+            && p.0.len() + 1 + to_file(&p.1).len() + 2 <= UNIKEY_MAX_LINE
             && !p.0.chars().chain(p.1.chars()).any(|c| c > '\u{ffff}');
         let size = 4 * (p.0.chars().count() + 1 + p.1.chars().count() + 1);
         if fits && kept.len() < UNIKEY_MAX_ROWS && memory + size <= UNIKEY_MEMORY {
@@ -325,13 +327,13 @@ pub fn unikey_rows(table: &[Pair]) -> Vec<&Pair> {
 
 /// The file Unikey reads, in UTF-8 as the header says.
 pub fn unikey_file(table: &[Pair]) -> String {
-    let rows: String = unikey_rows(table).iter().map(|(k, t)| format!("{k}:{t}\r\n")).collect();
+    let rows: String = unikey_rows(table).iter().map(|(k, t)| format!("{k}:{}\r\n", to_file(t))).collect();
     format!("{HEADER}\r\n{rows}")
 }
 
 /// A copy that keeps every row.
 pub fn tabs_file(table: &[Pair]) -> String {
-    table.iter().map(|(k, t)| format!("{k}\t{t}\r\n")).collect()
+    table.iter().map(|(k, t)| format!("{k}\t{}\r\n", to_file(t))).collect()
 }
 
 #[cfg(test)]
@@ -350,12 +352,12 @@ mod tests {
     fn a_file_evkey_saved_is_read() {
         let head = "\u{feff}\u{4}<<Đây là dòng làm dấu Unicode, không được sửa hoặc xoá dòng này>>\u{4}\r\n";
         let (found, skipped) = lines(&format!(
-            "{head}>=||≥\r\nweb||https://a.b/c||d\r\nsig||một\u{fffe}hai\r\nko||không\r\nhn:Hà Nội\r\n"
+            "{head}>=||≥\r\nweb||https://a.b/c||d\r\nsig||một\u{fffe}\u{fffe}hai\r\nko||không\r\nhn:Hà Nội\r\n"
         ));
-        assert_eq!(pairs(&found), ">==≥|web=https://a.b/c||d|ko=không");
-        // A text of two lines, and a line of another kind of file.
-        assert_eq!(skipped, [4, 6]);
-        let none = parse_file(&format!("{head}sig||một\u{fffe}hai\r\n"));
+        assert_eq!(pairs(&found), ">==≥|web=https://a.b/c||d|sig=một\n\nhai|ko=không");
+        // A line of another kind of file.
+        assert_eq!(skipped, [6]);
+        let none = parse_file(&format!("{head}hn:Hà Nội\r\n"));
         assert_eq!(nothing_in("e.txt", &none), "Không thêm gõ tắt nào từ “e.txt”. Bỏ qua dòng không dùng được: 2.");
         assert!(nothing_in("e.txt", &parse_file("hello\n")).contains("hn:Hà Nội"));
     }
@@ -469,11 +471,13 @@ mod tests {
             ("url", "https://a.vn"),
             (">=", "≥"),
             ("sp", " hai  khoảng "),
+            ("mau", "Dạ em chào: anh\n\nCảm ơn\n"),
             ("emo", "😀"),
         ]);
+        assert!(unikey_file(&all).contains("mau:Dạ em chào: anh\u{fffe}\u{fffe}Cảm ơn\u{fffe}\r\n"));
         assert_eq!(pairs(&parse(&tabs_file(&all))), pairs(&all));
         assert!(unikey_file(&all).starts_with(&unikey("vn:Việt Nam\r\n")));
-        assert_eq!(pairs(&parse(&unikey_file(&all))), pairs(&all[..5]), "the emoji row is left out");
+        assert_eq!(pairs(&parse(&unikey_file(&all))), pairs(&all[..6]), "the emoji row is left out");
         let heavy: Vec<Pair> = (0..300).map(|i| (format!("k{}", letters(i)), "a".repeat(500))).collect();
         assert_eq!(unikey_rows(&heavy).len(), 259);
         // Left out, a long key cannot shadow the short one it starts with, nor a long row become two.
@@ -489,7 +493,7 @@ mod tests {
     #[test]
     fn the_fields_say_what_their_button_does() {
         let own = table(&[("vn", "Việt Nam"), ("hn", "Hà Nội")]);
-        let long = "x".repeat(501);
+        let long = "x".repeat(2001);
         let e = |editing, key, text| edit(&own, editing, key, text);
         assert!(!e(None, "", "").usable);
         assert_eq!((e(None, "sg", "Sài Gòn").button, e(None, "sg", "Sài Gòn").usable), ("Thêm", true));
@@ -498,7 +502,7 @@ mod tests {
         assert!(e(Some("vn"), "hn", "x").hint.contains("Bấm Lưu"));
         assert!(e(None, "h 2", "x").hint.starts_with("Chữ tắt chỉ gồm") && !e(None, "h 2", "x").usable);
         assert!(e(None, "1iqios", "x").usable);
-        assert!(e(None, "a", &long).hint.contains("501"));
+        assert!(e(None, "a", &long).hint.contains("2001"));
         assert!(e(None, ">=", "≥").hint.contains("rồi gõ dấu cách hoặc Enter."));
         assert!(e(None, "h2o", "x").hint.contains("rồi gõ dấu cách, dấu câu hoặc Enter."));
         let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();

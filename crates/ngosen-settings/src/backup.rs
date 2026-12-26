@@ -8,7 +8,7 @@ use crate::apps;
 use crate::json::Json;
 use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START, Spec};
 use crate::linux_backup;
-use crate::macros::Pair;
+use crate::macros::{NAME, Pair, TEMPLATES};
 use crate::store::{Area, Registry, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
@@ -17,8 +17,8 @@ use wingosen_typing::{
 };
 
 const VERSION: i32 = 1;
-/// A full macro table at its longest, each letter escaped, takes 12 MB; the rest is for years of learned words.
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// A full macro table at its longest, each letter escaped, takes 48 MB; the rest is for years of learned words.
+pub const MAX_BYTES: usize = 96 * 1024 * 1024;
 /// The first line of the input method's file of learned words, and its highest count of one line.
 const LEARNED_HEADER: &str = "timsen-personal 1\n";
 const MAX_LEARNED_COUNT: u64 = 1 << 40;
@@ -80,7 +80,10 @@ fn lines(reg: &dyn Registry, area: Area, name: &str) -> Result<Vec<String>> {
 fn usable_macros(pairs: Vec<Pair>, skipped: &mut usize) -> Vec<Pair> {
     let mut list = Vec::<Pair>::new();
     let mut at = HashMap::new();
-    for p in pairs {
+    for mut p in pairs {
+        if p.1.contains('\r') {
+            p.1 = p.1.replace("\r\n", "\n");
+        }
         let key = p.0.to_lowercase();
         if !valid_abbreviation(&p.0) || !valid_text(&p.1) {
             *skipped += 1;
@@ -197,14 +200,12 @@ impl Backup {
             }
             settings.insert(LINE_START, settings[CAPITALS]);
         }
-        let table = lines(place, Area::Macros, "Table")?;
-        let pair = |l: &String| l.split_once('\t').map(|(k, t)| (k.to_string(), t.to_string()));
         let kept = place.read_kept()?;
         let keys: BTreeSet<String> = abbreviations.iter().map(|a| a.to_lowercase()).collect();
         let mut skipped = 0;
         Ok(Backup {
             settings: Some(settings),
-            macros: Some(usable_macros(table.iter().take(MAX_ENTRIES).filter_map(pair).collect(), &mut skipped)),
+            macros: Some(crate::store::macro_table(place)?),
             words: Some(usable_words(&lines(place, Area::Main, "DictionaryWords")?, &mut skipped)),
             kept: Some(keys.intersection(&kept).cloned().collect()),
             apps: Some(apps::rules(&lines(place, Area::Main, apps::NAME)?)),
@@ -500,6 +501,18 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         let Some(after) = held(spec.name).filter(|_| spec.name != LINE_START) else { continue };
         want(vec![Step::new(place, Area::Main, spec.name, after.map(value), spec.name)?]);
     }
+    if let Some(macros) = &data.macros {
+        // Two parts of one table: put back together.
+        let (rows, apart) = wingosen_typing::split_table(macros);
+        let mut group = vec![];
+        for (name, part) in [(TEMPLATES, apart), (NAME, rows)] {
+            let has = place.read(Area::Macros, name)?.and_then(|v| v.as_list()).is_some_and(|l| !l.is_empty());
+            if has || !part.is_empty() {
+                group.push(Step::new(place, Area::Macros, name, Some(Value::list(&part)), NAME)?);
+            }
+        }
+        want(group);
+    }
     let mut want_list = |area, name, after: &[String]| -> Result<()> {
         // No list and an empty one are the same to the input method.
         let has = place.read(area, name)?.and_then(|v| v.as_list()).is_some_and(|l| !l.is_empty());
@@ -508,9 +521,6 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         }
         Ok(())
     };
-    if let Some(macros) = &data.macros {
-        want_list(Area::Macros, "Table", &crate::macros::to_lines(macros))?;
-    }
     if let Some(words) = &data.words {
         if data.from_linux {
             let mine = usable_words(&lines(place, Area::Main, "DictionaryWords")?, &mut 0);
@@ -588,7 +598,7 @@ pub mod tests {
         kept_garbles: bool,
     }
     fn area(name: &str) -> Area {
-        if name == "Table" { Area::Macros } else { Area::Main }
+        if [NAME, TEMPLATES].contains(&name) { Area::Macros } else { Area::Main }
     }
     fn refused<T>() -> Result<T> {
         Err(ErrorKind::PermissionDenied.into())
@@ -908,8 +918,30 @@ pub mod tests {
     }
 
     #[test]
+    fn macros_of_several_lines_go_there_and_back_in_their_place() {
+        let mut here = mine();
+        here.list("Templates", &["1\tmau\tmột\n\nhai"]);
+        let text = file(&here);
+        let mut there = other();
+        let mut steps = into(&mut there, &text).unwrap();
+        assert_eq!((there.lines("Table"), there.lines("Templates")), (here.lines("Table"), here.lines("Templates")));
+        assert_eq!(file(&there), text);
+        // Changed since in one part, the table is not put back by halves.
+        let mut changed = other();
+        let mut half = into(&mut changed, &text).unwrap();
+        changed.list("Table", &["a\tb"]);
+        assert_eq!(undo(&mut changed, &mut half).unwrap(), 1);
+        assert_eq!((changed.lines("Table").len(), changed.lines("Templates").len()), (1, 1));
+        assert_eq!(undo(&mut there, &mut steps).unwrap(), 0);
+        assert!(there.same(&other()));
+        // A file without any clears those here.
+        into(&mut here, &file(&other())).unwrap();
+        assert!(here.lines("Templates").is_empty());
+    }
+
+    #[test]
     fn what_cannot_be_read_is_neither_saved_nor_written() {
-        for part in ["Table", "DictionaryWords", "InputMethod", OLD_LINE_START, "kept"] {
+        for part in ["Table", "Templates", "DictionaryWords", "InputMethod", OLD_LINE_START, "kept"] {
             let mut s = Fake { unreadable: part, ..other() };
             assert!(Backup::take(&s, &ABBREVIATIONS).is_err(), "{part}");
             assert!(matches!(into(&mut s, &file(&mine())), Err(Stopped::Unchanged)), "{part}");
@@ -964,7 +996,7 @@ pub mod tests {
         let lists = read(&windows("\"macros\":[{\"key\":\"VN\",\"text\":\"a\"},{\"key\":\"vn\",\"text\":\"b\"},{\"key\":\"x y\",\"text\":\"c\"},{\"key\":\"l\",\"text\":\"a\\nb\"}],\"words\":[\"B\",\"a\",\"b\",\"a1\"],\"keptAbbreviations\":[\"KO\",\"nope\"]")).unwrap();
         assert_eq!(
             (lists.skipped, lists.macros.unwrap(), lists.words.unwrap(), lists.kept.unwrap()),
-            (4, vec![("vn".into(), "b".into())], vec!["a".to_string(), "b".into()], vec!["ko".to_string()])
+            (3, vec![("vn".into(), "b".into()), ("l".into(), "a\nb".into())], vec!["a".to_string(), "b".into()], vec!["ko".to_string()])
         );
         let halves = read(&windows("\"macros\":[{\"key\":\"a\",\"text\":\"\\udc00\"},{\"key\":\"b\",\"text\":\"x\\ud83d\"},{\"key\":\"c\",\"text\":\"\\ud83d\\ude00\"}]")).unwrap();
         assert_eq!((halves.skipped, halves.macros.unwrap().len()), (2, 1));
