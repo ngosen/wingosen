@@ -21,9 +21,6 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         "LockWordKey" => &["Ctrl", "Shift", "Tắt"],
         "ModernStyle" => &["Kiểu mới: hoà, thuý", "Kiểu cũ: hòa, thúy"],
         "TrayIcon" => &["Biểu tượng màu", "Chữ một màu", "Không hiện"],
-        "SwitchNotice" => {
-            &["Góc dưới bên phải", "Góc dưới bên trái", "Góc trên bên phải", "Góc trên bên trái", "Không hiện"]
-        }
         "W2U" => &["Không: nhw → nhw", "Trừ đầu chữ: nhw → như", "Cả đầu chữ: w → ư"],
         "BracketTransform" => &["Không", "Trừ đầu chữ: ch]a → chưa", "Cả đầu chữ: [ → ơ"],
         "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
@@ -54,7 +51,6 @@ pub fn label(name: &str) -> &str {
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",
         "TrayIcon" => "Biểu tượng trên thanh tác vụ",
-        "SwitchNotice" => "Báo khi đổi Anh / Việt",
         "ConvertFrom" | "ConvertTo" => "Bảng mã",
         "ConvertCase" => "Chữ hoa, chữ thường",
         "ConvertStripDiacritics" => "Bỏ dấu",

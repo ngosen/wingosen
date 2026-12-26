@@ -35,7 +35,7 @@ fn key(name: &str) -> Key {
 const CONFIG: &str = include_str!("../../wingosen-tsf/src/config.rs");
 const TRAY: &str = include_str!("../../ngosen-tray/src/app.rs");
 /// Settings only the tray program reads.
-const TRAY_ONLY: &[&str] = &["UpdateCheck", "SwitchNotice"];
+const TRAY_ONLY: &[&str] = &["UpdateCheck"];
 
 #[test]
 fn every_key_is_read_by_the_input_method() {

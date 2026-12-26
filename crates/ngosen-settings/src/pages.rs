@@ -675,9 +675,7 @@ fn advanced(s: &State) -> Vec<Block> {
             "a--b → a—b",
             Side::Toggle("DoubleHyphenToEmDash"),
         ),
-        row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")),
-        row("Báo khi đổi Anh / Việt", "Hiện ô nhỏ ở góc màn hình trong 2 giây.", "", Side::Choice("SwitchNotice"))
-            .last(),
+        row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")).last(),
     ]);
     all
 }
@@ -1124,7 +1122,7 @@ mod tests {
     fn a_closed_group_is_one_stop() {
         let mut s = defaults();
         s.open.clear();
-        let below = ["mine", "EnableDictionary", "DoubleHyphenToEmDash", "TrayIcon", "SwitchNotice"];
+        let below = ["mine", "EnableDictionary", "DoubleHyphenToEmDash", "TrayIcon"];
         assert_eq!(stops(&s, &page(&s, 2, None)), [&[FIRST_GROUP, "group-charset"], &below[..]].concat());
         s.open.extend([FIRST_GROUP, "group-charset"]);
         s.values.insert("GuessDiacritics", "1");
@@ -1145,7 +1143,6 @@ mod tests {
                 "EnableDictionary",
                 "DoubleHyphenToEmDash",
                 "TrayIcon",
-                "SwitchNotice",
             ]
         );
     }
