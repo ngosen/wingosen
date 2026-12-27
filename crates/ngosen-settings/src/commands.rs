@@ -20,6 +20,8 @@ pub fn run(args: &[String]) -> Option<bool> {
             });
             Some(report(saved, result))
         }
+        // From the tray, when something wrote over Windows' keyboard list.
+        ["--put-keyboard-back"] => Some(checks::put_keyboard_back()),
         ["--report", file, ..] => {
             ui::start_com();
             Some(std::fs::write(file, checks::report()).is_ok())
