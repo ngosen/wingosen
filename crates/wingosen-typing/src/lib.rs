@@ -18,6 +18,7 @@ mod learning;
 mod lists;
 mod macros;
 mod overwrite;
+mod paste_watch;
 pub mod own_mode;
 mod profile;
 mod capital;
@@ -35,6 +36,7 @@ pub use app_rules::{
     AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
 };
 pub use coming_back::ComingBack;
+pub use paste_watch::PasteWatch;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, made_dibv5, not_in_source, one_edit,

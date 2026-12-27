@@ -173,8 +173,8 @@ enum Plan {
 /// What `Plan::Paste` writes.
 struct PasteEdit {
     ctx: usize,
-    /// Characters of the abbreviation.
-    erase: usize,
+    /// The abbreviation as the field shows it.
+    key: String,
     text: String,
     /// What the key does when the text cannot be pasted; None when that would
     /// type line breaks.
@@ -5570,7 +5570,7 @@ impl TextService_Impl {
             return false;
         }
         let instead = (!symbol || !text.contains('\n')).then_some(plan);
-        let edit = PasteEdit { ctx: ctx_id(ctx), erase: key.chars().count(), text, instead };
+        let edit = PasteEdit { ctx: ctx_id(ctx), key, text, instead };
         self.inner.borrow_mut().paste_edit = Some(edit);
         true
     }
@@ -5609,12 +5609,32 @@ impl TextService_Impl {
         found.get()
     }
 
+    /// What tells that the field shows the text pasted; None where the field
+    /// cannot be read, or tells its text late.
+    fn paste_watch(&self, ctx: &ITfContext, edit: &PasteEdit) -> Option<(usize, usize, wingosen_typing::PasteWatch)> {
+        if is_imm_emulated(ctx) || self.inner.borrow().as_keys {
+            return None;
+        }
+        let units = wingosen_typing::PasteWatch::units(&edit.key, &edit.text);
+        let before = Rc::new(RefCell::new(String::new()));
+        let out = before.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)? {
+                *out.borrow_mut() = edit::text_before(&sel, ec, units)?;
+            }
+            Ok(())
+        });
+        let watch = wingosen_typing::PasteWatch::new(&before.borrow(), &edit.key, &edit.text)?;
+        Some((ctx_id(ctx), units, watch))
+    }
+
     /// Pastes `Inner::paste_edit`, the key behind it. When that cannot be
     /// done, the plan for the key instead.
     fn paste_macro(&self, ctx: &ITfContext, vk: usize, lparam: LPARAM) -> Option<Plan> {
         let edit = self.inner.borrow_mut().paste_edit.take().filter(|e| e.ctx == ctx_id(ctx));
         if let Some(edit) = &edit
-            && crate::convert_key::paste::start(edit.erase, &edit.text)
+            && crate::convert_key::paste::start(edit.key.chars().count(), &edit.text, self.paste_watch(ctx, edit))
         {
             crate::convert_key::paste::hold(vk, lparam);
             // The keys just sent come behind this.
@@ -8090,6 +8110,12 @@ impl ITfTextEditSink_Impl for TextService_Impl {
     fn OnEndEdit(&self, pic: Ref<ITfContext>, ec: u32, _record: Ref<ITfEditRecord>) -> Result<()> {
         guard("OnEndEdit", || {
             let Some(ctx) = pic.as_ref() else { return Ok(()) };
+            if let Some(units) = crate::convert_key::paste::watched(ctx_id(ctx))
+                && let Ok(Some(sel)) = edit::selection(ctx, ec)
+                && let Ok(before) = edit::text_before(&sel, ec, units)
+            {
+                crate::convert_key::paste::field_reads(&before);
+            }
             let Ok(mut inner) = self.inner.try_borrow_mut() else { return Ok(()) };
             // In window-path contexts the word is read from the app's window
             // at each key; the context's own text may be a stand-in.
