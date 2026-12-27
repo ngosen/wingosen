@@ -17,6 +17,7 @@ pub struct PasteWatch {
     /// The text before the abbreviation, spaces and line breaks left out: a
     /// web editor may show them its own way.
     lead: String,
+    key: String,
     /// The text pasted, the same way.
     text: String,
     /// `lead` goes back to the start of the field.
@@ -71,7 +72,7 @@ impl PasteWatch {
             .map(bare)
             .rfind(|line| !line.is_empty())
             .filter(|line| line.chars().count() >= LAST_LINE && !bare(before).contains(line.as_str()));
-        Some(Self { lead, text: bare_text, whole: whole && extra == 0, last_line, near: 2 * units(text) + 2 * LEAD })
+        Some(Self { lead, key: bare(key), text: bare_text, whole: whole && extra == 0, last_line, near: 2 * units(text) + 2 * LEAD })
     }
 
     /// Whether `before`, the text before the caret now, holds the text pasted.
@@ -86,7 +87,8 @@ impl PasteWatch {
         } else {
             now.rfind(&self.lead).map(|at| &now[at + self.lead.len()..])
         };
-        rest.is_some_and(|rest| rest.contains(self.text.as_str()))
+        // What is left of the abbreviation may hold a short text too.
+        rest.is_some_and(|rest| !self.text.is_empty() && !self.key.starts_with(rest) && rest.contains(self.text.as_str()))
     }
 }
 
@@ -143,6 +145,17 @@ mod tests {
         assert!(w.shows(&format!("Intro .{TEXT}")));
         // A last line this short is no sign of the text.
         assert!(!PasteWatch::new("#brief", "#brief", "Dòng một\n.").unwrap().shows("."));
+    }
+
+    #[test]
+    fn text_that_begins_the_abbreviation_is_not_taken_for_it() {
+        for text in ["a\nb", "\n", " \n "] {
+            let w = PasteWatch::new("Intro abc", "abc", text).unwrap();
+            for left in ["abc", "ab", "a", "", "."] {
+                assert!(!w.shows(&format!("Intro {left}")), "{text:?} {left:?}");
+            }
+        }
+        assert!(PasteWatch::new("abc", "abc", "a\nbx").unwrap().shows("a\nbx"));
     }
 
     #[test]
