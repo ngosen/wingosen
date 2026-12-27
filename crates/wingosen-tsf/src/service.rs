@@ -821,7 +821,7 @@ fn is_transitory(ctx: &ITfContext) -> bool {
 
 /// Whether the window may read letters as keys rather than text.
 fn takes_keys() -> bool {
-    imm::plays() || (config::shortcut_app() && imm::no_caret())
+    imm::plays() || (config::shortcut_app() && (config::gimp() || imm::no_caret()))
 }
 
 /// The keys of `word`, the one before the caret, when it starts as `sent`
@@ -1507,7 +1507,7 @@ impl TextService_Impl {
             Ok(())
         });
         // Ending the composition may let another window take the focus.
-        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, last)
+        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, last, config::shortcut_app())
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
