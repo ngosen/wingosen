@@ -20,9 +20,9 @@ const READ_MS: u64 = 8000;
 /// How long after that read the field may take to show the text. Browsers read
 /// the clipboard as the keys come and again when the page takes the paste.
 const SHOW_MS: u64 = 5000;
-/// The clipboard is given back by then: before `STALE_MS`, when another thread
-/// may take it.
-const LATEST_MS: u64 = 9000;
+/// Giving the clipboard back, tries over a busy one included, ends by then:
+/// before `STALE_MS`, when another thread may take it.
+const LATEST_MS: u64 = 9500;
 /// How long the user's keys wait for that.
 const HOLD_MS: u64 = 3000;
 /// From the app's read to the keys: it still has to insert the text.
@@ -381,15 +381,26 @@ fn advance(paste: &mut Paste) -> bool {
     if since < PASTE_MS {
         return false;
     }
+    let running = t.saturating_sub(paste.started);
     if WATCH.with_borrow(Option::is_some) {
-        if since < SHOW_MS && t.saturating_sub(paste.started) < LATEST_MS {
+        // Someone copied since: there is nothing to give back.
+        if !still_ours() {
+            config::log("paste macro: a newer copy stays");
+            return true;
+        }
+        if since < SHOW_MS && running < LATEST_MS - GIVE_BACK_MS {
             return false;
         }
         config::log("paste macro: the field did not show the text");
         WATCH.take();
     }
-    let given_up = *paste.shown.get_or_insert(t) + GIVE_BACK_MS < t;
+    let given_up = *paste.shown.get_or_insert(t) + GIVE_BACK_MS < t || running > LATEST_MS;
     give_back(paste) || given_up
+}
+
+/// Whether the clipboard still holds the promise. Opens nothing.
+fn still_ours() -> bool {
+    OWNER.get().is_some_and(|ours| unsafe { GetClipboardOwner() }.ok() == Some(ours))
 }
 
 fn give_back(paste: &Paste) -> bool {
@@ -414,7 +425,8 @@ fn end(paste: &Paste) {
     end_owner();
     TEXT.take();
     WATCH.take();
-    RUNNING.store(0, Ordering::Release);
+    // Not when another thread took over since.
+    let _ = RUNNING.compare_exchange(paste.started, 0, Ordering::AcqRel, Ordering::Relaxed);
 }
 
 /// Ends this thread's paste at once: the service is going away.
