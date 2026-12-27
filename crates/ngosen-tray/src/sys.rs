@@ -105,18 +105,22 @@ pub fn plain_vietnamese_listed() -> bool {
 
 const USER_PROFILE: PCWSTR = w!("Control Panel\\International\\User Profile");
 
+fn languages() -> Option<Vec<String>> {
+    use windows::Win32::System::Registry::RRF_RT_REG_MULTI_SZ;
+    let mut buf = [0u16; 2048];
+    let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(&buf)) };
+    let len = read(HKEY_CURRENT_USER, USER_PROFILE, w!("Languages"), RRF_RT_REG_MULTI_SZ, bytes)? / 2;
+    Some(buf[..len].split(|&c| c == 0).filter(|l| !l.is_empty()).map(String::from_utf16_lossy).collect())
+}
+
 /// The language in the user's list that holds Ngo Sen: Vietnamese, or an
 /// English one the settings window moved it to. Some(None) when no language
 /// does, None when the list cannot be read. A removed language can leave its
 /// key behind, so only those named in the list count.
 pub fn ngosen_language() -> Option<Option<u16>> {
-    use windows::Win32::System::Registry::{RRF_RT_ANY, RRF_RT_REG_MULTI_SZ};
+    use windows::Win32::System::Registry::RRF_RT_ANY;
     const SUFFIX: &str = ":{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}";
-    let mut buf = [0u16; 2048];
-    let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(&buf)) };
-    let len = read(HKEY_CURRENT_USER, USER_PROFILE, w!("Languages"), RRF_RT_REG_MULTI_SZ, bytes)? / 2;
-    let languages: Vec<String> =
-        buf[..len].split(|&c| c == 0).filter(|l| !l.is_empty()).map(String::from_utf16_lossy).collect();
+    let languages = languages()?;
     // Vietnamese first: an entry left under English beside it switches nothing.
     let ids = [crate::state::LANG_VI].into_iter().chain(wingosen_typing::ENGLISH_PROFILE_LANGUAGES);
     for id in ids {
@@ -134,6 +138,26 @@ pub fn ngosen_language() -> Option<Option<u16>> {
 
 pub fn ngosen_listed() -> Option<bool> {
     ngosen_language().map(|l| l.is_some())
+}
+
+/// Whether Vietnamese lost only its Ngo Sen entry while Windows still offers
+/// it: the order of the keyboards still names it. Windows updates both when the
+/// user takes a keyboard off; a program that only writes the list does not. The
+/// order alone is not enough: it outlives a language taken off whole.
+pub fn ngosen_overwritten() -> bool {
+    ngosen_listed() == Some(false)
+        && languages().is_some_and(|l| l.iter().any(|l| l.eq_ignore_ascii_case("vi")))
+        && ngosen_in_order()
+}
+
+fn ngosen_in_order() -> bool {
+    // GUID_TFCAT_TIP_KEYBOARD, then the place in the order.
+    const ORDER: &str = "Software\\Microsoft\\CTF\\SortOrder\\AssemblyItem\\0x0000042a\\{34745C63-B2F0-4784-8B67-5E12C8701A31}";
+    (0..32).any(|place| {
+        let key = HSTRING::from(format!("{ORDER}\\{place:08x}"));
+        string_at(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), w!("CLSID"))
+            .is_some_and(|id| id.eq_ignore_ascii_case("{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}"))
+    })
 }
 
 /// The keyboards loaded in this session, for the log: Windows can offer one
