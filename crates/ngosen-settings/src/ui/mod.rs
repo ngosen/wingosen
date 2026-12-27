@@ -541,6 +541,9 @@ fn show_whole(hwnd: HWND) -> bool {
         c.clip_none();
         // Outside `with`: a field asks this window for its colours.
         for (at, clip, h) in &fields {
+            if at.bottom <= clip.top || at.top >= clip.bottom {
+                continue;
+            }
             let saved = SaveDC(c.dc);
             IntersectClipRect(
                 c.dc,
@@ -570,6 +573,8 @@ fn reveal(act: Act) {
         if act.kind == Kind::Page || a.dialog.is_some() {
             return;
         }
+        // It could carry `act` out of sight again.
+        a.glide = None;
         let r = if let Some(l) = a.list_with(act) {
             let (id, n) = (l.id, act.row as usize);
             if n + 1 >= l.tops.len() {
@@ -1150,9 +1155,7 @@ fn wheel(hwnd: HWND, x: i32, y: i32, step: i32) {
     if let Some(Some((of, to))) = of {
         close_popup();
         // A touchpad sends small steps, which are smooth as they are.
-        if matches!(of, Bar::Field(_)) {
-            scroll_to(hwnd, of, to);
-        } else if step.abs() >= 120 && glides() {
+        if step.abs() >= 120 && !matches!(of, Bar::Field(_)) && glides() {
             glide(hwnd, of, to);
         } else {
             end_glide(hwnd, of);
