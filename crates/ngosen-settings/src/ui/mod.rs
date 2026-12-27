@@ -15,6 +15,7 @@ mod templates_page;
 mod typing;
 
 use crate::backup;
+use crate::motion::{FADE, Knob, MOVE, eased};
 use crate::pages::{
     ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, SWITCH_KEY, SWITCH_STYLE, State,
     VIETNAMESE,
@@ -33,6 +34,7 @@ use popup::{close_popup, open_choice, open_popup, popup_key};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -61,6 +63,8 @@ const TIMER_ASK: usize = 2;
 const TIMER_SETTLE: usize = 3;
 const TIMER_LEAVE: usize = 4;
 const TIMER_FIX: usize = 5;
+const TIMER_GLIDE: usize = 6;
+const TIMER_MOVE: usize = 7;
 
 const CLASS: windows_sys::core::PCWSTR = w!("NgoSenSettings");
 
@@ -200,6 +204,8 @@ struct Popup {
     drag: Option<i32>,
     /// The button went down on this list, not on the box that opened it.
     pressed: bool,
+    /// When it began to come into sight.
+    since: Option<Instant>,
 }
 impl Popup {
     fn scroll(&mut self, to: usize) -> bool {
@@ -222,6 +228,8 @@ struct Toast {
     text: String,
     undo: bool,
     stays: bool,
+    /// When it began to come up, on the clock of `App::now`.
+    since: Option<Duration>,
 }
 struct Fonts {
     wordmark: HFONT,
@@ -238,6 +246,7 @@ struct Fonts {
 }
 impl Drop for Fonts {
     fn drop(&mut self) {
+        draw::forget_measures();
         for f in [
             self.wordmark,
             self.title,
@@ -255,6 +264,16 @@ impl Drop for Fonts {
         }
     }
 }
+/// A turn of the wheel on its way.
+struct Glide {
+    of: Bar,
+    from: i32,
+    to: i32,
+    /// Where it was last put; anywhere else, something else has scrolled since.
+    at: i32,
+    start: Instant,
+}
+
 /// A list's width and the entries in it, which its rows were measured for.
 type Rows = (i32, Vec<usize>);
 
@@ -267,6 +286,9 @@ struct App {
     page: usize,
     sub: Option<Id>,
     scroll: i32,
+    /// Where the page was scrolled to when the text fields were last placed.
+    placed: i32,
+    glide: Option<Glide>,
     height: i32,
     view: RECT,
     /// The last read of the learned words asked for.
@@ -297,6 +319,16 @@ struct App {
     dialog_laying: bool,
     dialog_at: RECT,
     toast: Option<Toast>,
+    /// How far the message bar has come up, 0 to 1; the same for all of a picture.
+    risen: f32,
+    /// The switches last painted, and the page and app they belong to.
+    knobs: BTreeMap<Id, Knob>,
+    knobs_of: (usize, Option<Id>, Option<String>),
+    /// Those of the picture before, taken over as they are painted again.
+    knobs_before: BTreeMap<Id, Knob>,
+    /// `TIMER_MOVE` runs. Set again at each painting, it might never come.
+    moves: bool,
+    born: Instant,
     undo: Option<Vec<Change>>,
     /// What the last restore changed, while it can be undone; then `undo` is None.
     restored: Option<Vec<backup::Step>>,
@@ -312,6 +344,17 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 impl App {
+    fn now(&self) -> Duration {
+        self.born.elapsed()
+    }
+    /// Where the knob of a switch is as it is painted, 0 to 1.
+    fn knob(&mut self, id: Id, on: bool) -> f32 {
+        let now = self.now();
+        let before = self.knobs_before.remove(&id);
+        let knob = self.knobs.entry(id).or_insert_with(|| before.unwrap_or_else(|| Knob::new(on)));
+        knob.turn(on, now, glides());
+        knob.at(now)
+    }
     fn entry(&self, list: &str, i: usize) -> (String, String) {
         let (key, text) = self.state.entries(list).get(i).cloned().unwrap_or_default();
         let macros = matches!(list, "macros" | templates_page::LIST);
@@ -457,15 +500,17 @@ fn refresh(hwnd: HWND) {
                 app.scroll = app.scroll.clamp(0, max);
                 layout(app, &mut c, false);
             }
+            let scrolled = std::mem::replace(&mut app.placed, app.scroll) != app.scroll;
             Some((
                 app.places.iter().map(|p| (p.id, p.rect, p.clip, p.multi, app.field(p.id))).collect::<Vec<_>>(),
                 app.fields.clone(),
                 app.dialog.is_some(),
+                scrolled,
             ))
         })
         .flatten();
         ReleaseDC(hwnd, dc);
-        let Some((places, fields, covered)) = place else { return };
+        let Some((places, fields, covered, scrolled)) = place else { return };
         for (id, h) in &fields {
             if covered || !places.iter().any(|p| p.0 == *id) {
                 ShowWindow(*h, SW_HIDE);
@@ -482,11 +527,72 @@ fn refresh(hwnd: HWND) {
             // hiding it would take the focus from it.
             let gone = r.top >= clip.bottom;
             let cut = r.bottom > clip.bottom && !gone;
-            SetWindowRgn(h, if cut { CreateRectRgn(0, 0, w, clip.bottom - r.top) } else { null_mut() }, 1);
+            let region = if cut { CreateRectRgn(0, 0, w, clip.bottom - r.top) } else { null_mut() };
+            SetWindowRgn(h, region, !scrolled as i32);
             let top = if gone { r.top.max(client.bottom) } else { r.top };
-            SetWindowPos(h, null_mut(), r.left, top, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let still = if scrolled { SWP_NOREDRAW | SWP_NOCOPYBITS } else { 0 };
+            SetWindowPos(h, null_mut(), r.left, top, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | still);
         }
-        InvalidateRect(hwnd, null(), 0);
+        if !scrolled || !show_whole(hwnd) {
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | if scrolled { RDW_ALLCHILDREN } else { 0 });
+        }
+    }
+}
+
+/// Puts the page and its text fields on the screen in one go. Each painting on
+/// its own, a scrolled page showed the fields at both the old and the new place.
+fn show_whole(hwnd: HWND) -> bool {
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        GetClientRect(hwnd, &mut r);
+        if r.right <= 0 || r.bottom <= 0 {
+            return false;
+        }
+        // Without USESTYLE the fields are not cut out of it.
+        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+        if dc.is_null() {
+            return false;
+        }
+        let drawn = with(|app| {
+            let mut c = Canvas::new(dc, r.right, r.bottom)?;
+            layout(app, &mut c, true);
+            let shown = app.dialog.is_none();
+            let fields: Vec<_> =
+                app.places.iter().filter(|_| shown).filter_map(|p| Some((p.rect, p.clip, app.field(p.id)?))).collect();
+            Some((c, fields))
+        })
+        .flatten();
+        let Some((c, fields)) = drawn else {
+            ReleaseDC(hwnd, dc);
+            return false;
+        };
+        c.clip_none();
+        // Outside `with`: a field asks this window for its colours.
+        for (at, clip, h) in &fields {
+            if at.bottom <= clip.top || at.top >= clip.bottom {
+                continue;
+            }
+            let saved = SaveDC(c.dc);
+            IntersectClipRect(
+                c.dc,
+                at.left.max(clip.left),
+                at.top.max(clip.top),
+                at.right.min(clip.right),
+                at.bottom.min(clip.bottom),
+            );
+            SetViewportOrgEx(c.dc, at.left, at.top, null_mut());
+            SendMessageW(*h, WM_PRINTCLIENT, c.dc as _, (PRF_CLIENT | PRF_ERASEBKGND) as _);
+            RestoreDC(c.dc, saved);
+        }
+        BitBlt(dc, 0, 0, r.right, r.bottom, c.dc, 0, 0, SRCCOPY);
+        ReleaseDC(hwnd, dc);
+        ValidateRect(hwnd, null());
+        // The same again from the fields themselves, for the caret.
+        for (_, _, h) in fields {
+            RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        follow_knobs(hwnd);
+        true
     }
 }
 
@@ -496,6 +602,8 @@ fn reveal(act: Act) {
         if act.kind == Kind::Page || a.dialog.is_some() {
             return;
         }
+        // It could carry `act` out of sight again.
+        a.glide = None;
         let r = if let Some(l) = a.list_with(act) {
             let (id, n) = (l.id, act.row as usize);
             if n + 1 >= l.tops.len() {
@@ -658,9 +766,26 @@ fn show_saved(hwnd: HWND, saved: std::io::Result<Vec<Change>>, done: &str, refus
 
 /// Says something over the bottom of the page for a while; `undo`: with the button for it.
 fn message(hwnd: HWND, text: &str, undo: bool) {
-    with(|a| a.toast = Some(Toast { text: text.into(), undo, stays: false }));
+    let rises = with(|a| {
+        let since = match &a.toast {
+            Some(t) => t.since,
+            None => glides().then(|| a.now()),
+        };
+        if a.toast.is_none() {
+            a.risen = if since.is_some() { 0.0 } else { 1.0 };
+        }
+        a.toast = Some(Toast { text: text.into(), undo, stays: false, since });
+        since.is_some()
+    });
     unsafe { SetTimer(hwnd, TIMER_TOAST, 5000, None) };
     refresh(hwnd);
+    if rises == Some(true) && !start_moving(hwnd) {
+        with(|a| {
+            a.risen = 1.0;
+            a.toast.as_mut().map(|t| t.since = None)
+        });
+        refresh(hwnd);
+    }
     access::announce(hwnd, text);
 }
 
@@ -730,7 +855,7 @@ fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
     }
     // What had the focus goes with its page: a key must not reach it any more.
     let from_field = with(|a| {
-        (a.page, a.sub, a.scroll, a.hover) = (page, sub, 0, None);
+        (a.page, a.sub, a.scroll, a.hover, a.glide) = (page, sub, 0, None, None);
         // Asked for each time: the words can show what was typed.
         a.state.with_learned = false;
         (a.state.open_app, a.state.added_app) = (None, None);
@@ -944,6 +1069,11 @@ fn next(hwnd: HWND, back: bool) {
 }
 
 fn scroll_bar(hwnd: HWND, of: Bar, to: i32) {
+    with(|a| a.glide = None);
+    scroll_to(hwnd, of, to);
+}
+
+fn scroll_to(hwnd: HWND, of: Bar, to: i32) {
     match of {
         Bar::Page => {
             with(|a| a.scroll = to);
@@ -958,6 +1088,124 @@ fn scroll_bar(hwnd: HWND, of: Bar, to: i32) {
         }
     }
     refresh(hwnd);
+}
+
+const GLIDE_MS: f32 = 140.0;
+
+/// Whether anything may be seen moving: not when animations are turned off in
+/// Windows, nor over Remote Desktop, where each step is sent as a picture.
+fn glides() -> bool {
+    let mut on = 0i32;
+    unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut _ as _, 0) != 0
+            && on != 0
+            && GetSystemMetrics(SM_REMOTESESSION) == 0
+    }
+}
+
+impl App {
+    fn scrolled(&self, of: Bar) -> i32 {
+        match of {
+            Bar::List(id) => self.lists_at.get(id).copied().unwrap_or(0),
+            _ => self.scroll,
+        }
+    }
+    /// Where `of` is, or is on its way to.
+    fn heading(&self, of: Bar) -> i32 {
+        let now = self.scrolled(of);
+        self.glide.as_ref().filter(|g| g.of == of && g.at == now).map_or(now, |g| g.to)
+    }
+}
+
+/// Ends the glide there is; one left for another than `of` arrives at once.
+fn end_glide(hwnd: HWND, of: Bar) -> bool {
+    let old = with(|a| a.glide.take()).flatten();
+    let any = old.is_some();
+    if let Some(g) = old.filter(|g| g.of != of && with(|a| a.scrolled(g.of)) == Some(g.at)) {
+        scroll_to(hwnd, g.of, g.to);
+    }
+    any
+}
+
+fn glide(hwnd: HWND, of: Bar, to: i32) {
+    let timed = end_glide(hwnd, of);
+    with(|a| {
+        let now = a.scrolled(of);
+        a.glide = Some(Glide { of, from: now, to, at: now, start: Instant::now() });
+    });
+    // Set again at every notch of a fast wheel, it would never come.
+    if !timed && unsafe { SetTimer(hwnd, TIMER_GLIDE, USER_TIMER_MINIMUM, None) } == 0 {
+        scroll_bar(hwnd, of, to);
+    }
+}
+
+fn glide_on(hwnd: HWND) {
+    let step = with(|a| {
+        let g = a.glide.take()?;
+        if a.dialog.is_some() || a.scrolled(g.of) != g.at {
+            return None;
+        }
+        let left = 1.0 - (g.start.elapsed().as_secs_f32() * 1000.0 / GLIDE_MS).min(1.0);
+        let at = g.to - ((g.to - g.from) as f32 * left.powi(3)).round() as i32;
+        let (of, moved) = (g.of, at != g.at);
+        if left > 0.0 {
+            a.glide = Some(Glide { at, ..g });
+        }
+        moved.then_some((of, at))
+    })
+    .flatten();
+    if let Some((of, at)) = step {
+        scroll_to(hwnd, of, at);
+    }
+    if with(|a| a.glide.is_some()) != Some(true) {
+        unsafe { KillTimer(hwnd, TIMER_GLIDE) };
+    }
+}
+
+fn start_moving(hwnd: HWND) -> bool {
+    if with(|a| a.moves) != Some(true) {
+        let set = unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } != 0;
+        with(|a| a.moves = set);
+        return set;
+    }
+    true
+}
+
+/// After a painting, which is where a switch is seen to be turned.
+fn follow_knobs(hwnd: HWND) {
+    let moving = with(|a| a.knobs.values().any(Knob::moving)) == Some(true);
+    if moving && !start_moving(hwnd) {
+        with(|a| a.knobs.clear());
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+    }
+}
+
+/// The next picture of what is moving besides a scroll.
+fn move_on(hwnd: HWND) {
+    let (moving, rises) = with(|a| {
+        let now = a.now();
+        a.knobs.values_mut().for_each(|k| k.settle(now));
+        let since = a.toast.as_ref().and_then(|t| t.since);
+        if let (Some(since), Some(t)) = (since, &mut a.toast) {
+            // From the first picture on: saving may have taken a while.
+            let since = if a.risen == 0.0 { *t.since.insert(now) } else { since };
+            a.risen = eased(now.saturating_sub(since), MOVE).max(0.01);
+            t.since = t.since.filter(|_| a.risen < 1.0);
+            // The fields the bar covers are cut with it, in one picture.
+            a.placed = i32::MIN;
+        }
+        (a.risen < 1.0 && since.is_some() || a.knobs.values().any(Knob::moving), since.is_some())
+    })
+    .unwrap_or_default();
+    if !moving {
+        unsafe { KillTimer(hwnd, TIMER_MOVE) };
+        with(|a| a.moves = false);
+    }
+    if rises {
+        refresh(hwnd);
+    } else {
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+    }
 }
 
 /// The wheel moves the list under the pointer first, then the page.
@@ -978,7 +1226,7 @@ fn wheel(hwnd: HWND, x: i32, y: i32, step: i32) {
             .copied();
         match b.map(|b| (b, b.of)) {
             Some((b, Bar::List(id))) => {
-                let now = a.lists_at.get(id).copied().unwrap_or(0);
+                let now = a.heading(Bar::List(id));
                 let to = (now - by).clamp(0, b.all - b.seen);
                 if to != now {
                     return Some((b.of, to));
@@ -993,11 +1241,18 @@ fn wheel(hwnd: HWND, x: i32, y: i32, step: i32) {
             }
             _ => {}
         }
-        Some((Bar::Page, a.scroll - by))
+        let to = (a.heading(Bar::Page) - by).clamp(0, (a.height - a.view.bottom).max(0));
+        Some((Bar::Page, to))
     });
     if let Some(Some((of, to))) = of {
         close_popup();
-        scroll_bar(hwnd, of, to);
+        // A touchpad sends small steps, which are smooth as they are.
+        if step.abs() >= 120 && !matches!(of, Bar::Field(_)) && glides() {
+            glide(hwnd, of, to);
+        } else {
+            end_glide(hwnd, of);
+            scroll_to(hwnd, of, to);
+        }
     }
 }
 
@@ -1112,6 +1367,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     });
                 }
                 EndPaint(hwnd, &ps);
+                follow_knobs(hwnd);
                 0
             }
             WM_ERASEBKGND => 1,
@@ -1221,6 +1477,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_TIMER => {
                 if wp == TIMER_TOAST {
                     message_time(hwnd)
+                } else if wp == TIMER_GLIDE {
+                    glide_on(hwnd)
+                } else if wp == TIMER_MOVE {
+                    move_on(hwnd)
                 } else if wp == TIMER_FIX {
                     check_page::slow(hwnd)
                 } else {
@@ -1272,6 +1532,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_LBUTTONDBLCLK if lists::open_row(hwnd, x, y) => 0,
             // The second click of two is one more on a button or a switch.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                with(|a| a.glide = None);
                 if close_popup() {
                     return 0;
                 }
@@ -1497,6 +1758,8 @@ pub fn open(check: bool) {
                 page: 0,
                 sub: None,
                 scroll: 0,
+                placed: 0,
+                glide: None,
                 height: 0,
                 view: zero,
                 reading: 0,
@@ -1525,6 +1788,12 @@ pub fn open(check: bool) {
                 dialog_laying: false,
                 dialog_at: zero,
                 toast: None,
+                risen: 1.0,
+                knobs: BTreeMap::new(),
+                knobs_of: Default::default(),
+                knobs_before: BTreeMap::new(),
+                moves: false,
+                born: Instant::now(),
                 undo: None,
                 restored: None,
                 to_restore: None,

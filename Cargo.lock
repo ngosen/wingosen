@@ -27,7 +27,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "ngosen-bamboo"
 version = "0.1.0"
-source = "git+https://github.com/ngosen/ngosen?rev=cc11f27e#cc11f27ee11ae48d0d24f4de633812e1bec1e1b3"
+source = "git+https://github.com/ngosen/ngosen?rev=a1225097#a1225097a4bfc7322e5c2f33dc1b1e0d34c0d3d8"
 dependencies = [
  "bamboo-core",
  "libc",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ngosen-settings"
-version = "1.8.2"
+version = "1.8.3"
 dependencies = [
  "windows",
  "windows-core",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "ngosen-tray"
-version = "1.8.2"
+version = "1.8.3"
 dependencies = [
  "windows",
  "windows-core",
@@ -164,7 +164,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vmtest-probe"
-version = "1.8.2"
+version = "1.8.3"
 dependencies = [
  "windows",
  "windows-core",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "wingosen-tsf"
-version = "1.8.2"
+version = "1.8.3"
 dependencies = [
  "windows",
  "windows-core",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "wingosen-typing"
-version = "1.8.2"
+version = "1.8.3"
 dependencies = [
  "ngosen-bamboo",
 ]
