@@ -324,6 +324,10 @@ struct App {
     /// The switches last painted, and the page and app they belong to.
     knobs: BTreeMap<Id, Knob>,
     knobs_of: (usize, Option<Id>, Option<String>),
+    /// Those of the picture before, taken over as they are painted again.
+    knobs_before: BTreeMap<Id, Knob>,
+    /// `TIMER_MOVE` runs. Set again at each painting, it might never come.
+    moves: bool,
     born: Instant,
     undo: Option<Vec<Change>>,
     /// What the last restore changed, while it can be undone; then `undo` is None.
@@ -346,7 +350,8 @@ impl App {
     /// Where the knob of a switch is as it is painted, 0 to 1.
     fn knob(&mut self, id: Id, on: bool) -> f32 {
         let now = self.now();
-        let knob = self.knobs.entry(id).or_insert_with(|| Knob::new(on));
+        let before = self.knobs_before.remove(&id);
+        let knob = self.knobs.entry(id).or_insert_with(|| before.unwrap_or_else(|| Knob::new(on)));
         knob.turn(on, now, glides());
         knob.at(now)
     }
@@ -774,7 +779,7 @@ fn message(hwnd: HWND, text: &str, undo: bool) {
     });
     unsafe { SetTimer(hwnd, TIMER_TOAST, 5000, None) };
     refresh(hwnd);
-    if rises == Some(true) && unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } == 0 {
+    if rises == Some(true) && !start_moving(hwnd) {
         with(|a| {
             a.risen = 1.0;
             a.toast.as_mut().map(|t| t.since = None)
@@ -1157,10 +1162,19 @@ fn glide_on(hwnd: HWND) {
     }
 }
 
+fn start_moving(hwnd: HWND) -> bool {
+    if with(|a| a.moves) != Some(true) {
+        let set = unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } != 0;
+        with(|a| a.moves = set);
+        return set;
+    }
+    true
+}
+
 /// After a painting, which is where a switch is seen to be turned.
 fn follow_knobs(hwnd: HWND) {
     let moving = with(|a| a.knobs.values().any(Knob::moving)) == Some(true);
-    if moving && unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } == 0 {
+    if moving && !start_moving(hwnd) {
         with(|a| a.knobs.clear());
         unsafe { InvalidateRect(hwnd, null(), 0) };
     }
@@ -1183,6 +1197,7 @@ fn move_on(hwnd: HWND) {
     .unwrap_or_default();
     if !moving {
         unsafe { KillTimer(hwnd, TIMER_MOVE) };
+        with(|a| a.moves = false);
     }
     if rises {
         refresh(hwnd);
@@ -1774,6 +1789,8 @@ pub fn open(check: bool) {
                 risen: 1.0,
                 knobs: BTreeMap::new(),
                 knobs_of: Default::default(),
+                knobs_before: BTreeMap::new(),
+                moves: false,
                 born: Instant::now(),
                 undo: None,
                 restored: None,

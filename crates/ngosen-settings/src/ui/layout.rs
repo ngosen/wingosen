@@ -955,8 +955,9 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     if paint {
         // The same switch of another page or app was not turned.
         let of = (page, sub, app.state.open_app.clone());
+        app.knobs_before = std::mem::take(&mut app.knobs);
         if app.knobs_of != of {
-            app.knobs.clear();
+            app.knobs_before.clear();
             app.knobs_of = of;
         }
         c.fill(whole, 0, k.paper);

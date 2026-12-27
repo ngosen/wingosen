@@ -102,8 +102,9 @@ pub fn open_popup(
         };
         p.show(now.unwrap_or(0));
         if fades && !pop.is_null() {
+            // A click goes through a window with none.
             let timed = SetTimer(pop, FADE_TIMER, USER_TIMER_MINIMUM, None) != 0;
-            SetLayeredWindowAttributes(pop, 0, if timed { 0 } else { 255 }, LWA_ALPHA);
+            SetLayeredWindowAttributes(pop, 0, if timed { 1 } else { 255 }, LWA_ALPHA);
             p.since = Some(Instant::now());
         }
         with(|a| a.popup = Some(p));
@@ -287,7 +288,7 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
             WM_TIMER => {
                 let since = with(|a| a.popup.as_ref().and_then(|p| p.since)).flatten();
                 let t = since.map_or(1.0, |s| eased(s.elapsed(), FADE));
-                SetLayeredWindowAttributes(hwnd, 0, (255.0 * t).round() as u8, LWA_ALPHA);
+                SetLayeredWindowAttributes(hwnd, 0, (255.0 * t).round().max(1.0) as u8, LWA_ALPHA);
                 if t >= 1.0 {
                     KillTimer(hwnd, wp);
                 }
