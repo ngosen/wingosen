@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub const LANG_VI: u16 = 0x042A;
 /// The keyboard layout Ngo Sen runs over, and Windows 10's extra entry has:
@@ -145,6 +146,56 @@ pub fn list_news(listed: Option<bool>, told: bool) -> Option<ListNews> {
         (false, false) => ListNews::Tell,
         (false, true) => ListNews::Told,
     })
+}
+
+/// Whether Ngo Sen went off the list between the last session and this sign-in,
+/// when no user was there to take it off. `last` is written as a session ends.
+/// Only from under Vietnamese, where the repair puts it.
+pub fn lost_between_sessions(listed: Option<bool>, last: Option<u32>, sign_in: bool) -> bool {
+    sign_in && listed == Some(false) && last == Some(LANG_VI as u32)
+}
+
+/// Something wrote over the language list, not the user taking Ngo Sen off. Put
+/// back once per run, and only after a wait: Windows takes a keyboard off in
+/// several steps.
+#[derive(Default)]
+pub struct Overwritten {
+    since: Option<Duration>,
+    asked: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PutBack {
+    No,
+    LookAgain(Duration),
+    Now,
+}
+
+pub const OVERWRITTEN_WAIT: Duration = Duration::from_secs(10);
+/// PowerShell can take long just after signing in.
+pub const PUT_BACK_TIME: Duration = Duration::from_secs(60);
+
+impl Overwritten {
+    /// `now` counts from any fixed moment.
+    pub fn seen(&mut self, overwritten: bool, now: Duration) -> PutBack {
+        if !overwritten {
+            self.since = None;
+            return PutBack::No;
+        }
+        if let Some(asked) = self.asked {
+            // Until then the repair may still be running.
+            return match PUT_BACK_TIME.checked_sub(now.saturating_sub(asked)) {
+                Some(left) if !left.is_zero() => PutBack::LookAgain(left),
+                _ => PutBack::No,
+            };
+        }
+        let waited = now.saturating_sub(*self.since.get_or_insert(now));
+        if waited < OVERWRITTEN_WAIT {
+            return PutBack::LookAgain(OVERWRITTEN_WAIT - waited);
+        }
+        self.asked = Some(now);
+        PutBack::Now
+    }
 }
 
 /// Whether the extra "Vietnamese - US keyboard" entry is in use: a
@@ -489,6 +540,37 @@ mod tests {
         assert_eq!(h.taken_back(1, true, 1260), None);
         assert_eq!(h.taken_back(1, false, 1270), None, "given up for good");
         assert_eq!(Held::default().taken_back(1, false, 0), None);
+    }
+
+    #[test]
+    fn only_a_loss_between_sessions_is_not_the_users() {
+        let vi = Some(LANG_VI as u32);
+        assert!(lost_between_sessions(Some(false), vi, true));
+        // Started by hand, off already as the session ended, this program not running then, or under English.
+        assert!(!lost_between_sessions(Some(false), vi, false));
+        assert!(!lost_between_sessions(Some(false), Some(0), true));
+        assert!(!lost_between_sessions(Some(false), None, true));
+        assert!(!lost_between_sessions(Some(false), Some(0x0409), true));
+        assert!(!lost_between_sessions(Some(true), vi, true));
+        assert!(!lost_between_sessions(None, vi, true));
+    }
+
+    #[test]
+    fn an_overwritten_list_is_put_right_once_after_a_wait() {
+        let at = Duration::from_secs;
+        let mut o = Overwritten::default();
+        assert_eq!(o.seen(true, at(5)), PutBack::LookAgain(OVERWRITTEN_WAIT));
+        assert_eq!(o.seen(true, at(8)), PutBack::LookAgain(at(7)));
+        // The user took it off: the order followed the list.
+        assert_eq!(o.seen(false, at(9)), PutBack::No);
+        assert_eq!(o.seen(true, at(20)), PutBack::LookAgain(OVERWRITTEN_WAIT));
+        assert_eq!(o.seen(true, at(30)), PutBack::Now);
+        // The list changes while the repair runs: no word of it yet.
+        assert_eq!(o.seen(true, at(33)), PutBack::LookAgain(at(57)));
+        // Not put back, or overwritten again: left until the next sign-in.
+        assert_eq!(o.seen(true, at(90)), PutBack::No);
+        assert_eq!(o.seen(false, at(95)), PutBack::No);
+        assert_eq!(o.seen(true, at(120)), PutBack::No);
     }
 
     #[test]
