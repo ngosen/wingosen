@@ -272,6 +272,9 @@ struct SymbolEdit {
     /// that goes on to the app behind it: Enter, or one that an editor may
     /// step over its own bracket for.
     end: Option<char>,
+    /// The field keeps no text to compose over: the key is erased with
+    /// Backspace and the text pasted.
+    unseen: bool,
 }
 
 impl SymbolEdit {
@@ -435,6 +438,8 @@ struct Inner {
     /// at the last key, and the replacement planned for this Space.
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
+    /// When the last key went to `symbols`.
+    symbol_at: u64,
     symbol_edit: Option<SymbolEdit>,
     paste_edit: Option<PasteEdit>,
     /// Auto capitals: which are on, the keys followed, and whether the
@@ -664,6 +669,7 @@ impl TextService {
                 quick_presses: None,
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
+                symbol_at: 0,
                 symbol_edit: None,
                 paste_edit: None,
                 capital_options: CapitalOptions::default(),
@@ -1679,6 +1685,7 @@ impl TextService_Impl {
             }
             matches!(key, RunKey::Typed(_)) && inner.symbols.begins_unknown()
         };
+        let composes = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // Read before the key goes to the field.
         let starts = unknown && wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx);
         let run = {
@@ -1692,7 +1699,9 @@ impl TextService_Impl {
                 }
                 _ => None,
             };
+            inner.symbols.set_composes(composes);
             let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
+            inner.symbol_at = now_ms();
             if unknown {
                 inner.symbols.set_starts_word(starts);
             }
@@ -1763,6 +1772,7 @@ impl TextService_Impl {
         if composed {
             forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
         }
+        let mut unseen = false;
         let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
@@ -1806,13 +1816,17 @@ impl TextService_Impl {
                 }
                 Ok(())
             });
-            let Some(shown) = found.take() else {
+            let shown = found.take().or_else(|| {
+                unseen = composed && !self.rewrites_committed(ctx) && self.symbol_shown_nowhere(ctx, &run);
+                unseen.then(|| run.clone())
+            });
+            let Some(shown) = shown else {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
             };
             (if composed { Plan::ComposedSymbol } else { Plan::Symbol }, shown)
         };
-        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end, unseen };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
     }
@@ -2043,7 +2057,7 @@ impl TextService_Impl {
             return None;
         }
         let shown = forms.into_iter().find(|f| inner.tail.ends_with_word(f))?;
-        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end: Some(' ') };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end: Some(' '), unseen: false };
         inner.symbol_edit = Some(edit);
         Some(Plan::ConsoleSymbol)
     }
@@ -2068,6 +2082,42 @@ impl TextService_Impl {
         done
     }
 
+    /// Whether the field keeps no text (`keeps_no_text`) and got `run` just as
+    /// typed. Any doubt leaves the key there: erasing one character too many
+    /// would take the user's text.
+    fn symbol_shown_nowhere(&self, ctx: &ITfContext, run: &str) -> bool {
+        let (composition, as_typed) = {
+            let inner = self.inner.borrow();
+            let composed = inner.composition.is_some().then(|| inner.word.shown());
+            (inner.composition.clone(), inner.symbols.as_typed(run, composed))
+        };
+        let before = Rc::new(RefCell::new(None));
+        let out = before.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            // The first Backspace would take a selection, the others text before it.
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            if edit::selection_count(&ctx2, ec)? != 1 || !edit::is_empty(&sel, ec)? {
+                return Ok(());
+            }
+            let at = match &composition {
+                Some(comp) => {
+                    let range = unsafe { comp.GetRange()? };
+                    if !unsafe { sel.IsEqualStart(ec, &range, TF_ANCHOR_END)? }.as_bool() {
+                        return Ok(());
+                    }
+                    range
+                }
+                None => sel,
+            };
+            *out.borrow_mut() = Some(edit::text_before(&at, ec, 2)?);
+            Ok(())
+        });
+        let keeps_none = before.take().is_some_and(|before| wingosen_typing::keeps_no_text(&before));
+        config::detail(&format!("symbol macro: field keeps no text {keeps_none}, got the key as typed {as_typed}"));
+        keeps_none && as_typed
+    }
+
     /// Whether nothing or a space is just before the caret, or before the
     /// selection that the key replaces; false where the field cannot be read now.
     fn caret_at_word_start(&self, ctx: &ITfContext) -> bool {
@@ -2081,7 +2131,7 @@ impl TextService_Impl {
             return self.wants_window(ctx)
                 && imm::focus().and_then(imm::document_feed).is_some_and(|feed| {
                     feed.is_edit_control()
-                        && feed.before().chars().next_back().is_none_or(char::is_whitespace)
+                        && feed.before().chars().next_back().is_none_or(wingosen_typing::breaks_word)
                 });
         }
         let start = Rc::new(Cell::new(false));
@@ -2091,7 +2141,7 @@ impl TextService_Impl {
             if edit::selection_count(&ctx2, ec)? == 1
                 && let Some(sel) = edit::selection(&ctx2, ec)?
             {
-                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(char::is_whitespace));
+                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(wingosen_typing::breaks_word));
             }
             Ok(())
         });
@@ -2397,6 +2447,7 @@ impl TextService_Impl {
 
     /// Writes a planned quick edit; false leaves the key to the app.
     fn quick_write(&self, ctx: &ITfContext, edit: QuickEdit) -> bool {
+        self.inner.borrow_mut().symbols.changed();
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
         let ctx2 = ctx.clone();
@@ -5498,7 +5549,7 @@ impl TextService_Impl {
             let inner = self.inner.borrow();
             match &inner.symbol_edit {
                 Some(edit) if symbol => {
-                    wingosen_typing::pasted(&edit.text).then(|| (edit.key.clone(), edit.text.clone()))
+                    (edit.unseen || wingosen_typing::pasted(&edit.text)).then(|| (edit.key.clone(), edit.text.clone()))
                 }
                 _ => inner.word.end_pastes().map(|text| (inner.word.shown().to_owned(), text)),
             }
@@ -5577,7 +5628,9 @@ impl TextService_Impl {
             inner.word.moved();
             return None;
         }
-        Some(edit.and_then(|e| e.instead).unwrap_or_else(|| {
+        // Where the field does not show the key, only pasting replaces it.
+        let unseen = self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.unseen);
+        Some(edit.and_then(|e| e.instead).filter(|_| !unseen).unwrap_or_else(|| {
             self.inner.borrow_mut().symbol_edit = None;
             let usual = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
             self.keep_behind(vk, usual)
@@ -5683,6 +5736,7 @@ impl TextService_Impl {
             };
             // Not written, the word stays as the composition shows it.
             set_composition_text(&ctx2, ec, &comp, &text)?;
+            this.inner.borrow_mut().symbols.wrote(&text);
             // A changed word is typed once written too: the engine then knows
             // an abbreviation it expanded at punctuation was used, so a
             // take-back before it and one after are not in a row. Only a
@@ -5740,6 +5794,7 @@ impl TextService_Impl {
                 }
             }
             if let Some((replaced, whole)) = moved {
+                this.inner.borrow_mut().symbols.wrote(&whole);
                 let sink: ITfCompositionSink = this.to_interface();
                 match rewrite_before_caret(&ctx2, ec, &sink, &replaced, &whole) {
                     Ok(Some(true)) => {
@@ -6192,7 +6247,8 @@ impl TextService_Impl {
             }
             inner.firefox_end = None;
             inner.quick.forget();
-            inner.symbols.forget();
+            let just_now = now_ms().saturating_sub(inner.symbol_at) <= MOVED_LETTER_MS;
+            inner.symbols.field_changed(just_now);
             inner.symbol_edit = None;
             inner.capital.forget();
             inner.word.reset();
@@ -7099,6 +7155,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     // The window the key was typed in: the edit may move focus.
                     let target = imm::focus();
+                    {
+                        let mut inner = self.inner.borrow_mut();
+                        let shown = inner.word.shown().to_owned();
+                        inner.symbols.wrote_as_shown(&shown);
+                    }
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word
@@ -8124,7 +8185,10 @@ impl ITfCompositionSink_Impl for TextService_Impl {
     fn OnCompositionTerminated(&self, _ec: u32, _comp: Ref<ITfComposition>) -> Result<()> {
         guard("OnCompositionTerminated", || {
             let mut inner = self.inner.borrow_mut();
-            inner.composition = None;
+            if inner.composition.take().is_some() {
+                let shown = inner.word.shown().to_owned();
+                inner.symbols.cut_off(&shown);
+            }
             inner.held = None;
             inner.comp_keys = None;
             inner.prefix.clear();
