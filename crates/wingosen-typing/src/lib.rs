@@ -36,6 +36,7 @@ pub use app_rules::{
     AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
 };
 pub use coming_back::ComingBack;
+pub use paste_watch::PasteWatch;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, made_dibv5, not_in_source, one_edit,
@@ -60,7 +61,6 @@ pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_cand
 pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
-pub use paste_watch::PasteWatch;
 pub use overwrite::{Overwrite, OverwriteKey};
 pub use profile::{ENGLISH_PROFILE_LANGUAGES, VIETNAMESE_PROFILE_LANGUAGE};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, mode_button_wanted, tray_hidden, tray_letters};
