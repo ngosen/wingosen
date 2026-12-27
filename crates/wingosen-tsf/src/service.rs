@@ -2081,7 +2081,7 @@ impl TextService_Impl {
             return self.wants_window(ctx)
                 && imm::focus().and_then(imm::document_feed).is_some_and(|feed| {
                     feed.is_edit_control()
-                        && feed.before().chars().next_back().is_none_or(char::is_whitespace)
+                        && feed.before().chars().next_back().is_none_or(wingosen_typing::breaks_word)
                 });
         }
         let start = Rc::new(Cell::new(false));
@@ -2091,7 +2091,7 @@ impl TextService_Impl {
             if edit::selection_count(&ctx2, ec)? == 1
                 && let Some(sel) = edit::selection(&ctx2, ec)?
             {
-                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(char::is_whitespace));
+                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(wingosen_typing::breaks_word));
             }
             Ok(())
         });

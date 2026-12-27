@@ -23,9 +23,8 @@ pub enum RunKey {
     Enter,
     /// Tab: what follows starts a word.
     Break,
-    /// Backspace with nothing selected: the last key typed is taken off,
-    /// as on Linux. Where a key typed more than one character or none
-    /// (`aa` gives `â`), the field read at Space no longer matches.
+    /// Backspace with nothing selected: the keys of the last character shown
+    /// are taken off (both of `aa`, shown as `â`).
     Back,
     /// Anything else: Backspace, Delete, arrows, a shortcut, a click, a key
     /// typed with Ctrl or Alt. What the field holds may have moved.
@@ -93,11 +92,11 @@ impl SymbolRun {
             // Tab may complete a word, or go to a field with text in it.
             RunKey::Break => self.forget(),
             RunKey::Back if !self.run.is_empty() => {
-                // One may take off a letter two keys made, so the caret can be
-                // further back than the keys tell, before the Space even.
+                // The keys left are worked out, not seen: the field tells
+                // whether they begin a word.
                 self.after_space = false;
                 self.starts_word = false;
-                self.run.pop();
+                self.run.truncate(erased_to(&self.run));
                 // Back where the run began: what was before it decides again.
                 if self.run.is_empty() {
                     self.may_start = true;
@@ -190,6 +189,22 @@ pub fn shown_forms(run: &str) -> Vec<String> {
     forms
 }
 
+/// How much of `run` is left once Backspace takes off the last character it
+/// shows: the keys that show the rest. None of it when no keys do (`chaof`
+/// without its `o` is not a start of what was typed) or the app may show the
+/// run in more than one way.
+fn erased_to(run: &str) -> usize {
+    let mut left = shown_composed(run);
+    if left == run {
+        return run.char_indices().next_back().map_or(0, |(at, _)| at);
+    }
+    if left != shown_in_place(run) {
+        return 0;
+    }
+    left.pop();
+    run.char_indices().rev().map(|(at, _)| at).find(|&at| shown_composed(&run[..at]) == left).unwrap_or(0)
+}
+
 /// `form` as an app shows it that gives a sentence's first letter a capital
 /// while the run is typed (Word's AutoCorrect: `h2o` as `H2o`). None when
 /// that changes nothing.
@@ -247,12 +262,12 @@ fn shown_composed(run: &str) -> String {
 }
 
 /// Whether `before`, the text before the caret, ends with `run` typed at a
-/// word start: nothing before it, or a space. Browsers report a space before
-/// the caret as U+00A0.
+/// word start: nothing before it, a space, or a character some web editors keep
+/// unseen in an empty line (U+200B, U+FEFF).
 pub fn at_word_start(before: &str, run: &str) -> bool {
     !run.is_empty()
         && before.ends_with(run)
-        && before[..before.len() - run.len()].chars().next_back().is_none_or(|c| c.is_whitespace() || c == '\u{a0}')
+        && before[..before.len() - run.len()].chars().next_back().is_none_or(crate::slash::breaks_word)
 }
 
 /// The one of `forms` that the text before the caret shows, or is about to:
@@ -352,10 +367,9 @@ mod tests {
         assert_eq!(typed(&mut run, "aw1 "), Some("aw1".into()));
         assert!(!run.starts_word());
         // With keys still followed, too.
-        typed(&mut run, "aas");
+        typed(&mut run, "baas");
         run.key(RunKey::Back, true);
-        run.key(RunKey::Back, true);
-        assert_eq!(typed(&mut run, "w1 "), Some("aw1".into()));
+        assert_eq!(typed(&mut run, "w1 "), Some("bw1".into()));
         assert!(!run.starts_word());
         // The field tells where a new run begins.
         run.forget();
@@ -379,6 +393,25 @@ mod tests {
         run.key(RunKey::Back, true);
         run.key(RunKey::Back, true);
         assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
+    }
+
+    #[test]
+    fn a_word_with_marks_erased_leaves_no_key_behind() {
+        // The field shows fewer letters than keys typed: one Backspace a letter.
+        for (word, letters) in [("chafo", 4), ("ddi", 2), ("tieengs", 5), ("aa1", 2), ("xin", 3)] {
+            let mut run = SymbolRun::default();
+            typed(&mut run, word);
+            for _ in 0..letters {
+                run.key(RunKey::Back, true);
+            }
+            assert!(run.begins_unknown(), "{word}: {run:?}");
+            assert_eq!(typed(&mut run, "#brief "), Some("#brief".into()), "{word}");
+        }
+        // Some of it erased: the keys of what is left.
+        let mut run = SymbolRun::default();
+        typed(&mut run, "aa1");
+        run.key(RunKey::Back, true);
+        assert_eq!(typed(&mut run, "2 "), Some("aa2".into()));
     }
 
     #[test]
@@ -423,6 +456,7 @@ mod tests {
         assert!(at_word_start("a >=", ">="));
         assert!(at_word_start("a\u{a0}>=", ">="));
         assert!(at_word_start("dòng\n>=", ">="));
+        assert!(at_word_start("\u{200b}#brief", "#brief") && at_word_start("\u{feff}#brief", "#brief"));
         assert!(!at_word_start("a>=", ">="));
         assert!(!at_word_start("≥", ">="));
         assert!(!at_word_start("", ""));
