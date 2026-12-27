@@ -108,6 +108,8 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 RemovePropW(hwnd, w!("NgoSen.FreeField"));
             }
             WM_LBUTTONDOWN => {
+                // The field must not move under a selection being dragged.
+                with(|a| a.glide = None);
                 close_popup();
             }
             WM_CONTEXTMENU => {
@@ -136,19 +138,21 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             _ => {}
         }
         let result = DefSubclassProc(hwnd, msg, wp, lp);
-        if msg == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {
+        if matches!(msg, WM_PAINT | WM_PRINTCLIENT) && GetWindowTextLengthW(hwnd) == 0 {
             if let Some((k, font, id)) = with(|a| {
                 let id = a.fields.iter().find(|f| f.1 == hwnd).map_or("", |f| f.0);
                 (a.look, if id == "try" { a.fonts.field } else { a.fonts.body }, id)
             }) {
                 let hint: Vec<u16> = field_name(id).1.encode_utf16().collect();
-                let dc = GetDC(hwnd);
+                let dc = if msg == WM_PRINTCLIENT { wp as HDC } else { GetDC(hwnd) };
                 let old = SelectObject(dc, font as _);
                 SetTextColor(dc, colorref(k.soft));
                 SetBkColor(dc, colorref(k.field));
                 TextOutW(dc, 0, 0, hint.as_ptr(), hint.len() as i32);
                 SelectObject(dc, old);
-                ReleaseDC(hwnd, dc);
+                if msg == WM_PAINT {
+                    ReleaseDC(hwnd, dc);
+                }
             }
         }
         // Typing or the caret may have moved the lines under the bar.

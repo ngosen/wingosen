@@ -865,7 +865,7 @@ pub fn log(msg: &str) {
 }
 
 /// "[exe:pid] msg"; the prefix is worked out once per process.
-fn prefixed(msg: &str) -> String {
+pub fn prefixed(msg: &str) -> String {
     static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let prefix = PREFIX.get_or_init(|| {
         let exe = std::env::current_exe()
