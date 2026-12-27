@@ -197,7 +197,7 @@ unsafe fn give(text: &str, out: *mut u16, cap: usize) -> i32 {
 /// line each, the word, a tab and its count. Returns and writes as
 /// `NgoSenConvertText` does; -2 when they could not be read, -3 in a window
 /// run as administrator: opening the files may finish a forget another app
-/// began, which writes. It waits for the files' lock: called off the
+/// began, which writes; -4 when the file is damaged. It waits for the files' lock: called off the
 /// window's UI thread.
 ///
 /// # Safety
@@ -218,7 +218,7 @@ unsafe extern "system" fn NgoSenLearnedWords(out: *mut u16, cap: i32) -> i32 {
         Ok(Ok(words)) => unsafe { give(&words, out, cap) },
         Ok(Err(e)) => {
             config::log(&format!("learned: not listed: {e}"));
-            -2
+            if wingosen_typing::is_damaged(&e) { -4 } else { -2 }
         }
         Err(_) => {
             config::log("panic in NgoSenLearnedWords");
@@ -249,7 +249,7 @@ unsafe extern "system" fn NgoSenLearnedText(out: *mut u16, cap: i32) -> i32 {
         Ok(Ok(text)) => unsafe { give(&text, out, cap) },
         Ok(Err(e)) => {
             config::log(&format!("learned: not backed up: {e}"));
-            -2
+            if wingosen_typing::is_damaged(&e) { -4 } else { -2 }
         }
         Err(_) => {
             config::log("panic in NgoSenLearnedText");
@@ -260,7 +260,8 @@ unsafe extern "system" fn NgoSenLearnedText(out: *mut u16, cap: i32) -> i32 {
 
 /// Called by the settings window: adds a backup's learned words, the `len`
 /// UTF-16 units at `text`, to what was learned here. Returns as
-/// `NgoSenForgetWord` does, without its 3. Called off the UI thread.
+/// `NgoSenForgetWord` does, without its 3; 5 when the file here is damaged.
+/// Called off the UI thread.
 ///
 /// # Safety
 /// `text` points to `len` readable units.
@@ -284,7 +285,7 @@ unsafe extern "system" fn NgoSenTakeInLearned(text: *const u16, len: i32) -> i32
         }
         Ok(Err(e)) => {
             config::log(&format!("learned: backup not added: {e}"));
-            1
+            if wingosen_typing::is_damaged(&e) { 5 } else { 1 }
         }
         Err(_) => {
             config::log("panic in NgoSenTakeInLearned");

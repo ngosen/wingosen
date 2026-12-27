@@ -21,6 +21,8 @@ pub enum Problem {
     /// This window runs as administrator, which leaves the files alone.
     Elevated,
     NotThere,
+    /// The learned words' file holds something else: only forgetting them all helps.
+    Damaged,
     Failed,
 }
 
@@ -68,6 +70,7 @@ fn read(name: PCSTR) -> Result<String, Problem> {
     }
     match n {
         -3 => Err(Problem::Elevated),
+        -4 => Err(Problem::Damaged),
         n if n < 0 || n > text.len() as i32 => Err(Problem::Failed),
         n => Ok(String::from_utf16_lossy(&text[..n as usize])),
     }
@@ -118,6 +121,7 @@ pub fn take_in(text: &str) -> Result<(), Problem> {
     match unsafe { take(text.as_ptr(), text.len() as i32) } {
         0 => Ok(()),
         4 => Err(Problem::Elevated),
+        5 => Err(Problem::Damaged),
         _ => Err(Problem::Failed),
     }
 }
