@@ -272,6 +272,9 @@ struct SymbolEdit {
     /// that goes on to the app behind it: Enter, or one that an editor may
     /// step over its own bracket for.
     end: Option<char>,
+    /// The field keeps no text to compose over: the key is erased with
+    /// Backspace and the text pasted.
+    unseen: bool,
 }
 
 impl SymbolEdit {
@@ -435,6 +438,8 @@ struct Inner {
     /// at the last key, and the replacement planned for this Space.
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
+    /// When the last key went to `symbols`.
+    symbol_at: u64,
     symbol_edit: Option<SymbolEdit>,
     paste_edit: Option<PasteEdit>,
     /// Auto capitals: which are on, the keys followed, and whether the
@@ -664,6 +669,7 @@ impl TextService {
                 quick_presses: None,
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
+                symbol_at: 0,
                 symbol_edit: None,
                 paste_edit: None,
                 capital_options: CapitalOptions::default(),
@@ -1693,6 +1699,7 @@ impl TextService_Impl {
                 _ => None,
             };
             let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
+            inner.symbol_at = now_ms();
             if unknown {
                 inner.symbols.set_starts_word(starts);
             }
@@ -1763,6 +1770,9 @@ impl TextService_Impl {
         if composed {
             forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
         }
+        // Kept for a field that shows none of them.
+        let all_forms = forms.clone();
+        let mut unseen = false;
         let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
@@ -1806,13 +1816,20 @@ impl TextService_Impl {
                 }
                 Ok(())
             });
-            let Some(shown) = found.take() else {
+            let shown = found.take().or_else(|| {
+                // Begun in another field, the run has to be seen in this one.
+                let blind = composed && !self.rewrites_committed(ctx) && !self.inner.borrow().symbols.moved();
+                let form = blind.then(|| self.symbol_shown_nowhere(ctx, &all_forms)).flatten()?;
+                unseen = true;
+                Some(form)
+            });
+            let Some(shown) = shown else {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
             };
             (if composed { Plan::ComposedSymbol } else { Plan::Symbol }, shown)
         };
-        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end, unseen };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
     }
@@ -2043,7 +2060,7 @@ impl TextService_Impl {
             return None;
         }
         let shown = forms.into_iter().find(|f| inner.tail.ends_with_word(f))?;
-        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end: Some(' ') };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end: Some(' '), unseen: false };
         inner.symbol_edit = Some(edit);
         Some(Plan::ConsoleSymbol)
     }
@@ -2066,6 +2083,34 @@ impl TextService_Impl {
             self.symbol_written(edit.end);
         }
         done
+    }
+
+    /// The one of `forms` the run was typed as where the field keeps no text,
+    /// see `shown_nowhere`.
+    fn symbol_shown_nowhere(&self, ctx: &ITfContext, forms: &[String]) -> Option<String> {
+        let (composition, composed) = {
+            let inner = self.inner.borrow();
+            let composed = if inner.composition.is_some() { inner.word.shown().to_owned() } else { String::new() };
+            (inner.composition.clone(), composed)
+        };
+        let before = Rc::new(RefCell::new(None));
+        let out = before.clone();
+        let ctx2 = ctx.clone();
+        let units = forms.iter().map(|f| f.encode_utf16().count()).max()? + 1;
+        self.edit(ctx, false, move |ec| {
+            let at = match &composition {
+                Some(comp) => Some(unsafe { comp.GetRange()? }),
+                None => edit::selection(&ctx2, ec)?,
+            };
+            if let Some(at) = at {
+                *out.borrow_mut() = Some(edit::text_before(&at, ec, units)?);
+            }
+            Ok(())
+        });
+        let before = before.take()?;
+        let form = wingosen_typing::shown_nowhere(&before, &composed, forms).map(str::to_owned);
+        config::detail(&format!("symbol macro: {} chars before the word, taken from the keys {}", before.chars().count(), form.is_some()));
+        form
     }
 
     /// Whether nothing or a space is just before the caret, or before the
@@ -5498,7 +5543,7 @@ impl TextService_Impl {
             let inner = self.inner.borrow();
             match &inner.symbol_edit {
                 Some(edit) if symbol => {
-                    wingosen_typing::pasted(&edit.text).then(|| (edit.key.clone(), edit.text.clone()))
+                    (edit.unseen || wingosen_typing::pasted(&edit.text)).then(|| (edit.key.clone(), edit.text.clone()))
                 }
                 _ => inner.word.end_pastes().map(|text| (inner.word.shown().to_owned(), text)),
             }
@@ -6192,7 +6237,8 @@ impl TextService_Impl {
             }
             inner.firefox_end = None;
             inner.quick.forget();
-            inner.symbols.forget();
+            let just_now = now_ms().saturating_sub(inner.symbol_at) <= MOVED_LETTER_MS;
+            inner.symbols.field_changed(just_now);
             inner.symbol_edit = None;
             inner.capital.forget();
             inner.word.reset();

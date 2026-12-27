@@ -42,11 +42,13 @@ pub struct SymbolRun {
     after_space: bool,
     /// The run is known to begin a word, see `starts_word`.
     starts_word: bool,
+    /// The field changed under the run, see `field_changed`.
+    moved: bool,
 }
 
 impl Default for SymbolRun {
     fn default() -> Self {
-        Self { run: String::new(), may_start: true, after_space: false, starts_word: false }
+        Self { run: String::new(), may_start: true, after_space: false, starts_word: false, moved: false }
     }
 }
 
@@ -64,6 +66,7 @@ impl SymbolRun {
             RunKey::Typed(c) => {
                 if self.begins() {
                     self.starts_word = self.after_space;
+                    self.moved = false;
                 }
                 let fits = symbol(c) || c.is_ascii_alphanumeric();
                 let path = c == '/' && raw_slash && !self.run.chars().any(|c| c.is_ascii_alphanumeric());
@@ -151,6 +154,24 @@ impl SymbolRun {
     pub fn only_key_after_symbols(&self) -> bool {
         let mut keys = self.run.chars().rev();
         keys.next().is_some() && keys.all(symbol)
+    }
+
+    /// Another field has the focus. An editor may put a new one in place of
+    /// its own at the first character (Draft.js): a lone symbol or digit
+    /// typed `just_now` is kept, and the field has to show it when the run
+    /// ends. A letter is not: ones before it there could join its word.
+    pub fn field_changed(&mut self, just_now: bool) {
+        let mut keys = self.run.chars();
+        if just_now && keys.next().is_some_and(|c| !c.is_alphabetic()) && keys.next().is_none() {
+            self.moved = true;
+        } else {
+            self.forget();
+        }
+    }
+
+    /// Whether the run, or the one just ended, began in another field.
+    pub fn moved(&self) -> bool {
+        self.moved
     }
 
     /// The caret may be anywhere (a click, an arrow, another field): the
@@ -268,6 +289,20 @@ pub fn at_word_start(before: &str, run: &str) -> bool {
     !run.is_empty()
         && before.ends_with(run)
         && before[..before.len() - run.len()].chars().next_back().is_none_or(crate::slash::breaks_word)
+}
+
+/// The one of `forms` a run was typed as in a field that keeps no text
+/// (Google Docs takes it out at once): `before`, what the field shows before
+/// the open composition, is blank or the `_` that Docs keeps there, and `composed`, the composition's word, ends
+/// the form. None when forms of different lengths fit: how much to erase is
+/// then unknown.
+pub fn shown_nowhere<'a>(before: &str, composed: &str, forms: &'a [String]) -> Option<&'a str> {
+    if before != "_" && !before.chars().all(crate::slash::breaks_word) {
+        return None;
+    }
+    let mut fit = forms.iter().filter(|f| f.ends_with(composed));
+    let form = fit.next()?;
+    fit.all(|f| f.chars().count() == form.chars().count()).then_some(form.as_str())
 }
 
 /// The one of `forms` that the text before the caret shows, or is about to:
@@ -460,6 +495,40 @@ mod tests {
         assert!(!at_word_start("a>=", ">="));
         assert!(!at_word_start("≥", ">="));
         assert!(!at_word_start("", ""));
+    }
+
+    #[test]
+    fn a_field_replaced_at_the_first_symbol_keeps_the_run() {
+        let mut run = SymbolRun::default();
+        let mut typed = |before: &str, just_now, after: &str| {
+            run.forget();
+            before.chars().for_each(|c| drop(run.key(RunKey::Typed(c), false)));
+            // The focus changes twice.
+            run.field_changed(just_now);
+            run.field_changed(just_now);
+            after.chars().for_each(|c| drop(run.key(RunKey::Typed(c), false)));
+            (run.key(RunKey::Space, false), run.moved())
+        };
+        assert_eq!(typed("#", true, "brief"), (Some("#brief".to_owned()), true));
+        assert_eq!(typed("#", false, "brief"), (None, false));
+        assert_eq!(typed("#b", true, "rief"), (None, false));
+        assert_eq!(typed("h", true, "2o"), (Some("2o".to_owned()), false));
+        assert_eq!(typed("", true, "#dc"), (Some("#dc".to_owned()), false));
+    }
+
+    #[test]
+    fn a_run_in_a_field_that_keeps_no_text() {
+        let one = ["#brief".to_owned()];
+        assert_eq!(shown_nowhere("", "brief", &one), Some("#brief"));
+        assert_eq!(shown_nowhere("\u{200b}", "brief", &one), Some("#brief"));
+        assert_eq!(shown_nowhere("_", "brief", &one), Some("#brief"));
+        assert_eq!(shown_nowhere("a_", "brief", &one), None);
+        assert_eq!(shown_nowhere("\n", "", &[">=".to_owned()]), Some(">="));
+        // Text there: the field keeps it, and the key is not in it.
+        assert_eq!(shown_nowhere("xin ", "brief", &one), None);
+        assert_eq!(shown_nowhere("", "chao", &one), None);
+        // `aa1` or `â1`: two or three to erase.
+        assert_eq!(shown_nowhere("", "", &["\u{e2}1".to_owned(), "aa1".to_owned()]), None);
     }
 
     #[test]
