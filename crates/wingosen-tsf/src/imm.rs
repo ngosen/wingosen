@@ -781,11 +781,16 @@ pub fn send_keys(backspaces: usize, letters: &str) -> bool {
 /// Queues the keys that typed `chars`, then the key pressed now, if any
 /// (`last`, as its message told it), for a game: with scan codes, which games
 /// read, and a key still held stays down. False when a character is no letter
-/// or digit; nothing is sent then.
-pub fn send_game_keys(chars: &str, last: Option<(WPARAM, LPARAM)>) -> bool {
+/// or digit; nothing is sent then. `with_shift` presses Shift again for a
+/// letter typed with it, when it was let go before the letter.
+pub fn send_game_keys(chars: &str, last: Option<(WPARAM, LPARAM)>, with_shift: bool) -> bool {
     if !chars.chars().all(|c| c.is_ascii_alphanumeric()) {
         return false;
     }
+    let caps = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
+    let shift_up = with_shift && unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } >= 0;
+    let shifted: Vec<bool> =
+        chars.chars().map(|c| shift_up && c.is_ascii_alphabetic() && c.is_ascii_uppercase() != caps).collect();
     let mut keys: Vec<(u16, u16, bool)> = chars
         .bytes()
         .map(|c| {
@@ -808,7 +813,14 @@ pub fn send_game_keys(chars: &str, last: Option<(WPARAM, LPARAM)>) -> bool {
             // Windows knows it as down: without this the game gets a repeat.
             inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
         }
+        let shift = shifted.get(i).copied().unwrap_or(false);
+        if shift {
+            inputs.push(key(VK_SHIFT, 0x2A, KEYBD_EVENT_FLAGS(0)));
+        }
         inputs.push(key(VIRTUAL_KEY(vk), scan, extended));
+        if shift {
+            inputs.push(key(VK_SHIFT, 0x2A, KEYEVENTF_KEYUP));
+        }
         let held = down && !keys[i + 1..].iter().any(|k| k.0 == vk);
         if !held {
             inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
