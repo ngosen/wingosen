@@ -3,6 +3,8 @@
 use super::*;
 use crate::words::choice_icon;
 
+const FADE_TIMER: usize = 1;
+
 /// The choices of `act` in a list of our own: Windows' menu stays light in the dark theme.
 pub fn open_choice(hwnd: HWND, act: Act) {
     let Some(Some((r, now, items))) = with(|a| {
@@ -37,6 +39,7 @@ pub fn open_popup(
 ) {
     with(|a| a.glide = None);
     close_popup();
+    let fades = glides();
     unsafe {
         let dc = GetDC(owner);
         let Some((w, item, gap)) = with(|a| {
@@ -68,7 +71,7 @@ pub fn open_popup(
         let y = if down { at.bottom + gap } else { at.top - gap - h };
         let x = at.left.min(work.right - w).max(work.left);
         let pop = CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | if fades { WS_EX_LAYERED } else { 0 },
             w!("NgoSenSettingsList"),
             null(),
             WS_POPUP,
@@ -83,9 +86,26 @@ pub fn open_popup(
         );
         // Windows 11 rounds it and draws the shadow; Windows 10 ignores this and keeps the class's shadow.
         DwmSetWindowAttribute(pop, 33, &3i32 as *const _ as _, 4);
-        let mut p =
-            Popup { hwnd: pop, act, field, items, at: now, now, top: 0, seen, turned: 0, drag: None, pressed: false };
+        let mut p = Popup {
+            hwnd: pop,
+            act,
+            field,
+            items,
+            at: now,
+            now,
+            top: 0,
+            seen,
+            turned: 0,
+            drag: None,
+            pressed: false,
+            since: None,
+        };
         p.show(now.unwrap_or(0));
+        if fades {
+            let timed = SetTimer(pop, FADE_TIMER, USER_TIMER_MINIMUM, None) != 0;
+            SetLayeredWindowAttributes(pop, 0, if timed { 0 } else { 255 }, LWA_ALPHA);
+            p.since = Some(Instant::now());
+        }
         with(|a| a.popup = Some(p));
         ShowWindow(pop, SW_SHOWNOACTIVATE);
     }
@@ -262,6 +282,15 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
         match msg {
             WM_MOUSEACTIVATE => MA_NOACTIVATE as _,
             WM_ERASEBKGND => 1,
+            WM_TIMER => {
+                let since = with(|a| a.popup.as_ref().and_then(|p| p.since)).flatten();
+                let t = since.map_or(1.0, |s| eased(s.elapsed(), FADE));
+                SetLayeredWindowAttributes(hwnd, 0, (255.0 * t).round() as u8, LWA_ALPHA);
+                if t >= 1.0 {
+                    KillTimer(hwnd, wp);
+                }
+                0
+            }
             WM_MOUSEWHEEL => {
                 popup_wheel((wp >> 16) as i16 as i32);
                 0
