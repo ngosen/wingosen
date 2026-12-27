@@ -116,17 +116,17 @@ impl Pen<'_> {
             let (fill, edge, knob) =
                 if usable { (k.on, k.edge, k.on_ink) } else { (k.off_fill, k.off_fill, k.off_ink) };
             let t = self.app.knob(id, on);
-            self.c.fill(r, h / 2, mix(k.field, fill, t));
-            if t < 1.0 {
+            self.c.fill(r, h / 2, if on { fill } else { k.field });
+            if !on {
                 let s = self.px(2);
-                self.c.stroke(r, h / 2, s, mix(edge, fill, t));
+                self.c.stroke(r, h / 2, s, edge);
             }
             let (m, d) = (self.px(5), h - 2 * self.px(5));
             let left = r.left + m + ((w - 2 * m - d) as f32 * t).round() as i32;
             self.c.fill(
                 RECT { left, top: r.top + m, right: left + d, bottom: r.top + m + d },
                 d,
-                mix(edge, knob, t),
+                if on { knob } else { edge },
             );
         }
         self.hit(r, Act { kind: Kind::Toggle, id, row: 0 }, name, help);
@@ -974,7 +974,7 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     let view = RECT { left: nav, top: 0, right: w, bottom: h - bar };
     p.app.view = view;
     // Still on its way up, the bar leaves more of the page in sight.
-    let shown = (bar as f32 * p.app.risen()).round() as i32;
+    let shown = (bar as f32 * p.app.risen).round() as i32;
     p.c.set_clip(RECT { bottom: h - shown, ..view });
     // Narrow windows give the margins to the text.
     let side = p.px(if w < p.px(900) { 20 } else { 40 });

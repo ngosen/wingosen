@@ -15,7 +15,7 @@ mod templates_page;
 mod typing;
 
 use crate::backup;
-use crate::motion::{FADE, Knob, MOVE, eased, mix};
+use crate::motion::{FADE, Knob, MOVE, eased};
 use crate::pages::{
     ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, SWITCH_KEY, SWITCH_STYLE, State,
     VIETNAMESE,
@@ -319,6 +319,8 @@ struct App {
     dialog_laying: bool,
     dialog_at: RECT,
     toast: Option<Toast>,
+    /// How far the message bar has come up, 0 to 1; the same for all of a picture.
+    risen: f32,
     /// The switches last painted, and the page and app they belong to.
     knobs: BTreeMap<Id, Knob>,
     knobs_of: (usize, Option<Id>, Option<String>),
@@ -347,11 +349,6 @@ impl App {
         let knob = self.knobs.entry(id).or_insert_with(|| Knob::new(on));
         knob.turn(on, now, glides());
         knob.at(now)
-    }
-    /// How far the message bar has come up.
-    fn risen(&self) -> f32 {
-        let since = self.toast.as_ref().and_then(|t| t.since);
-        since.map_or(1.0, |s| eased(self.now().saturating_sub(s), MOVE))
     }
     fn entry(&self, list: &str, i: usize) -> (String, String) {
         let (key, text) = self.state.entries(list).get(i).cloned().unwrap_or_default();
@@ -765,14 +762,23 @@ fn show_saved(hwnd: HWND, saved: std::io::Result<Vec<Change>>, done: &str, refus
 /// Says something over the bottom of the page for a while; `undo`: with the button for it.
 fn message(hwnd: HWND, text: &str, undo: bool) {
     let rises = with(|a| {
-        let since = if a.toast.is_none() && glides() { Some(a.now()) } else { a.toast.as_ref().and_then(|t| t.since) };
+        let since = match &a.toast {
+            Some(t) => t.since,
+            None => glides().then(|| a.now()),
+        };
+        if a.toast.is_none() {
+            a.risen = if since.is_some() { 0.0 } else { 1.0 };
+        }
         a.toast = Some(Toast { text: text.into(), undo, stays: false, since });
-        a.risen() < 1.0
+        since.is_some()
     });
     unsafe { SetTimer(hwnd, TIMER_TOAST, 5000, None) };
     refresh(hwnd);
     if rises == Some(true) && unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } == 0 {
-        with(|a| a.toast.as_mut().map(|t| t.since = None));
+        with(|a| {
+            a.risen = 1.0;
+            a.toast.as_mut().map(|t| t.since = None)
+        });
         refresh(hwnd);
     }
     access::announce(hwnd, text);
@@ -1153,7 +1159,7 @@ fn glide_on(hwnd: HWND) {
 
 /// After a painting, which is where a switch is seen to be turned.
 fn follow_knobs(hwnd: HWND) {
-    let moving = with(|a| a.knobs.values().any(|k| k.moving(a.now()))) == Some(true);
+    let moving = with(|a| a.knobs.values().any(Knob::moving)) == Some(true);
     if moving && unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } == 0 {
         with(|a| a.knobs.clear());
         unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -1162,20 +1168,23 @@ fn follow_knobs(hwnd: HWND) {
 
 /// The next picture of what is moving besides a scroll.
 fn move_on(hwnd: HWND) {
-    let (moving, rising) = with(|a| {
-        let (now, rising) = (a.now(), a.risen() < 1.0);
-        let last = a.toast.as_mut().is_some_and(|t| !rising && t.since.take().is_some());
-        if rising || last {
+    let (moving, rises) = with(|a| {
+        let now = a.now();
+        a.knobs.values_mut().for_each(|k| k.settle(now));
+        let since = a.toast.as_ref().and_then(|t| t.since);
+        if let (Some(since), Some(t)) = (since, &mut a.toast) {
+            a.risen = eased(now.saturating_sub(since), MOVE);
+            t.since = t.since.filter(|_| a.risen < 1.0);
             // The fields the bar covers are cut with it, in one picture.
             a.placed = i32::MIN;
         }
-        (rising || a.knobs.values().any(|k| k.moving(now)), rising || last)
+        (a.risen < 1.0 && since.is_some() || a.knobs.values().any(Knob::moving), since.is_some())
     })
     .unwrap_or_default();
     if !moving {
         unsafe { KillTimer(hwnd, TIMER_MOVE) };
     }
-    if rising {
+    if rises {
         refresh(hwnd);
     } else {
         unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -1762,6 +1771,7 @@ pub fn open(check: bool) {
                 dialog_laying: false,
                 dialog_at: zero,
                 toast: None,
+                risen: 1.0,
                 knobs: BTreeMap::new(),
                 knobs_of: Default::default(),
                 born: Instant::now(),

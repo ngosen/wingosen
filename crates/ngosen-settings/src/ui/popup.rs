@@ -101,13 +101,15 @@ pub fn open_popup(
             since: None,
         };
         p.show(now.unwrap_or(0));
-        if fades {
+        if fades && !pop.is_null() {
             let timed = SetTimer(pop, FADE_TIMER, USER_TIMER_MINIMUM, None) != 0;
             SetLayeredWindowAttributes(pop, 0, if timed { 0 } else { 255 }, LWA_ALPHA);
             p.since = Some(Instant::now());
         }
         with(|a| a.popup = Some(p));
         ShowWindow(pop, SW_SHOWNOACTIVATE);
+        // Its shadow is there at once: an empty frame until the first paint.
+        UpdateWindow(pop);
     }
 }
 
