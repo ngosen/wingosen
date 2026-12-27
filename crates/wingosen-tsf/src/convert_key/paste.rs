@@ -1,7 +1,8 @@
 //! Pastes a macro's text over the abbreviation before the caret. The
 //! clipboard holds a promise of the text (delayed rendering), so the app's
-//! read of it is seen: the user's clipboard comes back only after that. Given
-//! back on a timer, an app slow to paste would get the user's old copy.
+//! read of it is seen: the user's clipboard comes back only after that, and once
+//! the field shows the text where it can be read. Given back on a timer, an app
+//! slow to paste would get the user's old copy.
 
 use super::*;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, WIN32_ERROR};
@@ -12,10 +13,16 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, KEYEVENTF_EXTENDEDKEY, VK_BACK};
 use windows::Win32::UI::WindowsAndMessaging::{WM_RENDERALLFORMATS, WM_RENDERFORMAT};
 use windows_core::PWSTR;
-use wingosen_typing::ComingBack;
+use wingosen_typing::{ComingBack, PasteWatch};
 
 /// How long the app may take to read the text.
 const READ_MS: u64 = 8000;
+/// How long after that read the field may take to show the text. Browsers read
+/// the clipboard as the keys come and again when the page takes the paste.
+const SHOW_MS: u64 = 5000;
+/// Giving the clipboard back, tries over a busy one included, ends by then:
+/// before `STALE_MS`, when another thread may take it.
+const LATEST_MS: u64 = 9500;
 /// How long the user's keys wait for that.
 const HOLD_MS: u64 = 3000;
 /// From the app's read to the keys: it still has to insert the text.
@@ -42,6 +49,8 @@ struct Paste {
     as_keys: bool,
     /// When the app read the text.
     read: Option<u64>,
+    /// When the field showed the text, or was no longer waited for.
+    shown: Option<u64>,
     /// The clipboard is settled; only held keys may still be on their way.
     settled: bool,
 }
@@ -65,6 +74,8 @@ thread_local! {
     /// The promised text, as the clipboard takes it; empty when none is.
     static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static READ: Cell<Option<u64>> = const { Cell::new(None) };
+    /// The field the text goes to, by its context, until it shows the text.
+    static WATCH: RefCell<Option<(usize, usize, PasteWatch)>> = const { RefCell::new(None) };
     static HOLDING: Cell<bool> = const { Cell::new(false) };
     static HELD: RefCell<Vec<HeldKey>> = const { RefCell::new(Vec::new()) };
     /// Held keys sent on, and when the last of them were.
@@ -76,8 +87,9 @@ thread_local! {
 }
 
 /// Erases `erase` characters before the caret and pastes `text` there. False,
-/// with nothing sent, when the user's clipboard cannot be kept.
-pub fn start(erase: usize, text: &str) -> bool {
+/// with nothing sent, when the user's clipboard cannot be kept. `watch`: the
+/// context, how much to read in it, and what tells that it shows the text.
+pub fn start(erase: usize, text: &str, watch: Option<(usize, usize, PasteWatch)>) -> bool {
     let t = now().max(1);
     let claimed = RUNNING.try_update(Ordering::AcqRel, Ordering::Acquire, |started| {
         (started == 0 || t.saturating_sub(started) > STALE_MS).then_some(t)
@@ -112,10 +124,11 @@ pub fn start(erase: usize, text: &str) -> bool {
     HELD.take();
     SENT.take();
     CLAIMED.set(None);
+    WATCH.set(watch);
     HOLDING.set(true);
     let sent = send(&paste_keys(erase));
     config::log(&format!("paste macro: {} units, {} formats kept, keys sent: {sent}", text.encode_utf16().count(), saved.len()));
-    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, as_keys: config::listed_as_keys(), read: None, settled: false }));
+    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, as_keys: config::listed_as_keys(), read: None, shown: None, settled: false }));
     true
 }
 
@@ -163,6 +176,18 @@ fn shortcut_key_down() -> bool {
 /// another field since.
 pub fn holding() -> bool {
     HOLDING.get() && PASTE.with_borrow(|paste| paste.as_ref().is_some_and(Paste::has_focus))
+}
+
+/// How much to read before the caret of context `ctx`, for `field_reads`.
+pub fn watched(ctx: usize) -> Option<usize> {
+    WATCH.with_borrow(|watch| watch.as_ref().filter(|(id, ..)| *id == ctx).map(|(_, units, _)| *units))
+}
+
+/// The text before the caret of the watched field, after a change.
+pub fn field_reads(before: &str) {
+    if WATCH.with_borrow(|watch| watch.as_ref().is_some_and(|(.., watch)| watch.shows(before))) {
+        WATCH.take();
+    }
 }
 
 /// Keeps a key typed during the paste, to go behind the text. Never logged.
@@ -353,7 +378,29 @@ fn advance(paste: &mut Paste) -> bool {
     if since >= insert {
         release_keys(paste, false);
     }
-    since >= PASTE_MS && (give_back(paste) || since > PASTE_MS + GIVE_BACK_MS)
+    if since < PASTE_MS {
+        return false;
+    }
+    let running = t.saturating_sub(paste.started);
+    if WATCH.with_borrow(Option::is_some) {
+        // Someone copied since: there is nothing to give back.
+        if !still_ours() {
+            config::log("paste macro: a newer copy stays");
+            return true;
+        }
+        if since < SHOW_MS && running < LATEST_MS - GIVE_BACK_MS {
+            return false;
+        }
+        config::log("paste macro: the field did not show the text");
+        WATCH.take();
+    }
+    let given_up = *paste.shown.get_or_insert(t) + GIVE_BACK_MS < t || running > LATEST_MS;
+    give_back(paste) || given_up
+}
+
+/// Whether the clipboard still holds the promise. Opens nothing.
+fn still_ours() -> bool {
+    OWNER.get().is_some_and(|ours| unsafe { GetClipboardOwner() }.ok() == Some(ours))
 }
 
 fn give_back(paste: &Paste) -> bool {
@@ -377,7 +424,9 @@ fn end(paste: &Paste) {
     release_keys(paste, true);
     end_owner();
     TEXT.take();
-    RUNNING.store(0, Ordering::Release);
+    WATCH.take();
+    // Not when another thread took over since.
+    let _ = RUNNING.compare_exchange(paste.started, 0, Ordering::AcqRel, Ordering::Relaxed);
 }
 
 /// Ends this thread's paste at once: the service is going away.

@@ -115,13 +115,14 @@ impl Pen<'_> {
             let (on, usable) = (self.app.state.is_on(id), self.app.state.enabled(id));
             let (fill, edge, knob) =
                 if usable { (k.on, k.edge, k.on_ink) } else { (k.off_fill, k.off_fill, k.off_ink) };
+            let t = self.app.knob(id, on);
             self.c.fill(r, h / 2, if on { fill } else { k.field });
             if !on {
                 let s = self.px(2);
                 self.c.stroke(r, h / 2, s, edge);
             }
             let (m, d) = (self.px(5), h - 2 * self.px(5));
-            let left = if on { r.right - m - d } else { r.left + m };
+            let left = r.left + m + ((w - 2 * m - d) as f32 * t).round() as i32;
             self.c.fill(
                 RECT { left, top: r.top + m, right: left + d, bottom: r.top + m + d },
                 d,
@@ -952,6 +953,13 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     app.dialog_laying = false;
     let whole = RECT { left: 0, top: 0, right: w, bottom: h };
     if paint {
+        // The same switch of another page or app was not turned.
+        let of = (page, sub, app.state.open_app.clone());
+        app.knobs_before = std::mem::take(&mut app.knobs);
+        if app.knobs_of != of {
+            app.knobs_before.clear();
+            app.knobs_of = of;
+        }
         c.fill(whole, 0, k.paper);
     }
     let mut p = Pen { app, c, x: 0, y: 0, w: 0, app_top: 0, paint };
@@ -966,7 +974,9 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     let bar = if toast_h > 0 { (toast_h + p.px(20)).max(p.px(56)) } else { 0 };
     let view = RECT { left: nav, top: 0, right: w, bottom: h - bar };
     p.app.view = view;
-    p.c.set_clip(view);
+    // Still on its way up, the bar leaves more of the page in sight.
+    let shown = (bar as f32 * p.app.risen).round() as i32;
+    p.c.set_clip(RECT { bottom: h - shown, ..view });
     // Narrow windows give the margins to the text.
     let side = p.px(if w < p.px(900) { 20 } else { 40 });
     p.x = nav + side;
@@ -1004,7 +1014,8 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     }
     p.c.set_clip(whole);
     if let Some(t) = p.app.toast.clone() {
-        let (top, mid) = (h - bar, h - bar / 2);
+        let top = h - shown;
+        let mid = top + bar - bar / 2;
         if paint {
             p.c.fill(RECT { left: nav, top, right: w, bottom: h }, 0, k.tint);
             p.c.fill(RECT { left: nav, top, right: w, bottom: top + thin }, 0, k.hair);

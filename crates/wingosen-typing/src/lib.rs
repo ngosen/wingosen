@@ -18,6 +18,7 @@ mod learning;
 mod lists;
 mod macros;
 mod overwrite;
+mod paste_watch;
 pub mod own_mode;
 mod profile;
 mod capital;
@@ -35,12 +36,13 @@ pub use app_rules::{
     AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
 };
 pub use coming_back::ComingBack;
+pub use paste_watch::PasteWatch;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, made_dibv5, not_in_source, one_edit,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_misspellings, guess_options, preload_store, store};
-pub use learning::{Applied, forget_all, forget_word, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning, learned_text, take_in_learned};
+pub use learning::{Applied, forget_all, forget_word, is_damaged, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning, learned_text, take_in_learned};
 pub use lists::{
     MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, composed_lowercase, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
     set_dictionary_words_from,
@@ -55,10 +57,10 @@ pub use held_key::{HeldKey, formula, key_may_follow};
 pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, Around, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_around, retone_in_word, shortcut_edits};
-pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, shown_late, with_capital};
+pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, shown_late, keeps_no_text, with_capital};
 pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
-pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
+pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash, breaks_word};
 pub use overwrite::{Overwrite, OverwriteKey};
 pub use profile::{ENGLISH_PROFILE_LANGUAGES, VIETNAMESE_PROFILE_LANGUAGE};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, mode_button_wanted, tray_hidden, tray_letters};

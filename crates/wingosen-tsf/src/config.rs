@@ -273,6 +273,8 @@ pub fn listed_sent_keys() -> bool {
 
 /// Photo and video editors whose shortcuts are plain letters: a letter that
 /// Windows shows in a box of its own there was pressed as a shortcut.
+/// GIMP's text tool and fields draw the composition themselves; Inkscape's
+/// text tool leaves it to Windows, so Inkscape cannot be here.
 const SHORTCUT_APPS: [&str; 7] = [
     "lightroom.exe",
     "photoshop.exe",
@@ -283,10 +285,19 @@ const SHORTCUT_APPS: [&str; 7] = [
     "resolve.exe",
 ];
 
+const GIMP: [&str; 5] = ["gimp.exe", "gimp-2.10.exe", "gimp-3.exe", "gimp-3.0.exe", "gimp-3.2.exe"];
+
 /// Whether this process is one of them. Asked at each key, read once.
 pub fn shortcut_app() -> bool {
     static SHORTCUTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SHORTCUTS.get_or_init(|| SHORTCUT_APPS.iter().any(|name| runs_as(name)))
+    *SHORTCUTS.get_or_init(|| gimp() || SHORTCUT_APPS.iter().any(|name| runs_as(name)))
+}
+
+/// Whether this process is GIMP, whose windows keep a caret of Windows' even
+/// while its canvas has the keyboard.
+pub fn gimp() -> bool {
+    static IS_GIMP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_GIMP.get_or_init(|| GIMP.iter().any(|name| runs_as(name)))
 }
 
 /// The classic console window is conhost.exe itself, and the input method
@@ -854,7 +865,7 @@ pub fn log(msg: &str) {
 }
 
 /// "[exe:pid] msg"; the prefix is worked out once per process.
-fn prefixed(msg: &str) -> String {
+pub fn prefixed(msg: &str) -> String {
     static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let prefix = PREFIX.get_or_init(|| {
         let exe = std::env::current_exe()

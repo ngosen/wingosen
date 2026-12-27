@@ -30,7 +30,7 @@ const MAX_RUN: usize = 512;
 /// Tab, Enter) and what apps put in their place (a no-break space in rich
 /// text, a vertical tab for Word's line break, zero-width spaces in chat
 /// boxes, an object's stand-in).
-fn breaks_word(c: char) -> bool {
+pub fn breaks_word(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '\u{200b}' | '\u{feff}' | '\u{fffc}')
 }
 

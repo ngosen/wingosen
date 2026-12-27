@@ -306,16 +306,30 @@ pub fn forget_all(learned: &std::path::Path) -> Result<(), String> {
     Store::forget_files_in_existing_dir(learned).map_err(|e| format!("learned words: {e}"))
 }
 
+/// Begins what is said when the learned words' file is there but holds
+/// something else, as after a power cut. Reading it again never helps; only
+/// `forget_all` moves it away.
+const DAMAGED: &str = "damaged learned words: ";
+
+/// Whether `problem`, from a call of the settings window, is a damaged file.
+pub fn is_damaged(problem: &str) -> bool {
+    problem.starts_with(DAMAGED)
+}
+
 /// A store of the settings window's own, opened for one call: the window has
 /// the process's store only while Đoán chữ is on, and opening one takes some
 /// 50 ms. It learns nothing; a word it forgets leaves the files at once, under
 /// their lock, and apps that have them open drop it when they next read them.
 fn for_window(files: StoreFiles) -> Result<Store, String> {
+    let learned = files.learned.clone();
     let store = crate::guess::open(files)?;
     store.set_creating_dir(false);
     store.set_saving_recency(false);
+    // Bytes that are no text come as an error of reading, like a busy file's.
+    let not_text = || std::fs::read(&learned).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_err());
     match store.problem() {
         // Not read: an empty list would say nothing was learned.
+        Some(problem) if problem.starts_with("not a valid file") || not_text() => Err(format!("{DAMAGED}{problem}")),
         Some(problem) => Err(problem),
         None => Ok(store),
     }
@@ -602,8 +616,26 @@ mod tests {
 
     #[test]
     fn a_learned_file_that_does_not_read_is_an_error() {
-        let (files, dir) = learned_files("broken", "not a dictionary\n");
-        assert!(new_words(files()).is_err());
+        // Zeros are what a power cut left in the file once.
+        for text in [&b"not a dictionary\n"[..], &[0; 8], b"\xff\xfe\x00"] {
+            let (files, dir) = learned_files("broken", "");
+            std::fs::write(dir.join("learned-diacritics"), text).unwrap();
+            assert!(is_damaged(&new_words(files()).unwrap_err()));
+            assert!(is_damaged(&learned_text(files()).unwrap_err()));
+            assert!(is_damaged(&take_in_learned(files(), "").unwrap_err()));
+            forget_all(&dir.join("learned-diacritics")).unwrap();
+            assert_eq!(new_words(files()).unwrap(), "");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_learned_file_that_cannot_be_opened_is_not_damaged() {
+        let (files, dir) = learned_files("unopened", "");
+        let learned = dir.join("learned-diacritics");
+        std::fs::remove_file(&learned).unwrap();
+        std::fs::create_dir(&learned).unwrap();
+        assert!(!is_damaged(&new_words(files()).unwrap_err()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

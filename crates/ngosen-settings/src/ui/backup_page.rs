@@ -28,6 +28,7 @@ fn why(problem: Problem) -> &'static str {
         Problem::NotInstalled | Problem::OldBuild => {
             "bộ gõ trên máy chưa có hoặc là bản cũ. Cài lại Ngó Sen rồi thử lại"
         }
+        Problem::Damaged => "tệp chữ đã học bị hỏng. Vào trang Chữ đã học, bấm Quên hết để học lại từ đầu",
         _ => "tệp đang bận hoặc không đọc được. Thử lại sau",
     }
 }

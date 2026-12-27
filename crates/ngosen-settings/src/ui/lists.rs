@@ -139,6 +139,7 @@ fn show_learned(hwnd: HWND, words: Result<Vec<String>, Problem>, quiet: bool) {
                     Problem::Elevated => {
                         "Chưa xem được khi cửa sổ này chạy bằng quyền quản trị. Đóng lại rồi mở Ngó Sen từ menu Start."
                     }
+                    Problem::Damaged => "Tệp chữ đã học bị hỏng nên chữ mới học không lưu lại được. Bấm Quên hết để học lại từ đầu.",
                     _ => "Chưa đọc được những chữ đã học. Mở lại trang này để thử lại.",
                 });
                 a.state.entries.remove("learned");

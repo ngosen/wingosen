@@ -14,6 +14,7 @@ pub mod linux_backup;
 pub mod machine;
 pub mod macros;
 pub mod mine;
+pub mod motion;
 pub mod pages;
 pub mod savings;
 pub mod startup;
