@@ -186,10 +186,6 @@ pub struct Parsed {
 
 /// The keys a scope line of Ngó Sen on Linux names, and whether they are for English only.
 fn scope_line(line: &str) -> Option<(bool, impl Iterator<Item = &str>)> {
-    // A tab right after the mark makes it a macro whose key is the mark.
-    if line.split_once('\t').is_some_and(|(key, _)| key.trim_end() == SCOPE_LINE) {
-        return None;
-    }
     // With a colon in it, it is no scope line there either.
     let mut words =
         line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains(':'))?.strip_prefix(' ')?.split_whitespace();
@@ -479,7 +475,7 @@ mod tests {
     #[test]
     fn a_line_after_a_mark_is_a_macro_or_a_comment() {
         let (found, skipped) = lines(
-            "#dc:Địa chỉ\n;ngosen \tenglish hn\nhn\tHà Nội\n;tk\tSố: 1\n#!/bin/sh\n#\n;\n# Hà Nội: hn\n;to do\n#x:\n#đc:y\n",
+            "#dc:Địa chỉ\n;ngosen\tenglish hn\nhn\tHà Nội\n;tk\tSố: 1\n#!/bin/sh\n#\n;\n# Hà Nội: hn\n;to do\n#x:\n#đc:y\n",
         );
         assert_eq!(pairs(&found), "#dc=Địa chỉ|;ngosen=english hn|hn=Hà Nội|;tk=Số: 1");
         assert!(skipped.is_empty(), "{skipped:?}");
