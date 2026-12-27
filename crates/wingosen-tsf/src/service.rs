@@ -6735,7 +6735,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     let inner = self.inner.borrow();
                     (inner.mode, inner.transitory)
                 };
-                config::log(&format!("activated, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
+                let dll = crate::register::dll_name();
+                config::log(&format!("activated, {dll}, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
                 Ok(())
             })();
             if activated.is_err() {

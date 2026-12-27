@@ -349,9 +349,29 @@ pub fn snapshot() -> Vec<u8> {
     RING.lock().unwrap_or_else(PoisonError::into_inner).encode()
 }
 
+/// `snapshot` with one more line behind it. Not kept in the ring, where it
+/// would push out the oldest.
+pub fn snapshot_with(line: &str) -> Vec<u8> {
+    let mut part = snapshot();
+    let mut last = Ring::new(1, RING_BYTES);
+    last.push(now_ms(), line.to_owned());
+    part.extend(last.encode());
+    part
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_added_to_the_part_is_not_kept() {
+        record("an event".into());
+        let kept = snapshot();
+        let sent = decode(&snapshot_with("this app runs\tx.dll"));
+        assert_eq!(sent.last().map(|(_, line)| line.as_str()), Some("this app runs x.dll"));
+        assert!(sent.len() > decode(&kept).len());
+        assert!(!decode(&snapshot()).iter().any(|(_, line)| line.contains("x.dll")));
+    }
 
     fn texts(r: &Ring) -> Vec<String> {
         decode(&r.encode()).into_iter().map(|(_, t)| t).collect()

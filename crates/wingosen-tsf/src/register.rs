@@ -48,6 +48,12 @@ fn dll_path() -> Vec<u16> {
     buf
 }
 
+/// The DLL's file name, which tells the build: two may share a version.
+pub fn dll_name() -> String {
+    let path = String::from_utf16_lossy(&dll_path());
+    path.rsplit('\\').next().unwrap_or_default().to_owned()
+}
+
 fn check(rc: WIN32_ERROR) -> Result<()> {
     if rc.is_ok() { Ok(()) } else { Err(rc.to_hresult().into()) }
 }
