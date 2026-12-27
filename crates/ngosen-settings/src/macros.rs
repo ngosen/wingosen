@@ -226,10 +226,11 @@ pub fn parse_file(text: &str) -> Parsed {
         let parts = if evkey { line.split_once("||") } else { line.split_once(['\t', ':']) };
         let (key, value) = parts.unwrap_or(("", ""));
         let (key, value) = (key.trim(), no_tabs(&from_file(value)));
-        if !valid_abbreviation(key) || !valid_text(&value) {
+        let macro_key = valid_abbreviation(key);
+        if !macro_key || !valid_text(&value) {
             // Unikey has no comments: `#dc:text` is a macro there too. With no macro on it, such a line
             // is a note or Unikey's header.
-            if !trimmed.starts_with([';', '#']) {
+            if !trimmed.starts_with([';', '#']) || (macro_key && !value.is_empty()) {
                 skipped.push(i + 1);
             }
             continue;
@@ -479,6 +480,9 @@ mod tests {
         );
         assert_eq!(pairs(&found), "#dc=Địa chỉ|;ngosen=english hn|hn=Hà Nội|;tk=Số: 1");
         assert!(skipped.is_empty(), "{skipped:?}");
+        let long = "a".repeat(3000);
+        let (found, skipped) = lines(&format!("#dc\t{long}\n;tk\tx\n# dc\t{long}\n"));
+        assert_eq!((pairs(&found).as_str(), skipped), (";tk=x", vec![1]), "a macro whose text is refused is told");
     }
 
     #[test]
