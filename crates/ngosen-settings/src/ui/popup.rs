@@ -35,6 +35,7 @@ pub fn open_popup(
     act: Option<Act>,
     field: HWND,
 ) {
+    with(|a| a.glide = None);
     close_popup();
     unsafe {
         let dc = GetDC(owner);
