@@ -1,4 +1,6 @@
 //! A back buffer: Windows draws the text (ClearType), the few shapes are filled here with smooth edges.
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -11,6 +13,37 @@ pub struct Canvas {
     pub w: i32,
     pub h: i32,
     pub clip: RECT,
+}
+
+/// A font and the width text is wrapped to; -1 for text on one line, which is measured across.
+type Fit = (usize, i32);
+
+thread_local! {
+    /// Text measured before. Windows takes up to a millisecond for each,
+    /// and a page is measured whole at every step of a scroll.
+    static MEASURED: RefCell<HashMap<Fit, HashMap<String, i32>>> = RefCell::new(HashMap::new());
+}
+
+/// Fonts are about to go, and Windows may give their handles to others.
+pub fn forget_measures() {
+    // Fonts are also dropped as the thread ends, maybe after this.
+    let _ = MEASURED.try_with(|m| m.take());
+}
+
+fn measured(s: &str, fit: Fit, measure: impl FnOnce() -> i32) -> i32 {
+    if let Some(v) = MEASURED.with_borrow(|m| m.get(&fit).and_then(|t| t.get(s)).copied()) {
+        return v;
+    }
+    let v = measure();
+    MEASURED.with_borrow_mut(|m| {
+        // Room for any page; typed text and the widths of a window being
+        // resized would otherwise pile up.
+        if m.values().map(HashMap::len).sum::<usize>() >= 4000 {
+            m.clear();
+        }
+        m.entry(fit).or_default().insert(s.to_string(), v);
+    });
+    v
 }
 
 /// 0xRRGGBB to GDI's order.
@@ -89,8 +122,30 @@ impl Canvas {
         }
     }
 
+    pub fn clip_none(&self) {
+        unsafe { SelectClipRgn(self.dc, null_mut()) };
+    }
+
+    /// A box with nothing to blend.
+    fn solid(&mut self, r: RECT, color: u32) {
+        unsafe { GdiFlush() };
+        let k = self.clip;
+        let (left, right) = (r.left.max(k.left).max(0), r.right.min(k.right).min(self.w));
+        if left >= right {
+            return;
+        }
+        for y in r.top.max(k.top).max(0)..r.bottom.min(k.bottom).min(self.h) {
+            // Inside the buffer: both are held to its size above.
+            let row = unsafe {
+                std::slice::from_raw_parts_mut(self.bits.add((y * self.w + left) as usize), (right - left) as usize)
+            };
+            row.fill(color);
+        }
+    }
+
     pub fn fill(&mut self, r: RECT, radius: i32, color: u32) {
-        self.each(r, color, |x, y| 0.5 - distance(&r, radius, x, y));
+        // The largest boxes are square, with no soft edge to work out.
+        if radius == 0 { self.solid(r, color) } else { self.each(r, color, |x, y| 0.5 - distance(&r, radius, x, y)) }
     }
 
     /// Dims what is already drawn, under a question.
@@ -125,25 +180,32 @@ impl Canvas {
 
     /// Draws wrapped text, or only measures it. Returns its height.
     pub fn text(&self, s: &str, font: HFONT, color: u32, x: i32, y: i32, width: i32, paint: bool) -> i32 {
-        let wide: Vec<u16> = s.encode_utf16().collect();
-        let mut r = RECT { left: x, top: y, right: x + width, bottom: y };
         let flags = DT_WORDBREAK | DT_NOPREFIX;
-        unsafe {
-            SelectObject(self.dc, font as _);
-            DrawTextW(self.dc, wide.as_ptr(), wide.len() as i32, &mut r, flags | DT_CALCRECT);
-            if paint {
+        let tall = measured(s, (font as usize, width.max(0)), || {
+            let wide: Vec<u16> = s.encode_utf16().collect();
+            let mut r = RECT { left: 0, top: 0, right: width, bottom: 0 };
+            unsafe {
+                SelectObject(self.dc, font as _);
+                DrawTextW(self.dc, wide.as_ptr(), wide.len() as i32, &mut r, flags | DT_CALCRECT);
+            }
+            r.bottom
+        });
+        if paint && y < self.clip.bottom && y + tall > self.clip.top {
+            let wide: Vec<u16> = s.encode_utf16().collect();
+            let mut r = RECT { left: x, top: y, right: x + width, bottom: y + tall };
+            unsafe {
+                SelectObject(self.dc, font as _);
                 SetTextColor(self.dc, colorref(color));
-                r.right = x + width;
                 DrawTextW(self.dc, wide.as_ptr(), wide.len() as i32, &mut r, flags);
             }
         }
-        r.bottom - y
+        tall
     }
 
     /// One line, cut with an ellipsis when too long, centred on `mid`.
     pub fn line(&self, s: &str, font: HFONT, color: u32, x: i32, mid: i32, width: i32) {
         // An empty vector's address is no address: Wine reads there even for no letters.
-        if s.is_empty() {
+        if s.is_empty() || mid + 200 <= self.clip.top || mid - 200 >= self.clip.bottom {
             return;
         }
         let wide: Vec<u16> = s.encode_utf16().collect();
@@ -162,13 +224,15 @@ impl Canvas {
     }
 
     pub fn width(&self, s: &str, font: HFONT) -> i32 {
-        let wide: Vec<u16> = s.encode_utf16().collect();
-        let mut size = SIZE { cx: 0, cy: 0 };
-        unsafe {
-            SelectObject(self.dc, font as _);
-            GetTextExtentPoint32W(self.dc, wide.as_ptr(), wide.len() as i32, &mut size);
-        }
-        size.cx
+        measured(s, (font as usize, -1), || {
+            let wide: Vec<u16> = s.encode_utf16().collect();
+            let mut size = SIZE { cx: 0, cy: 0 };
+            unsafe {
+                SelectObject(self.dc, font as _);
+                GetTextExtentPoint32W(self.dc, wide.as_ptr(), wide.len() as i32, &mut size);
+            }
+            size.cx
+        })
     }
 }
 
