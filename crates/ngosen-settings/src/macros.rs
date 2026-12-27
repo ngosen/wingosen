@@ -201,6 +201,8 @@ pub fn parse_file(text: &str) -> Parsed {
     let mut at = HashMap::new();
     let mut english = HashMap::new();
     let evkey = text.trim_start_matches('\u{feff}').starts_with(EVKEY_HEADER);
+    // ibus-bamboo's file, unlike Unikey's, has comments: its template lists macros turned off with `#`.
+    let has_comments = text.trim_start_matches('\u{feff}').starts_with("# DO NOT DELETE THIS LINE");
     // Lines break at CR and LF only: a text may hold U+2028, which the rules then refuse.
     let text = text.replace("\r\n", "\n");
     for (i, line) in text.split(['\n', '\r']).enumerate() {
@@ -214,7 +216,7 @@ pub fn parse_file(text: &str) -> Parsed {
             english.extend(keys.map(|k| (k.to_lowercase(), only)));
             continue;
         }
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || (has_comments && trimmed.starts_with([';', '#'])) {
             continue;
         }
         // fcitx5-unikey writes the header without its semicolon.
@@ -471,6 +473,13 @@ mod tests {
         assert_eq!(skipped, [6, 7, 8]);
         assert_eq!(pairs(&parse("warn\tDO NOT DELETE THIS LINE\n")), "warn=DO NOT DELETE THIS LINE");
         assert_eq!(pairs(&parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")), "hn=Hà Nội");
+    }
+
+    #[test]
+    fn macros_turned_off_in_an_ibus_bamboo_file_stay_out() {
+        let (found, skipped) =
+            lines("# DO NOT DELETE THIS LINE*** version=1 ***\n#\n#vn:Việt Nam\n;kg:khô gà\nko:không\n");
+        assert_eq!((pairs(&found).as_str(), skipped.len()), ("ko=không", 0));
     }
 
     #[test]
