@@ -52,11 +52,9 @@ pub const KEY_SYMBOLS: &str = ",;.\"'!?<>=+-*/\\_~`@#$%^&(){}[]|";
 
 /// A key with symbols or digits, as `>=` for ≥, `g.h` for GitHub or `h2o`:
 /// maybe mixed with plain letters, the keys as typed. A word ends at each of
-/// them here, so such a key is replaced once Space ends it. A line starting
-/// with # or ; is a comment in macro files.
+/// them here, so such a key is replaced once Space ends it.
 pub fn symbol_key(key: &str) -> bool {
-    !key.starts_with(['#', ';'])
-        && key.chars().any(|c| KEY_SYMBOLS.contains(c) || c.is_ascii_digit())
+    key.chars().any(|c| KEY_SYMBOLS.contains(c) || c.is_ascii_digit())
         && key.chars().all(|c| KEY_SYMBOLS.contains(c) || c.is_ascii_alphanumeric())
 }
 
@@ -374,8 +372,7 @@ mod tests {
             // A space ends the key.
             // A colon parts key from text in macro files; # and ; start comments.
             "a:b\tx",
-            "#todo\tx",
-            ";;\tx",
+            "# dc\tx",
             // Letters in a key with symbols are the plain keys typed.
             "đ.t\tđiện thoại",
             "ko dau\tkhông dấu",
@@ -429,10 +426,10 @@ mod tests {
 
     #[test]
     fn a_key_may_be_symbols_mixed_with_plain_letters() {
-        for key in [">=", "+-", "g.h", "c/o", "(c)", "a>b", "vn.com", "@gm", "G.H", "1/2", "->", "h2o", "1iqios", "123", "aa1"] {
+        for key in [">=", "+-", "g.h", "c/o", "(c)", "a>b", "vn.com", "@gm", "G.H", "1/2", "->", "h2o", "1iqios", "123", "aa1", "#dc", ";;", "#", ";vn"] {
             assert!(valid_abbreviation(key), "{key}");
         }
-        for key in ["v n", "a:b", "≥", "a\tb", "#todo", ";;", "đ.t", "g.h ", "đ1", ""] {
+        for key in ["v n", "a:b", "≥", "a\tb", "# dc", "#đc", "đ.t", "g.h ", "đ1", ""] {
             assert!(!valid_abbreviation(key), "{key}");
         }
         assert!(valid_abbreviation(&">".repeat(MAX_WORD_CHARS)));

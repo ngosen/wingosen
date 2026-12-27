@@ -80,7 +80,7 @@ pub struct Edit {
 }
 
 pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edit {
-    const RULE: &str = "Chữ tắt chỉ gồm chữ cái, hoặc gồm số và ký hiệu như h2o, >=, có thể trộn chữ không dấu. Không dùng dấu cách hay dấu hai chấm, không bắt đầu bằng # hoặc ;.";
+    const RULE: &str = "Chữ tắt chỉ gồm chữ cái, hoặc gồm số và ký hiệu như h2o, >=, có thể trộn chữ không dấu. Không dùng dấu cách hay dấu hai chấm.";
     let other = find(table, key);
     let replaces = other.filter(|_| editing.is_none_or(|e| !same_key(e, key)));
     // One line must not take the place of several: these are changed on their own page.
@@ -214,7 +214,7 @@ pub fn parse_file(text: &str) -> Parsed {
             english.extend(keys.map(|k| (k.to_lowercase(), only)));
             continue;
         }
-        if trimmed.is_empty() || trimmed.starts_with([';', '#']) {
+        if trimmed.is_empty() {
             continue;
         }
         // fcitx5-unikey writes the header without its semicolon.
@@ -226,8 +226,13 @@ pub fn parse_file(text: &str) -> Parsed {
         let parts = if evkey { line.split_once("||") } else { line.split_once(['\t', ':']) };
         let (key, value) = parts.unwrap_or(("", ""));
         let (key, value) = (key.trim(), no_tabs(&from_file(value)));
-        if !valid_abbreviation(key) || !valid_text(&value) {
-            skipped.push(i + 1);
+        let macro_key = valid_abbreviation(key);
+        if !macro_key || !valid_text(&value) {
+            // Unikey has no comments: `#dc:text` is a macro there too. With no macro on it, such a line
+            // is a note or Unikey's header.
+            if !trimmed.starts_with([';', '#']) || (macro_key && !value.is_empty()) {
+                skipped.push(i + 1);
+            }
             continue;
         }
         let pair = (key.to_string(), value);
@@ -403,7 +408,7 @@ mod tests {
     #[test]
     fn macros_for_typing_english_are_left_out() {
         let file = parse_file(&unikey(
-            ";ngosen vietnamese ko\n;ngosen english USA >=\n;ngosen: english hn\n;ngosen other hn\nusa:United States\nko:không\n>=:≥\nhn:Hà Nội\n",
+            ";ngosen vietnamese ko\n;ngosen english\tUSA >=\n;ngosen other hn\nusa:United States\nko:không\n>=:≥\nhn:Hà Nội\n",
         ));
         assert_eq!((pairs(&file.found).as_str(), file.english, file.skipped.len()), ("ko=không|hn=Hà Nội", 2, 0));
         let said = imported("a.txt", &merge(&[], &file.found), &file.skipped, file.english);
@@ -461,11 +466,23 @@ mod tests {
     #[test]
     fn lines_that_hold_no_macro_are_counted() {
         let (found, skipped) =
-            lines(&unikey("hn:Hà Nội\r\n; note\n# note\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n"));
+            lines(&unikey("hn:Hà Nội\r\n; note\n# note: more\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n"));
         assert_eq!(pairs(&found), "hn=Hà Nội|>==≥|g.h=GitHub");
         assert_eq!(skipped, [6, 7, 8]);
         assert_eq!(pairs(&parse("warn\tDO NOT DELETE THIS LINE\n")), "warn=DO NOT DELETE THIS LINE");
         assert_eq!(pairs(&parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")), "hn=Hà Nội");
+    }
+
+    #[test]
+    fn a_line_after_a_mark_is_a_macro_or_a_comment() {
+        let (found, skipped) = lines(
+            "#dc:Địa chỉ\n;ngosen\tenglish hn\nhn\tHà Nội\n;tk\tSố: 1\n#!/bin/sh\n#\n;\n# Hà Nội: hn\n;to do\n#x:\n#đc:y\n",
+        );
+        assert_eq!(pairs(&found), "#dc=Địa chỉ|;ngosen=english hn|hn=Hà Nội|;tk=Số: 1");
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let long = "a".repeat(3000);
+        let (found, skipped) = lines(&format!("#dc\t{long}\n;tk\tx\n# dc\t{long}\n"));
+        assert_eq!((pairs(&found).as_str(), skipped), (";tk=x", vec![1]), "a macro whose text is refused is told");
     }
 
     #[test]
@@ -517,12 +534,15 @@ mod tests {
             (">=", "≥"),
             ("sp", " hai  khoảng "),
             ("mau", "Dạ em chào: anh\n\nCảm ơn\n"),
+            ("#dc", "Địa chỉ: 1"),
+            (";;", "hết"),
+            (";ngosen", "x"),
             ("emo", "😀"),
         ]);
         assert!(unikey_file(&all).contains("mau:Dạ em chào: anh\u{fffe}\u{fffe}Cảm ơn\u{fffe}\r\n"));
         assert_eq!(pairs(&parse(&tabs_file(&all))), pairs(&all));
         assert!(unikey_file(&all).starts_with(&unikey("vn:Việt Nam\r\n")));
-        assert_eq!(pairs(&parse(&unikey_file(&all))), pairs(&all[..6]), "the emoji row is left out");
+        assert_eq!(pairs(&parse(&unikey_file(&all))), pairs(&all[..9]), "the emoji row is left out");
         let heavy: Vec<Pair> = (0..300).map(|i| (format!("k{}", letters(i)), "a".repeat(500))).collect();
         assert_eq!(unikey_rows(&heavy).len(), 259);
         // Left out, a long key cannot shadow the short one it starts with, nor a long row become two.
