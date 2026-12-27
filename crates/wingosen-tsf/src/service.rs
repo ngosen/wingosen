@@ -1685,6 +1685,7 @@ impl TextService_Impl {
             }
             matches!(key, RunKey::Typed(_)) && inner.symbols.begins_unknown()
         };
+        let composes = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // Read before the key goes to the field.
         let starts = unknown && wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx);
         let run = {
@@ -1698,6 +1699,7 @@ impl TextService_Impl {
                 }
                 _ => None,
             };
+            inner.symbols.set_composes(composes);
             let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
             inner.symbol_at = now_ms();
             if unknown {
@@ -1817,8 +1819,13 @@ impl TextService_Impl {
                 Ok(())
             });
             let shown = found.take().or_else(|| {
-                // Begun in another field, the run has to be seen in this one.
-                let blind = composed && !self.rewrites_committed(ctx) && !self.inner.borrow().symbols.moved();
+                // Begun in another field, the run has to be seen in this one,
+                // and so has one the field got as other text.
+                let followed = {
+                    let inner = self.inner.borrow();
+                    !inner.symbols.moved() && !inner.symbols.altered()
+                };
+                let blind = composed && followed && !self.rewrites_committed(ctx);
                 let form = blind.then(|| self.symbol_shown_nowhere(ctx, &all_forms)).flatten()?;
                 unseen = true;
                 Some(form)
@@ -2098,13 +2105,22 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let units = forms.iter().map(|f| f.encode_utf16().count()).max()? + 1;
         self.edit(ctx, false, move |ec| {
-            let at = match &composition {
-                Some(comp) => Some(unsafe { comp.GetRange()? }),
-                None => edit::selection(&ctx2, ec)?,
-            };
-            if let Some(at) = at {
-                *out.borrow_mut() = Some(edit::text_before(&at, ec, units)?);
+            // The first Backspace would take a selection, the others text before it.
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            if edit::selection_count(&ctx2, ec)? != 1 || !edit::is_empty(&sel, ec)? {
+                return Ok(());
             }
+            let at = match &composition {
+                Some(comp) => {
+                    let range = unsafe { comp.GetRange()? };
+                    if !unsafe { sel.IsEqualStart(ec, &range, TF_ANCHOR_END)? }.as_bool() {
+                        return Ok(());
+                    }
+                    range
+                }
+                None => sel,
+            };
+            *out.borrow_mut() = Some(edit::text_before(&at, ec, units)?);
             Ok(())
         });
         let before = before.take()?;
@@ -5563,7 +5579,9 @@ impl TextService_Impl {
         {
             return false;
         }
-        let instead = (!symbol || !text.contains('\n')).then_some(plan);
+        // Where the field does not show the key, only pasting replaces it.
+        let unseen = symbol && self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.unseen);
+        let instead = (!symbol || !(unseen || text.contains('\n'))).then_some(plan);
         let edit = PasteEdit { ctx: ctx_id(ctx), erase: key.chars().count(), text, instead };
         self.inner.borrow_mut().paste_edit = Some(edit);
         true
@@ -5728,6 +5746,7 @@ impl TextService_Impl {
             };
             // Not written, the word stays as the composition shows it.
             set_composition_text(&ctx2, ec, &comp, &text)?;
+            this.inner.borrow_mut().symbols.wrote(&text);
             // A changed word is typed once written too: the engine then knows
             // an abbreviation it expanded at punctuation was used, so a
             // take-back before it and one after are not in a row. Only a
@@ -5785,6 +5804,7 @@ impl TextService_Impl {
                 }
             }
             if let Some((replaced, whole)) = moved {
+                this.inner.borrow_mut().symbols.wrote(&whole);
                 let sink: ITfCompositionSink = this.to_interface();
                 match rewrite_before_caret(&ctx2, ec, &sink, &replaced, &whole) {
                     Ok(Some(true)) => {
@@ -7144,6 +7164,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     // The window the key was typed in: the edit may move focus.
                     let target = imm::focus();
+                    {
+                        let mut inner = self.inner.borrow_mut();
+                        let shown = inner.word.shown().to_owned();
+                        inner.symbols.wrote_as_shown(&shown);
+                    }
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word

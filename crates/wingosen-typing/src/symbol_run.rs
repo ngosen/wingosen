@@ -44,11 +44,16 @@ pub struct SymbolRun {
     starts_word: bool,
     /// The field changed under the run, see `field_changed`.
     moved: bool,
+    /// The field got other text than the keys show, see `wrote`.
+    altered: bool,
+    /// Typed in a composition, else in place: a digit may stay in one and
+    /// change the word in the other (VIQR `i.e0`).
+    composes: bool,
 }
 
 impl Default for SymbolRun {
     fn default() -> Self {
-        Self { run: String::new(), may_start: true, after_space: false, starts_word: false, moved: false }
+        Self { run: String::new(), may_start: true, after_space: false, starts_word: false, moved: false, altered: false, composes: false }
     }
 }
 
@@ -67,6 +72,7 @@ impl SymbolRun {
                 if self.begins() {
                     self.starts_word = self.after_space;
                     self.moved = false;
+                    self.altered = false;
                 }
                 let fits = symbol(c) || c.is_ascii_alphanumeric();
                 let path = c == '/' && raw_slash && !self.run.chars().any(|c| c.is_ascii_alphanumeric());
@@ -99,7 +105,7 @@ impl SymbolRun {
                 // whether they begin a word.
                 self.after_space = false;
                 self.starts_word = false;
-                self.run.truncate(erased_to(&self.run));
+                self.run.truncate(erased_to(&self.run, self.composes));
                 // Back where the run began: what was before it decides again.
                 if self.run.is_empty() {
                     self.may_start = true;
@@ -174,6 +180,33 @@ impl SymbolRun {
         self.moved
     }
 
+    /// How the next key is typed: in a composition, or in place.
+    pub fn set_composes(&mut self, on: bool) {
+        self.composes = on;
+    }
+
+    /// The composition a key of the run ended wrote `text`, that key included.
+    /// Not what the keys show (a macro expanded at punctuation), the length of
+    /// what the field got is no longer known.
+    pub fn wrote(&mut self, text: &str) {
+        if !self.run.is_empty() && !shown_composed(&self.run).ends_with(text) {
+            self.altered = true;
+        }
+    }
+
+    /// The same, for a composition that ended as it stood: the key went to the
+    /// app behind it.
+    pub fn wrote_as_shown(&mut self, shown: &str) {
+        if let Some(last) = self.run.chars().next_back() {
+            self.wrote(&format!("{shown}{last}"));
+        }
+    }
+
+    /// Whether the run, or the one just ended, is not what the field got.
+    pub fn altered(&self) -> bool {
+        self.altered
+    }
+
     /// The caret may be anywhere (a click, an arrow, another field): the
     /// keys before are dropped, and the next ones start a run.
     pub fn forget(&mut self) -> Option<String> {
@@ -212,18 +245,12 @@ pub fn shown_forms(run: &str) -> Vec<String> {
 
 /// How much of `run` is left once Backspace takes off the last character it
 /// shows: the keys that show the rest. None of it when no keys do (`chaof`
-/// without its `o` is not a start of what was typed) or the app may show the
-/// run in more than one way.
-fn erased_to(run: &str) -> usize {
-    let mut left = shown_composed(run);
-    if left == run {
-        return run.char_indices().next_back().map_or(0, |(at, _)| at);
-    }
-    if left != shown_in_place(run) {
-        return 0;
-    }
+/// without its `o` is not a start of what was typed).
+fn erased_to(run: &str, composes: bool) -> usize {
+    let shown = if composes { shown_composed } else { shown_in_place };
+    let mut left = shown(run);
     left.pop();
-    run.char_indices().rev().map(|(at, _)| at).find(|&at| shown_composed(&run[..at]) == left).unwrap_or(0)
+    run.char_indices().rev().map(|(at, _)| at).find(|&at| shown(&run[..at]) == left).unwrap_or(0)
 }
 
 /// `form` as an app shows it that gives a sentence's first letter a capital
@@ -447,6 +474,32 @@ mod tests {
         typed(&mut run, "aa1");
         run.key(RunKey::Back, true);
         assert_eq!(typed(&mut run, "2 "), Some("aa2".into()));
+    }
+
+    #[test]
+    fn text_other_than_the_keys_show_is_noted() {
+        let mut run = SymbolRun::default();
+        // `abc` expanded to `X` at the full stop.
+        typed(&mut run, "abc.");
+        run.wrote("X.");
+        assert_eq!(typed(&mut run, "d "), Some("abc.d".into()));
+        assert!(run.altered());
+        // As typed, with marks, and left to the app.
+        for (keys, wrote) in [("abc.", "abc."), ("aa.", "\u{e2}.")] {
+            typed(&mut run, keys);
+            run.wrote(wrote);
+            typed(&mut run, "d ");
+            assert!(!run.altered(), "{keys}");
+        }
+        typed(&mut run, "abc.");
+        run.wrote_as_shown("abc");
+        assert!(!run.altered());
+        run.wrote_as_shown("X");
+        assert!(run.altered());
+        // Space ends the run before its word is written.
+        typed(&mut run, " a1 ");
+        run.wrote("X ");
+        assert!(!run.altered());
     }
 
     #[test]
