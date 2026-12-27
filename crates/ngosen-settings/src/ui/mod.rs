@@ -1187,7 +1187,9 @@ fn move_on(hwnd: HWND) {
         a.knobs.values_mut().for_each(|k| k.settle(now));
         let since = a.toast.as_ref().and_then(|t| t.since);
         if let (Some(since), Some(t)) = (since, &mut a.toast) {
-            a.risen = eased(now.saturating_sub(since), MOVE);
+            // From the first picture on: saving may have taken a while.
+            let since = if a.risen == 0.0 { *t.since.insert(now) } else { since };
+            a.risen = eased(now.saturating_sub(since), MOVE).max(0.01);
             t.since = t.since.filter(|_| a.risen < 1.0);
             // The fields the bar covers are cut with it, in one picture.
             a.placed = i32::MIN;
