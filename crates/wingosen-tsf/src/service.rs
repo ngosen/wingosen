@@ -5579,9 +5579,7 @@ impl TextService_Impl {
         {
             return false;
         }
-        // Where the field does not show the key, only pasting replaces it.
-        let unseen = symbol && self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.unseen);
-        let instead = (!symbol || !(unseen || text.contains('\n'))).then_some(plan);
+        let instead = (!symbol || !text.contains('\n')).then_some(plan);
         let edit = PasteEdit { ctx: ctx_id(ctx), erase: key.chars().count(), text, instead };
         self.inner.borrow_mut().paste_edit = Some(edit);
         true
@@ -5640,7 +5638,9 @@ impl TextService_Impl {
             inner.word.moved();
             return None;
         }
-        Some(edit.and_then(|e| e.instead).unwrap_or_else(|| {
+        // Where the field does not show the key, only pasting replaces it.
+        let unseen = self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.unseen);
+        Some(edit.and_then(|e| e.instead).filter(|_| !unseen).unwrap_or_else(|| {
             self.inner.borrow_mut().symbol_edit = None;
             let usual = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
             self.keep_behind(vk, usual)
