@@ -108,6 +108,8 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 RemovePropW(hwnd, w!("NgoSen.FreeField"));
             }
             WM_LBUTTONDOWN => {
+                // The field must not move under a selection being dragged.
+                with(|a| a.glide = None);
                 close_popup();
             }
             WM_CONTEXTMENU => {

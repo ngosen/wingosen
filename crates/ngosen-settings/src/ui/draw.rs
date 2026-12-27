@@ -35,6 +35,10 @@ fn measured(s: &str, fit: Fit, measure: impl FnOnce() -> i32) -> i32 {
         return v;
     }
     let v = measure();
+    // Long text is pasted, not ours.
+    if s.len() > 2000 {
+        return v;
+    }
     MEASURED.with_borrow_mut(|m| {
         // Room for any page; typed text and the widths of a window being
         // resized would otherwise pile up.

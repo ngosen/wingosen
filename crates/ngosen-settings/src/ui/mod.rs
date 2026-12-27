@@ -1066,20 +1066,25 @@ impl App {
     }
 }
 
-fn glide(hwnd: HWND, of: Bar, to: i32) {
-    // One left for another arrives at once.
+/// Ends the glide there is; one left for another than `of` arrives at once.
+fn end_glide(hwnd: HWND, of: Bar) -> bool {
     let old = with(|a| a.glide.take()).flatten();
-    let timed = old.is_some();
+    let any = old.is_some();
     if let Some(g) = old.filter(|g| g.of != of && with(|a| a.scrolled(g.of)) == Some(g.at)) {
         scroll_to(hwnd, g.of, g.to);
     }
+    any
+}
+
+fn glide(hwnd: HWND, of: Bar, to: i32) {
+    let timed = end_glide(hwnd, of);
     with(|a| {
         let now = a.scrolled(of);
         a.glide = Some(Glide { of, from: now, to, at: now, start: std::time::Instant::now() });
     });
     // Set again at every notch of a fast wheel, it would never come.
-    if !timed {
-        unsafe { SetTimer(hwnd, TIMER_GLIDE, USER_TIMER_MINIMUM, None) };
+    if !timed && unsafe { SetTimer(hwnd, TIMER_GLIDE, USER_TIMER_MINIMUM, None) } == 0 {
+        scroll_bar(hwnd, of, to);
     }
 }
 
@@ -1150,7 +1155,8 @@ fn wheel(hwnd: HWND, x: i32, y: i32, step: i32) {
         } else if step.abs() >= 120 && glides() {
             glide(hwnd, of, to);
         } else {
-            scroll_bar(hwnd, of, to);
+            end_glide(hwnd, of);
+            scroll_to(hwnd, of, to);
         }
     }
 }
