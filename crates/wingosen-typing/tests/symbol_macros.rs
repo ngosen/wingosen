@@ -11,7 +11,7 @@ use wingosen_typing::{
 static TURN: Mutex<()> = Mutex::new(());
 
 fn table() {
-    let lines = ["vn\tViệt Nam", ">=\t\u{2265}", "g.h\tGitHub", "(c)\t\u{a9}", "w.x\tX"].map(String::from).to_vec();
+    let lines = ["vn\tViệt Nam", ">=\t\u{2265}", "g.h\tGitHub", "(c)\t\u{a9}", "w.x\tX", "#dc\tĐịa chỉ", ";;\tHết"].map(String::from).to_vec();
     set_macros(true, true, lines);
 }
 
@@ -44,6 +44,8 @@ fn space_after_a_symbol_key_gives_its_text() {
     assert_eq!(typed("(>= "), "(\u{2265} ");
     assert_eq!(typed("g.h "), "GitHub ");
     assert_eq!(typed("(c) "), "\u{a9} ");
+    assert_eq!(typed("a #dc ;; "), "a Địa chỉ Hết ");
+    assert_eq!(typed("a#dc #dcx "), "a#dc #dcx ");
     // Capitalized as typed, as the table says.
     assert_eq!(typed("G.H "), "GITHUB ");
     // Controls: not at a word start, no such key, letters only.
