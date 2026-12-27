@@ -15,6 +15,7 @@ mod templates_page;
 mod typing;
 
 use crate::backup;
+use crate::motion::{FADE, Knob, MOVE, eased};
 use crate::pages::{
     ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, SWITCH_KEY, SWITCH_STYLE, State,
     VIETNAMESE,
@@ -33,6 +34,7 @@ use popup::{close_popup, open_choice, open_popup, popup_key};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -62,6 +64,7 @@ const TIMER_SETTLE: usize = 3;
 const TIMER_LEAVE: usize = 4;
 const TIMER_FIX: usize = 5;
 const TIMER_GLIDE: usize = 6;
+const TIMER_MOVE: usize = 7;
 
 const CLASS: windows_sys::core::PCWSTR = w!("NgoSenSettings");
 
@@ -201,6 +204,8 @@ struct Popup {
     drag: Option<i32>,
     /// The button went down on this list, not on the box that opened it.
     pressed: bool,
+    /// When it began to come into sight.
+    since: Option<Instant>,
 }
 impl Popup {
     fn scroll(&mut self, to: usize) -> bool {
@@ -223,6 +228,8 @@ struct Toast {
     text: String,
     undo: bool,
     stays: bool,
+    /// When it began to come up, on the clock of `App::now`.
+    since: Option<Duration>,
 }
 struct Fonts {
     wordmark: HFONT,
@@ -264,7 +271,7 @@ struct Glide {
     to: i32,
     /// Where it was last put; anywhere else, something else has scrolled since.
     at: i32,
-    start: std::time::Instant,
+    start: Instant,
 }
 
 /// A list's width and the entries in it, which its rows were measured for.
@@ -312,6 +319,16 @@ struct App {
     dialog_laying: bool,
     dialog_at: RECT,
     toast: Option<Toast>,
+    /// How far the message bar has come up, 0 to 1; the same for all of a picture.
+    risen: f32,
+    /// The switches last painted, and the page and app they belong to.
+    knobs: BTreeMap<Id, Knob>,
+    knobs_of: (usize, Option<Id>, Option<String>),
+    /// Those of the picture before, taken over as they are painted again.
+    knobs_before: BTreeMap<Id, Knob>,
+    /// `TIMER_MOVE` runs. Set again at each painting, it might never come.
+    moves: bool,
+    born: Instant,
     undo: Option<Vec<Change>>,
     /// What the last restore changed, while it can be undone; then `undo` is None.
     restored: Option<Vec<backup::Step>>,
@@ -327,6 +344,17 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 impl App {
+    fn now(&self) -> Duration {
+        self.born.elapsed()
+    }
+    /// Where the knob of a switch is as it is painted, 0 to 1.
+    fn knob(&mut self, id: Id, on: bool) -> f32 {
+        let now = self.now();
+        let before = self.knobs_before.remove(&id);
+        let knob = self.knobs.entry(id).or_insert_with(|| before.unwrap_or_else(|| Knob::new(on)));
+        knob.turn(on, now, glides());
+        knob.at(now)
+    }
     fn entry(&self, list: &str, i: usize) -> (String, String) {
         let (key, text) = self.state.entries(list).get(i).cloned().unwrap_or_default();
         let macros = matches!(list, "macros" | templates_page::LIST);
@@ -563,6 +591,7 @@ fn show_whole(hwnd: HWND) -> bool {
         for (_, _, h) in fields {
             RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
         }
+        follow_knobs(hwnd);
         true
     }
 }
@@ -737,9 +766,26 @@ fn show_saved(hwnd: HWND, saved: std::io::Result<Vec<Change>>, done: &str, refus
 
 /// Says something over the bottom of the page for a while; `undo`: with the button for it.
 fn message(hwnd: HWND, text: &str, undo: bool) {
-    with(|a| a.toast = Some(Toast { text: text.into(), undo, stays: false }));
+    let rises = with(|a| {
+        let since = match &a.toast {
+            Some(t) => t.since,
+            None => glides().then(|| a.now()),
+        };
+        if a.toast.is_none() {
+            a.risen = if since.is_some() { 0.0 } else { 1.0 };
+        }
+        a.toast = Some(Toast { text: text.into(), undo, stays: false, since });
+        since.is_some()
+    });
     unsafe { SetTimer(hwnd, TIMER_TOAST, 5000, None) };
     refresh(hwnd);
+    if rises == Some(true) && !start_moving(hwnd) {
+        with(|a| {
+            a.risen = 1.0;
+            a.toast.as_mut().map(|t| t.since = None)
+        });
+        refresh(hwnd);
+    }
     access::announce(hwnd, text);
 }
 
@@ -1046,7 +1092,7 @@ fn scroll_to(hwnd: HWND, of: Bar, to: i32) {
 
 const GLIDE_MS: f32 = 140.0;
 
-/// Whether a scroll may be seen moving: not when animations are turned off in
+/// Whether anything may be seen moving: not when animations are turned off in
 /// Windows, nor over Remote Desktop, where each step is sent as a picture.
 fn glides() -> bool {
     let mut on = 0i32;
@@ -1085,7 +1131,7 @@ fn glide(hwnd: HWND, of: Bar, to: i32) {
     let timed = end_glide(hwnd, of);
     with(|a| {
         let now = a.scrolled(of);
-        a.glide = Some(Glide { of, from: now, to, at: now, start: std::time::Instant::now() });
+        a.glide = Some(Glide { of, from: now, to, at: now, start: Instant::now() });
     });
     // Set again at every notch of a fast wheel, it would never come.
     if !timed && unsafe { SetTimer(hwnd, TIMER_GLIDE, USER_TIMER_MINIMUM, None) } == 0 {
@@ -1113,6 +1159,52 @@ fn glide_on(hwnd: HWND) {
     }
     if with(|a| a.glide.is_some()) != Some(true) {
         unsafe { KillTimer(hwnd, TIMER_GLIDE) };
+    }
+}
+
+fn start_moving(hwnd: HWND) -> bool {
+    if with(|a| a.moves) != Some(true) {
+        let set = unsafe { SetTimer(hwnd, TIMER_MOVE, USER_TIMER_MINIMUM, None) } != 0;
+        with(|a| a.moves = set);
+        return set;
+    }
+    true
+}
+
+/// After a painting, which is where a switch is seen to be turned.
+fn follow_knobs(hwnd: HWND) {
+    let moving = with(|a| a.knobs.values().any(Knob::moving)) == Some(true);
+    if moving && !start_moving(hwnd) {
+        with(|a| a.knobs.clear());
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+    }
+}
+
+/// The next picture of what is moving besides a scroll.
+fn move_on(hwnd: HWND) {
+    let (moving, rises) = with(|a| {
+        let now = a.now();
+        a.knobs.values_mut().for_each(|k| k.settle(now));
+        let since = a.toast.as_ref().and_then(|t| t.since);
+        if let (Some(since), Some(t)) = (since, &mut a.toast) {
+            // From the first picture on: saving may have taken a while.
+            let since = if a.risen == 0.0 { *t.since.insert(now) } else { since };
+            a.risen = eased(now.saturating_sub(since), MOVE).max(0.01);
+            t.since = t.since.filter(|_| a.risen < 1.0);
+            // The fields the bar covers are cut with it, in one picture.
+            a.placed = i32::MIN;
+        }
+        (a.risen < 1.0 && since.is_some() || a.knobs.values().any(Knob::moving), since.is_some())
+    })
+    .unwrap_or_default();
+    if !moving {
+        unsafe { KillTimer(hwnd, TIMER_MOVE) };
+        with(|a| a.moves = false);
+    }
+    if rises {
+        refresh(hwnd);
+    } else {
+        unsafe { InvalidateRect(hwnd, null(), 0) };
     }
 }
 
@@ -1275,6 +1367,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     });
                 }
                 EndPaint(hwnd, &ps);
+                follow_knobs(hwnd);
                 0
             }
             WM_ERASEBKGND => 1,
@@ -1386,6 +1479,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     message_time(hwnd)
                 } else if wp == TIMER_GLIDE {
                     glide_on(hwnd)
+                } else if wp == TIMER_MOVE {
+                    move_on(hwnd)
                 } else if wp == TIMER_FIX {
                     check_page::slow(hwnd)
                 } else {
@@ -1693,6 +1788,12 @@ pub fn open(check: bool) {
                 dialog_laying: false,
                 dialog_at: zero,
                 toast: None,
+                risen: 1.0,
+                knobs: BTreeMap::new(),
+                knobs_of: Default::default(),
+                knobs_before: BTreeMap::new(),
+                moves: false,
+                born: Instant::now(),
                 undo: None,
                 restored: None,
                 to_restore: None,
