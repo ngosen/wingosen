@@ -186,9 +186,13 @@ pub struct Parsed {
 
 /// The keys a scope line of Ngó Sen on Linux names, and whether they are for English only.
 fn scope_line(line: &str) -> Option<(bool, impl Iterator<Item = &str>)> {
-    // With a colon in it, it is no scope line there either; with a tab it is a macro.
+    // A tab right after the mark makes it a macro whose key is the mark.
+    if line.split_once('\t').is_some_and(|(key, _)| key.trim_end() == SCOPE_LINE) {
+        return None;
+    }
+    // With a colon in it, it is no scope line there either.
     let mut words =
-        line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains([':', '\t']))?.strip_prefix(' ')?.split_whitespace();
+        line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains(':'))?.strip_prefix(' ')?.split_whitespace();
     match words.next()? {
         "english" => Some((true, words)),
         "vietnamese" => Some((false, words)),
@@ -407,7 +411,7 @@ mod tests {
     #[test]
     fn macros_for_typing_english_are_left_out() {
         let file = parse_file(&unikey(
-            ";ngosen vietnamese ko\n;ngosen english USA >=\n;ngosen other hn\nusa:United States\nko:không\n>=:≥\nhn:Hà Nội\n",
+            ";ngosen vietnamese ko\n;ngosen english\tUSA >=\n;ngosen other hn\nusa:United States\nko:không\n>=:≥\nhn:Hà Nội\n",
         ));
         assert_eq!((pairs(&file.found).as_str(), file.english, file.skipped.len()), ("ko=không|hn=Hà Nội", 2, 0));
         let said = imported("a.txt", &merge(&[], &file.found), &file.skipped, file.english);
@@ -474,8 +478,9 @@ mod tests {
 
     #[test]
     fn a_line_after_a_mark_is_a_macro_or_a_comment() {
-        let (found, skipped) =
-            lines("#dc:Địa chỉ\n;ngosen \tenglish hn\nhn\tHà Nội\n;tk\tSố: 1\n#!/bin/sh\n#\n;\n# Hà Nội: hn\n;to do\n#x:\n#đc:y\n");
+        let (found, skipped) = lines(
+            "#dc:Địa chỉ\n;ngosen \tenglish hn\nhn\tHà Nội\n;tk\tSố: 1\n#!/bin/sh\n#\n;\n# Hà Nội: hn\n;to do\n#x:\n#đc:y\n",
+        );
         assert_eq!(pairs(&found), "#dc=Địa chỉ|;ngosen=english hn|hn=Hà Nội|;tk=Số: 1");
         assert!(skipped.is_empty(), "{skipped:?}");
     }
