@@ -328,9 +328,10 @@ try {
     $saveKey = 'HKCU:\Software\NgoSen\WindowsInputMethods'
     $code = 0
     $list = Get-WinUserLanguageList
+    if ('{lost}' -and ($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -like '*{suffix}' })) { exit 0 }
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     if (-not $vi) {
-        if (Test-Path $saveKey) { Remove-Item $saveKey -Recurse -Force }
+        if (-not '{lost}' -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         $vi.InputMethodTips.Clear()
@@ -621,7 +622,17 @@ fn stock_layout_loaded() -> bool {
 
 /// Puts Ngó Sen back on the language list after the user, or Windows, took it off. Whether it is back.
 pub fn add_keyboard() -> bool {
-    let code = run_script(&ADD.replace("{ours}", NGO_SEN));
+    add("")
+}
+
+/// The same when a program wrote over the list: what the installer saved is kept for the uninstaller,
+/// and nothing changes when Ngó Sen is back already, also under English.
+pub fn put_keyboard_back() -> bool {
+    add("lost")
+}
+
+fn add(lost: &str) -> bool {
+    let code = run_script(&ADD.replace("{ours}", NGO_SEN).replace("{lost}", lost).replace("{suffix}", TIP_SUFFIX));
     // At once: whatever fails later must not hide the restart.
     if code == Some(ADDED_VIETNAMESE) && stock_layout_loaded() {
         registry::create_volatile(SIGN_IN);

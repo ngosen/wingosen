@@ -1577,7 +1577,7 @@ function Start-Tray {
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn', 'OwnModeEnglish') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'KeyboardLastListed', 'TrayLeftOn', 'OwnModeEnglish') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath

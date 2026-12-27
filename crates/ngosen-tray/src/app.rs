@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Icons, Look};
-use crate::state::{self, Clicks, ListNews, Lock, Selected, Threads};
+use crate::state::{self, Clicks, ListNews, Lock, PutBack, Selected, Threads};
 use crate::update::{self, Version};
 use crate::rivals::Why;
 use crate::{fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
@@ -125,6 +125,9 @@ const TIMER_LIST: usize = 10;
 const LIST_SETTLE_MS: u32 = 3000;
 /// 1 once the user was told that Ngo Sen is off the list, until it is back.
 const REMOVAL_TOLD: PCWSTR = w!("KeyboardRemovalTold");
+/// The language Ngo Sen was listed under as the session ended, 0 for none.
+/// Good for one sign-in.
+const LAST_LISTED: PCWSTR = w!("KeyboardLastListed");
 /// Takes the notice's icon away again.
 const TIMER_NOTICE_ICON: usize = 11;
 /// Reads the state once more, SETTLE_MS after it changed: the first answer of
@@ -248,6 +251,9 @@ struct App {
     shown: Option<(bool, &'static str)>,
     /// Ngo Sen is off Windows' keyboard list: no switch can reach it.
     removed: bool,
+    overwritten: state::Overwritten,
+    /// Off the list since before this sign-in, and not by the user.
+    lost: bool,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -422,6 +428,14 @@ pub fn main() {
         let _ = windows::Win32::System::Threading::SetProcessShutdownParameters(0x3FF, 0);
     }
     let home = home_language();
+    let lost = state::lost_between_sessions(
+        sys::ngosen_listed(),
+        sys::dword(LAST_LISTED),
+        std::env::args().nth(1).as_deref() == Some(SIGN_IN),
+    );
+    if sys::dword(LAST_LISTED).is_some_and(|l| l != 0) {
+        sys::set_dword(LAST_LISTED, 0);
+    }
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -431,7 +445,9 @@ pub fn main() {
             icons: None,
             hidden: icon_hidden(home),
             shown: None,
-            removed: sys::ngosen_listed() == Some(false),
+            removed: sys::ngosen_listed() == Some(false) && !sys::ngosen_overwritten(),
+            overwritten: state::Overwritten::default(),
+            lost,
             home,
             english: false,
             ours: false,
@@ -1613,7 +1629,10 @@ impl App {
                 self.give_key_back();
             }
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
-            sys::log(&format!("tray: session ends, Ngo Sen on {on}"));
+            // Still lost: tried again at the next sign-in.
+            let listed = if self.lost { state::LANG_VI } else { sys::ngosen_language().flatten().unwrap_or(0) };
+            sys::set_dword(LAST_LISTED, listed as u32);
+            sys::log(&format!("tray: session ends, Ngo Sen on {on}, listed under {listed:04x}"));
         }
     }
 
@@ -1673,7 +1692,12 @@ impl App {
             self.show(true);
         }
         let Some(news) = news else { return };
-        let removed = news != ListNews::Listed;
+        let listed = news == ListNews::Listed;
+        self.lost &= !listed;
+        let still_typed = !listed && sys::ngosen_overwritten();
+        let put_back = self.overwritten.seen(still_typed || (!listed && self.lost), Duration::from_millis(unsafe { GetTickCount64() }));
+        // Tried without success: as if the user took it off.
+        let removed = !listed && (put_back == PutBack::No || !still_typed);
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
@@ -1681,6 +1705,19 @@ impl App {
             self.tried = false;
             self.follow_switch_key();
             self.show(true);
+        }
+        match put_back {
+            PutBack::No => {}
+            PutBack::LookAgain(wait) => {
+                unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, wait.as_millis() as u32 + 1, None) };
+                return;
+            }
+            PutBack::Now => {
+                sys::log(&format!("tray: the keyboard list was written over, Ngo Sen put back: {}", start_settings(&["--put-keyboard-back"]).is_ok()));
+                // The list's own change comes first when it worked.
+                unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, state::PUT_BACK_TIME.as_millis() as u32 + 1, None) };
+                return;
+            }
         }
         match news {
             ListNews::Listed if told => sys::set_dword(REMOVAL_TOLD, 0),
@@ -2564,9 +2601,17 @@ fn open_check() {
 /// Starts the settings window installed beside this program, with the
 /// same arguments the DLL's menu passes: it saves the setting and tells
 /// every app to read it again.
+fn settings_program() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|d| d.join("NgoSen.Settings.exe")).filter(|e| e.exists())
+}
+
+/// Without a word to the user when it fails.
+fn start_settings(args: &[&str]) -> std::io::Result<std::process::Child> {
+    std::process::Command::new(settings_program().ok_or(std::io::ErrorKind::NotFound)?).args(args).spawn()
+}
+
 fn run_settings(args: &[&str]) -> bool {
-    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("NgoSen.Settings.exe")));
-    let Some(exe) = exe.filter(|e| e.exists()) else {
+    let Some(exe) = settings_program() else {
         message("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.", MB_ICONWARNING);
         return false;
     };
