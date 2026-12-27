@@ -39,6 +39,8 @@ VIAddVersionKey LegalCopyright "GNU GPL v3"
 !define SWITCH_KEYS "Bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ."
 
 Var Ran
+; 1 when a version was there before: open apps keep using it until they close.
+Var Updating
 
 Function .onInstFailed
   ${If} $Ran != 1
@@ -68,6 +70,9 @@ Section
   SetOutPath "$Stage"
   File /r "${PACKAGE}\*.*"
   SetDetailsPrint both
+  ${If} ${FileExists} "$PROGRAMFILES64\NgoSen\ngosen-tsf-*.dll"
+    StrCpy $Updating 1
+  ${EndIf}
   !insertmacro RunScript install.ps1
   StrCpy $1 $0
   StrCpy $Ran 1
@@ -84,6 +89,11 @@ Section
     ${EndIf}
     !insertmacro MUI_HEADER_TEXT "Đã cài xong" "Ngó Sen đã có trên máy này."
     ${If} $1 = ${EXIT_DONE}
+    ${AndIf} $Updating == 1
+      ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2 "Đã cập nhật Ngó Sen lên ${VERSION}.$\r$\n$\r$\nỨng dụng đang mở vẫn dùng bản cũ, kể cả trình duyệt chạy ngầm. Hãy khởi động lại máy để mọi ứng dụng dùng bản mới.$\r$\n$\r$\nKhởi động lại ngay bây giờ?" IDYES`
+        Reboot
+      ${EndIf}
+    ${ElseIf} $1 = ${EXIT_DONE}
       MessageBox MB_ICONINFORMATION "Đã cài xong Ngó Sen.$\r$\n$\r$\n${SWITCH_KEYS}$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
     ${ElseIf} ${Cmd} `MessageBox MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2 "Đã cài xong Ngó Sen.$\r$\n$\r$\nWindows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó: ${SWITCH_KEYS}$\r$\n$\r$\nKhởi động lại ngay bây giờ?" IDYES`
       Reboot

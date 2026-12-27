@@ -44,6 +44,8 @@ fn answer(own: HWND, saver: HWND, token: usize) -> bool {
     if !unsafe { IsWindow(Some(saver)) }.as_bool() || !is_saver(saver) {
         return false;
     }
+    // An app open since before an update still runs the version it loaded then, not the one in the file's header.
+    crate::config::detail(&format!("typing log saved, this app runs {}", env!("CARGO_PKG_VERSION")));
     let part = wingosen_typing::typing_log::snapshot();
     let data = COPYDATASTRUCT { dwData: token, cbData: part.len() as u32, lpData: part.as_ptr() as *mut _ };
     let mut result = 0usize;
