@@ -294,7 +294,7 @@ FunctionEnd
   StrCpy $Last "starting Windows PowerShell"
   ClearErrors
   SetDetailsPrint none
-  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "title Ngó Sen&echo Ngó Sen đang chạy. Cửa sổ này tự đóng khi xong, xin đừng tắt.&set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_SHOWNOACTIVATE
+  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "title Ngó Sen&echo Ngó Sen đang chạy. Cửa sổ này tự đóng khi xong, xin đừng tắt.&set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_SHOWNORMAL
   SetDetailsPrint both
   ${If} ${Errors}
     StrCpy $Code "ended"
