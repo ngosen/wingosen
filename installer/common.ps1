@@ -1351,22 +1351,23 @@ $RunValue = 'NgoSen'
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
 
-# Whether an antivirus took or blocks a file that was just written.
-function Test-FileTaken([string]$path) {
-    try { [IO.File]::OpenRead($path).Dispose(); return $false }
-    catch {
-        $e = $_.Exception.GetBaseException()
-        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
-        return ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
-    }
+# Whether an error means that an antivirus took or blocks a file that was just written.
+function Test-TakenError($record) {
+    $e = $record.Exception.GetBaseException()
+    # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+    ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
 }
 
 # Stops the install: without the tray, switching, notices and repairs are missing.
-function Assert-FileNotTaken([string]$path, [string]$name) {
-    if (-not (Test-FileTaken $path)) { return }
+function Stop-ForTakenFile([string]$name) {
     # setup.exe looks for this line, and says what to do.
     Write-Host "$BlockedLine$name"
     throw "$name was removed or blocked, probably by an antivirus. Restore and allow it there, then install again."
+}
+
+function Assert-FileNotTaken([string]$path, [string]$name) {
+    try { [IO.File]::OpenRead($path).Dispose() }
+    catch { if (Test-TakenError $_) { Stop-ForTakenFile $name } }
 }
 $BlockedLine = 'Blocked file: '
 # The user's own Start menu entry. Looked up when used: an account with no
@@ -1407,6 +1408,7 @@ function Stop-SettingsWindow {
 # Run before anything is changed: a failure here leaves the installed
 # version working.
 function Test-SettingsWindowReady([string]$from) {
+    if (-not (Test-Path $from)) { throw "$from not found" }
     foreach ($name in $SettingsFiles) {
         Assert-FileNotTaken (Join-Path $from $name) $name
     }
@@ -1518,6 +1520,7 @@ function Install-SettingsWindow([string]$from) {
             Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
             try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
             catch {
+                if (Test-TakenError $_) { Stop-ForTakenFile $name }
                 Assert-FileNotTaken (Join-Path $from $name) $name
                 throw
             }
@@ -1530,6 +1533,7 @@ function Install-SettingsWindow([string]$from) {
     # Names touched so far, the failing one included: Replace can move the
     # old file to .bak and still fail.
     $touched = @()
+    $placed = @()
     $keepBackups = $false
     try {
         foreach ($name in $SettingsFiles) {
@@ -1558,10 +1562,12 @@ function Install-SettingsWindow([string]$from) {
                 }
             }
             else { [IO.File]::Move("$target.new", $target) }
+            $placed += $name
         }
         # An antivirus may take a file only once it is in place.
         foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest $name) $name }
     } catch {
+        $err = $_
         # Put back what was replaced, so the installed window still opens.
         foreach ($name in $touched) {
             $target = Join-Path $Dest $name
@@ -1573,11 +1579,13 @@ function Install-SettingsWindow([string]$from) {
                         Copy-Item "$target.bak" $target -Force -ErrorAction Stop
                     }
                 }
-                # A new file that was moved in goes; one still staged was never placed.
-                elseif (-not (Test-Path "$target.new") -and (Test-Path $target)) { Remove-Item $target -Force -ErrorAction Stop }
+                # A new file that was moved in goes. A missing .new proves nothing:
+                # an antivirus may have taken it, with the old file still in place.
+                elseif ($placed -contains $name -and (Test-Path $target)) { Remove-Item $target -Force -ErrorAction Stop }
             } catch { $keepBackups = $true }
         }
-        throw
+        if (Test-TakenError $err) { Stop-ForTakenFile $touched[-1] }
+        throw $err
     } finally {
         foreach ($name in $SettingsFiles) {
             Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
