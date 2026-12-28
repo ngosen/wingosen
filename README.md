@@ -113,7 +113,7 @@ Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu t�
 - **Chuyển mã:** đổi đoạn chữ dán vào giữa các bảng mã tiếng Việt (`TCVN3`, `VNI Windows`, `VISCII`… sang `Unicode` hoặc ngược lại), đổi chữ hoa/thường, bỏ dấu rồi sao chép kết quả. Phím tắt `Ctrl+Shift+F9` hoặc `Ctrl+Alt+F9` (tắt sẵn) đổi thẳng đoạn chữ đang chọn trong app: trong Word đổi từng chữ cái một để giữ định dạng của từng chữ; ở nơi khác đổi qua clipboard rồi trả lại clipboard.
 - **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
 - **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có bộ gõ khác chạy nền ghi đè phím (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
-- **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
+- **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` cho `ngosen-update.exe` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
 
 <details>
 <summary><b>Cấu hình và nhật ký (dành cho người rành kỹ thuật)</b></summary>
@@ -164,7 +164,7 @@ Gỡ Ngó Sen trong **`Settings > Apps`** (hoặc chạy `uninstall.cmd`). Trìn
 Cần Docker để biên dịch chéo các DLL, chương trình khay và cửa sổ cài đặt.
 
 ```sh
-cargo test -p wingosen-typing -p ngosen-tray -p ngosen-settings   # chạy test trên Linux
+cargo test -p wingosen-typing -p ngosen-tray -p ngosen-update -p ngosen-settings   # chạy test trên Linux
 tools/build/build.sh x64        # build DLL x64, x86 hoặc all, vào dist/; x64 kèm chương trình khay và cửa sổ cài đặt
 tools/package.sh                # cả hai DLL, cửa sổ cài đặt và script trong dist/ngosen-<version>-<stamp>/,
                                 # và tạo dist/NgoSen-Setup-<version>.exe từ thư mục đó
@@ -177,6 +177,7 @@ tools/package.sh                # cả hai DLL, cửa sổ cài đặt và scrip
 - `crates/wingosen-typing`: theo dõi từ, gõ tắt và quy tắc cài đặt độc lập nền tảng; test trên Linux.
 - `crates/wingosen-tsf`: DLL TSF (chỉ cho Windows).
 - `crates/ngosen-tray`: chương trình nền nhỏ giữ biểu tượng `V` / `E`, đưa Windows 10 về Ngó Sen và cảnh báo bộ gõ khác đang chạy.
+- `crates/ngosen-update`: hỏi GitHub có bản mới không rồi tự tắt; là chương trình duy nhất dùng mạng.
 - `crates/ngosen-settings`: cửa sổ cài đặt, gọi thẳng hàm Windows; phần không vẽ hình test trên Linux.
 - `settings/`: bảng cài đặt `keys.tsv` dùng chung cho bộ gõ và cửa sổ, tài liệu thiết kế, biểu tượng.
 - `installer/`: các script cài đặt/gỡ cài đặt.
