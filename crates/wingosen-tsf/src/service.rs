@@ -5168,6 +5168,9 @@ impl TextService_Impl {
             if letter_for(vk).is_none() {
                 let sep = is_printable(vk) && typed_char(vk).is_some_and(|c| !is_word_char(c)) && !modifier_down();
                 inner.expect = sep.then(String::new);
+                // An app may show it only after the next letter came (Teams
+                // after a paste): that letter must not join the word before.
+                inner.after_commit = sep;
             }
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
