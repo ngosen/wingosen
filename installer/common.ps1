@@ -18,6 +18,14 @@ Add-Type -Namespace NgoSen -Name Native -MemberDefinition @'
 public static extern bool MoveFileEx(string existing, string target, int flags);
 [DllImport("user32.dll", SetLastError = true)]
 public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetConsoleWindow();
+[DllImport("kernel32.dll")]
+public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+[DllImport("user32.dll")]
+public static extern IntPtr GetSystemMenu(IntPtr window, bool revert);
+[DllImport("user32.dll")]
+public static extern bool DeleteMenu(IntPtr menu, uint item, uint flags);
 '@
 
 # What install.ps1 and uninstall.ps1 exit with, as Windows installers do:
@@ -57,7 +65,14 @@ function Write-LogLine([string]$text) {
     }
 }
 if ($Log) {
-    # Hidden, there is no console to write to.
+    # Ended between unregistering the old DLL and registering the new one, the
+    # script would leave no input method: no close button (SC_CLOSE), no Ctrl+C.
+    $console = [NgoSen.Native]::GetConsoleWindow()
+    if ($console -ne [IntPtr]::Zero) {
+        [void][NgoSen.Native]::DeleteMenu([NgoSen.Native]::GetSystemMenu($console, $false), 0xF060, 0)
+        [void][NgoSen.Native]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+    }
+    # The window of setup.exe shows these lines, not the console.
     function Write-Host {
         param([Parameter(Position = 0)][object]$Object, [ConsoleColor]$ForegroundColor)
         Write-LogLine "$Object"
@@ -191,8 +206,8 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet -Log `"$report`""
-    [IO.File]::WriteAllText($cmd, "@echo off`r`n$line`r`n", [Text.Encoding]::ASCII)
+    $line = "`"$powershell`" -NoProfile -NonInteractive$(if ($Silent) { ' -WindowStyle Hidden' }) -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
     $shown = 0
@@ -281,7 +296,9 @@ $LearnedFiles = @('learned-diacritics', 'kept-chat-shorthand')
 # The decision is recorded before the switches are written, so an install
 # stopped halfway decides the same when run again.
 # Run after Move-OldSettings and before this install writes the key.
-function Update-SettingsVersion {
+function Update-SettingsVersion([bool]$ask) {
+    # Left by an install stopped before it finished.
+    if (-not $ask) { Remove-ItemProperty $SettingsKey 'AskSwitching' -ErrorAction SilentlyContinue }
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
     $names = if ($key) { @($key.GetValueNames() | Where-Object { $_ }) } else { @() }
     if ($names -contains 'SettingsVersion' -and [int]$key.GetValue('SettingsVersion') -ge $SettingsVersion) { return }
@@ -302,6 +319,12 @@ function Update-SettingsVersion {
         $kept = $key.GetValueNames() -contains $name -and $key.GetValueKind($name) -eq 'DWord'
         if (-not $kept) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
     }
+    # Macros while typing English: on for new users only, as on Linux. Unset means off.
+    if (-not $had -and $key.GetValueNames() -notcontains 'MacrosInEnglish') {
+        Set-ItemProperty $SettingsKey 'MacrosInEnglish' 1 -Type DWord
+    }
+    # The tray program then asks how to switch, once.
+    if ($ask -and -not $had) { Set-ItemProperty $SettingsKey 'AskSwitching' 1 -Type DWord }
     Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
 }
 
@@ -1319,12 +1342,31 @@ $SettingsExe = 'NgoSen.Settings.exe'
 # fix-up when Win+Space stops on Vietnamese without Ngo Sen, and the warning
 # when another Vietnamese typing program starts. Started at sign-in.
 $TrayExe = 'ngosen-tray.exe'
+# Asks GitHub for a new release and ends; the tray starts it.
+$UpdateExe = 'ngosen-update.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
 # Windows' record of the Run entries the user switched, from Task Manager or
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
-$SettingsFiles = @($SettingsExe, $TrayExe)
+$SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
+# Typing works without these: an antivirus that takes one must not stop the install.
+$OptionalFiles = @($TrayExe, $UpdateExe)
+
+# Whether an antivirus took or blocks a file that was just written.
+function Test-FileTaken([string]$path) {
+    try { [IO.File]::OpenRead($path).Dispose(); return $false }
+    catch {
+        $e = $_.Exception.GetBaseException()
+        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+        return ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
+    }
+}
+
+function Write-FileTaken([string]$name) {
+    $lost = if ($name -eq $TrayExe) { 'the icon by the clock is missing' } else { 'new releases are not announced' }
+    Write-Host "An antivirus seems to have removed $name. Typing works without it, but $lost." -ForegroundColor Yellow
+}
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
@@ -1338,8 +1380,8 @@ $AppPackagesSid = 'S-1-15-2-1'
 function Stop-SettingsWindow {
     # A window started from the folder of a build before the rename counts too.
     # The tray program shares the folder and is replaced with it.
-    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe))
-    $names = @($SettingsExe, $TrayExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $UpdateExe))
+    $names = @($SettingsExe, $TrayExe, $UpdateExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
     $running = @(Get-Process $names -ErrorAction SilentlyContinue |
         Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }
@@ -1364,6 +1406,7 @@ function Stop-SettingsWindow {
 # version working.
 function Test-SettingsWindowReady([string]$from) {
     foreach ($name in $SettingsFiles) {
+        if ($OptionalFiles -contains $name) { continue }
         if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
     }
     # A file queued for deletion at restart would take the new copy with it.
@@ -1465,12 +1508,28 @@ function Remove-DiacriticsFiles {
     $left
 }
 
+# Puts a staged file where none is; an optional one an antivirus took is skipped.
+function Move-StagedFile([string]$name) {
+    $target = Join-Path $Dest $name
+    try { [IO.File]::Move("$target.new", $target) }
+    catch {
+        if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
+        Write-FileTaken $name
+    }
+}
+
 function Install-SettingsWindow([string]$from) {
     # Every file is copied beside its target first: a copy that fails leaves
     # the installed window whole.
     try {
         foreach ($name in $SettingsFiles) {
-            Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force
+            # Left by a run that was cut short, it would pass for this release's.
+            Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
+            try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
+            catch {
+                if ($OptionalFiles -notcontains $name) { throw }
+                if (-not ((Test-FileTaken (Join-Path $from $name)) -or (Test-FileTaken (Join-Path $Dest "$name.new")))) { throw }
+            }
         }
     } catch {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
@@ -1483,11 +1542,21 @@ function Install-SettingsWindow([string]$from) {
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
+            if ($OptionalFiles -contains $name -and (Test-FileTaken "$target.new")) {
+                Write-FileTaken $name
+                continue
+            }
             $touched += $name
             if (Test-Path $target) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
                     $err = $_
+                    # Taken since the check above: the old file is still in place.
+                    if ($OptionalFiles -contains $name -and -not (Test-Path "$target.bak") -and (Test-FileTaken "$target.new")) {
+                        $touched = @($touched | Where-Object { $_ -ne $name })
+                        Write-FileTaken $name
+                        continue
+                    }
                     # Defender lets an old file it reports be deleted, but not
                     # replaced, renamed or read. Nothing is lost: the file was
                     # of no use any more. Any other failure stays one, as does
@@ -1503,10 +1572,10 @@ function Install-SettingsWindow([string]$from) {
                         Remove-Item $target -Force -ErrorAction SilentlyContinue
                         if (Test-Path $target) { throw $err }
                     }
-                    [IO.File]::Move("$target.new", $target)
+                    Move-StagedFile $name
                 }
             }
-            else { [IO.File]::Move("$target.new", $target) }
+            else { Move-StagedFile $name }
         }
     } catch {
         # Put back what was replaced, so the installed window still opens.
@@ -1564,20 +1633,30 @@ function Test-TrayStartsAtSignIn {
 # up to date, and Windows goes on skipping it.
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
+    # Explorer would open the Documents folder instead.
+    if (-not (Test-Path $exe)) {
+        # An antivirus that stopped it left Windows' switch key off.
+        Restore-TakenHotkey
+        return
+    }
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
     # The argument lets the tray go back to Vietnamese when the last session ended in it.
     Set-ItemProperty $RunKey $RunValue "`"$exe`" --sign-in" -Type String
     # explorer.exe lingers a few seconds after handing the start over; started
     # from the setup's folder it would keep that folder from being removed.
-    if ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn)) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
+    if (-not ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn))) { return }
+    Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest
+    # setup.exe looks for this line: that window says the rest, so setup does not.
+    if ((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).AskSwitching -eq 1) { Write-Host $AskLine }
 }
+$AskLine = 'Choose how to switch between English and Vietnamese in the window that opens.'
 
 # The user's own entries: the tray's start at sign-in, the shortcut and what
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'KeyboardLastListed', 'TrayLeftOn', 'OwnModeEnglish') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'KeyboardLastListed', 'TrayLeftOn', 'OwnModeEnglish', 'AskSwitching') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath

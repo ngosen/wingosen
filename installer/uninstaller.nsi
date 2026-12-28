@@ -66,7 +66,7 @@ Section
   File "${PACKAGE}\uninstall.ps1"
   File "${PACKAGE}\common.ps1"
   SetDetailsPrint both
-  !insertmacro RunScript uninstall.ps1
+  !insertmacro RunScript uninstall.ps1 ""
   StrCpy $1 $0
   StrCpy $Ran 1
   SetErrorLevel $1

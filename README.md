@@ -55,6 +55,9 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 
 - **Kiểu gõ:** Telex, VNI hoặc Telex + VNI. Mặc định đặt dấu thanh theo kiểu mới (`hoà`, `thuý`); có thể đổi sang kiểu cũ trong cài đặt.
 - **Ba cách chuyển Anh/Việt:** **Theo Windows** (mặc định) chuyển giữa hai bàn phím `VIE` và `ENG` của Windows. Với **Kiểu UniKey**, Ngó Sen tự chuyển giữa tiếng Việt (`V`) và tiếng Anh (`E`), còn bàn phím Windows giữ ở `ENG`. **Chỉ Ngó Sen** giống **Kiểu UniKey** nhưng bỏ luôn bàn phím tiếng Anh của Windows. Chọn cách và phím chuyển trong cửa sổ cài đặt, trang **Gõ chữ**.
+- **Cứu chữ:** quên bật tiếng Việt, đã gõ `tieengs vieetj`, chỉ cần chuyển sang `V` là thành `tiếng việt`. Bấm `Esc` trong 5 giây để lấy lại chữ đã gõ. Có ở **Kiểu UniKey** và **Chỉ Ngó Sen**; với **Theo Windows**, Ngó Sen không nhận phím khi gõ tiếng Anh.
+  - Chỉ sửa khi mọi chữ vừa gõ đều thành chữ có dấu và không chữ nào là từ tiếng Anh thông dụng (`check this` giữ nguyên). Bấm chuột, `Enter` hay phím mũi tên thì tính lại từ đầu.
+  - Không chạy trong ô mật khẩu, ô số, ô địa chỉ, cửa sổ dòng lệnh, trình soạn code, Notepad++, Excel, LibreOffice, Telegram, Zalo, app Java và Notepad của Windows 10.
 - **Phím chốt chữ:** nhấp riêng phím `Ctrl` (có thể đổi sang `Shift` hoặc tắt) để giữ nguyên từ đang gõ như đang thấy, để các phím gõ tiếp không ghép dấu vào từ đó. Ở nơi sửa chữ tại chỗ (Notepad, app WPF), nhấp liên tiếp trên một từ chỉ gõ bằng chữ cái sẽ đổi qua lại giữa dạng phím đã gõ và dạng có dấu (`tiếng` ↔ `tieengs`); từ đang hiện dạng phím (`tunx`) được lên dấu ngay ở lần nhấp đầu.
 - **Đổi dấu thanh giữa từ:** đặt con trỏ vào giữa từ rồi bấm phím Telex `s`, `f`, `r`, `x`, `j` hoặc `z` (bỏ dấu) để đổi ngay dấu thanh của cả từ, giữ nguyên vị trí con trỏ mà không cần bôi đen. Bấm lại cùng phím để trả từ về như cũ và chèn chữ cái đó. Dùng được trong Notepad của Windows 11, Firefox, Word và trên các trang web mở bằng trình duyệt nhân Chromium (Chrome, Edge…). Trình soạn mã, terminal, ô mật khẩu, Notepad++ và các ứng dụng chat dùng Electron vẫn chèn chữ như thường.
 - **Xử lý khi kết thúc từ:**
@@ -67,6 +70,8 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
   - Bấm `Backspace` ngay sau dấu cách để trả lại chữ như đã gõ. Ngó Sen học từ chữ có dấu bạn gõ để đoán đúng hơn; dữ liệu lưu ở `%LOCALAPPDATA%\NgoSen\learned-diacritics`, chỉ trên máy này, không gửi đi đâu.
   - Chưa chạy trong Word, PowerPoint, terminal (cả terminal trong VS Code), Zalo, app Java và vài app khác.
 - **Gõ tắt (macro):** gõ chữ tắt kèm `Space` hoặc dấu câu để bung thành cả cụm, mặc định theo kiểu viết hoa/thường của chữ tắt. `Enter` cũng bung gõ tắt ở nơi sửa tại chỗ hoặc dùng composition (Notepad, trình duyệt, app Electron), nhưng không bung trong terminal, Notepad++ hay các app được sửa qua cửa sổ của chúng. *Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly (app-container), vì chúng không đọc được bảng gõ tắt.*
+  - Mỗi chữ tắt chọn được lúc dùng: **Cả hai**, **Gõ tiếng Việt** hoặc **Gõ tiếng Anh**. Khi biểu tượng là `E`, chữ tắt **Gõ tiếng Anh** luôn bung, còn **Cả hai** chỉ bung khi bật **Dùng cả khi gõ tiếng Anh** (bật sẵn khi cài mới, tắt sẵn khi nâng cấp).
+  - Muốn bung chữ tắt ở `E`, chọn **Kiểu UniKey** hoặc **Chỉ Ngó Sen** trong **Cách chuyển Anh/Việt**. Với **Theo Windows**, Ngó Sen không nhận phím khi gõ tiếng Anh. Ở `E`, chữ tắt không bung trong ô mật khẩu, ô riêng tư (như cửa sổ ẩn danh), cửa sổ dòng lệnh, trình soạn code, Excel và app đặt **Luôn tắt**.
 - **Chữ viết tắt khi chat (mặc định tắt):** các chữ quen thuộc như `ko` → `không`, `dc` → `được` tự bung khi bấm `Space`, `Enter` hoặc dấu kết câu, chỉ ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn).
   - Giữ nguyên trong các chuỗi như `ae@x`, `ko_x`, hoặc khi bấm `Shift+Space`.
   - Bấm `Backspace` ngay sau phím `Space` vừa bung để trả lại chữ viết tắt; sau `Enter` hay dấu câu thì chỉ xoá phím đó.
@@ -106,12 +111,12 @@ Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu t�
     - **Theo Windows** (mặc định) chuyển giữa hai bàn phím `VIE` và `ENG`. `Ctrl+Shift` hoặc `Alt+Shift` đã chọn là phím của Windows, vẫn dùng được khi chương trình giữ biểu tượng cạnh đồng hồ không chạy.
     - Với **Kiểu UniKey**, Ngó Sen tự chuyển bằng `Ctrl+Shift`, `Alt+Shift` hoặc phím tự chọn. Bàn phím Windows giữ ở `ENG` và thanh tác vụ luôn hiện `ENG`. Chữ `V` hoặc `E` cạnh đồng hồ cho biết bạn đang gõ tiếng Việt hay tiếng Anh. Nếu dùng `Alt+Shift` trong ứng dụng mở bằng quyền quản trị, hãy bấm biểu tượng cạnh đồng hồ để chuyển. Khi thoát chương trình giữ biểu tượng, `Ctrl+Shift` hoặc `Alt+Shift` đã chọn lại là phím của Windows, dùng để chuyển giữa bàn phím tiếng Anh và Ngó Sen; phím tự chọn thì ngừng chạy. `Win+Space` lúc nào cũng dùng được.
     - **Chỉ Ngó Sen** giống **Kiểu UniKey**, nhưng bỏ bàn phím tiếng Anh của Windows khỏi danh sách, nên Ngó Sen gõ cả tiếng Anh và tiếng Việt. Bàn phím của các ngôn ngữ khác vẫn còn, kể cả một tiếng Anh thứ hai như English (United Kingdom), vì Windows luôn giữ ít nhất một bàn phím cho mỗi ngôn ngữ. Khi chương trình giữ biểu tượng không chạy, `Ctrl+Shift` vẫn đổi được `V` / `E` trong hầu hết app. Chọn lại một trong hai cách trên, hoặc gỡ Ngó Sen, thì bàn phím tiếng Anh trở lại.
-- **Gõ nhanh:** bật/tắt gõ tắt, bảng gõ tắt có tìm kiếm, nhập và xuất tệp; chữ viết tắt khi chat kèm danh sách chữ giữ nguyên; chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, tự viết hoa đầu câu, tự viết hoa đầu dòng. Gõ ngắn và ba mục cuối tắt sẵn, giống trên Linux.
+- **Gõ nhanh:** bật/tắt gõ tắt, bảng gõ tắt có tìm kiếm, nhập và xuất tệp, chọn lúc dùng cho từng chữ tắt; chữ viết tắt khi chat kèm danh sách chữ giữ nguyên; chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, tự viết hoa đầu câu, tự viết hoa đầu dòng. Gõ ngắn và ba mục cuối tắt sẵn, giống trên Linux.
 - **Nâng cao:** sửa lỗi hỏi/ngã, Đoán dấu, số lần trả lại trước khi giữ nguyên một chữ như đã gõ, tự khôi phục từ gõ sai, phím chốt chữ, bảng mã, cách bỏ dấu, Chữ của tôi, `--` thành `—`, biểu tượng có màu, chữ `V` / `E` đơn giản cạnh đồng hồ, hoặc không hiện (**Kiểu UniKey** và **Chỉ Ngó Sen** thì vẫn hiện).
 - **Chuyển mã:** đổi đoạn chữ dán vào giữa các bảng mã tiếng Việt (`TCVN3`, `VNI Windows`, `VISCII`… sang `Unicode` hoặc ngược lại), đổi chữ hoa/thường, bỏ dấu rồi sao chép kết quả. Phím tắt `Ctrl+Shift+F9` hoặc `Ctrl+Alt+F9` (tắt sẵn) đổi thẳng đoạn chữ đang chọn trong app: trong Word đổi từng chữ cái một để giữ định dạng của từng chữ; ở nơi khác đổi qua clipboard rồi trả lại clipboard.
 - **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
 - **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có bộ gõ khác chạy nền ghi đè phím (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
-- **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
+- **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` cho `ngosen-update.exe` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
 
 <details>
 <summary><b>Cấu hình và nhật ký (dành cho người rành kỹ thuật)</b></summary>
@@ -162,7 +167,7 @@ Gỡ Ngó Sen trong **`Settings > Apps`** (hoặc chạy `uninstall.cmd`). Trìn
 Cần Docker để biên dịch chéo các DLL, chương trình khay và cửa sổ cài đặt.
 
 ```sh
-cargo test -p wingosen-typing -p ngosen-tray -p ngosen-settings   # chạy test trên Linux
+cargo test -p wingosen-typing -p ngosen-tray -p ngosen-update -p ngosen-settings   # chạy test trên Linux
 tools/build/build.sh x64        # build DLL x64, x86 hoặc all, vào dist/; x64 kèm chương trình khay và cửa sổ cài đặt
 tools/package.sh                # cả hai DLL, cửa sổ cài đặt và script trong dist/ngosen-<version>-<stamp>/,
                                 # và tạo dist/NgoSen-Setup-<version>.exe từ thư mục đó
@@ -175,6 +180,7 @@ tools/package.sh                # cả hai DLL, cửa sổ cài đặt và scrip
 - `crates/wingosen-typing`: theo dõi từ, gõ tắt và quy tắc cài đặt độc lập nền tảng; test trên Linux.
 - `crates/wingosen-tsf`: DLL TSF (chỉ cho Windows).
 - `crates/ngosen-tray`: chương trình nền nhỏ giữ biểu tượng `V` / `E`, đưa Windows 10 về Ngó Sen và cảnh báo bộ gõ khác đang chạy.
+- `crates/ngosen-update`: hỏi GitHub có bản mới không rồi tự tắt; là chương trình duy nhất dùng mạng.
 - `crates/ngosen-settings`: cửa sổ cài đặt, gọi thẳng hàm Windows; phần không vẽ hình test trên Linux.
 - `settings/`: bảng cài đặt `keys.tsv` dùng chung cho bộ gõ và cửa sổ, tài liệu thiết kế, biểu tượng.
 - `installer/`: các script cài đặt/gỡ cài đặt.

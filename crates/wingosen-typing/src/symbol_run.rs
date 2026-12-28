@@ -6,9 +6,11 @@
 //! could show an old `>=` the caret was clicked behind. Where the caret may
 //! have moved, the run starts again, and the field read when Space ends it
 //! says whether it is at a word start (`at_word_start`).
+//! While typing English no key goes through the engine, so words of letters
+//! alone are followed here too (`set_plain`).
 
 use crate::MAX_WORD_CHARS;
-use crate::macros::KEY_SYMBOLS;
+use crate::macros::{KEY_SYMBOLS, symbol_key_starts};
 use crate::{Word, trailing_word};
 
 /// A key, as the run sees it.
@@ -49,11 +51,13 @@ pub struct SymbolRun {
     /// Typed in a composition, else in place: a digit may stay in one and
     /// change the word in the other (VIQR `i.e0`).
     composes: bool,
+    /// Every key goes to the field as typed, see `set_plain`.
+    plain: bool,
 }
 
 impl Default for SymbolRun {
     fn default() -> Self {
-        Self { run: String::new(), may_start: true, after_space: false, starts_word: false, moved: false, altered: false, composes: false }
+        Self { run: String::new(), may_start: true, after_space: false, starts_word: false, moved: false, altered: false, composes: false, plain: false }
     }
 }
 
@@ -91,12 +95,12 @@ impl SymbolRun {
                 let run = std::mem::take(&mut self.run);
                 self.may_start = true;
                 self.after_space = true;
-                Self::may_be_key(run)
+                self.may_be_key(run)
             }
             RunKey::Enter => {
                 let run = std::mem::take(&mut self.run);
                 self.forget();
-                Self::may_be_key(run)
+                self.may_be_key(run)
             }
             // Tab may complete a word, or go to a field with text in it.
             RunKey::Break => self.forget(),
@@ -106,7 +110,11 @@ impl SymbolRun {
                 self.after_space = false;
                 self.starts_word = false;
                 self.altered = true;
-                self.run.truncate(erased_to(&self.run, self.composes));
+                if self.plain {
+                    self.run.pop();
+                } else {
+                    self.run.truncate(erased_to(&self.run, self.composes));
+                }
                 // Back where the run began: what was before it decides again.
                 if self.run.is_empty() {
                     self.may_start = true;
@@ -117,16 +125,18 @@ impl SymbolRun {
         }
     }
 
-    fn may_be_key(run: String) -> Option<String> {
-        run.chars().any(|c| symbol(c) || c.is_ascii_digit()).then_some(run)
+    fn may_be_key(&self, run: String) -> Option<String> {
+        run.chars().any(|c| self.plain || symbol(c) || c.is_ascii_digit()).then_some(run)
     }
 
     /// The run that the punctuation `c`, not followed yet, ends: one whose
     /// last key is a letter or digit, as a word. After a symbol `c` may go on
-    /// with it (`>` then `=`).
+    /// with it (`>` then `=`). In English not a mark found inside words and
+    /// addresses (`don't`, `me@`).
     pub fn ended_by(&self, c: char) -> Option<String> {
-        let ends = c.is_ascii_punctuation() && self.run.ends_with(|l: char| l.is_ascii_alphanumeric());
-        ends.then(|| self.run.clone()).and_then(Self::may_be_key)
+        let mark = if self.plain { ".,;:!?)]}\"".contains(c) } else { c.is_ascii_punctuation() };
+        let ends = mark && self.run.ends_with(|l: char| l.is_ascii_alphanumeric());
+        ends.then(|| self.run.clone()).and_then(|run| self.may_be_key(run))
     }
 
     fn begins(&self) -> bool {
@@ -174,6 +184,12 @@ impl SymbolRun {
         } else {
             self.forget();
         }
+    }
+
+    /// Follows typing in English, or in Vietnamese again.
+    pub fn set_plain(&mut self, on: bool) {
+        self.forget();
+        self.plain = on;
     }
 
     /// How the next key is typed: in a composition, or in place.
@@ -251,6 +267,49 @@ pub fn shown_forms(run: &str) -> Vec<String> {
     let mut forms = vec![shown_in_place(run), shown_composed(run), run.to_string()];
     forms.dedup();
     forms
+}
+
+/// A run that a macro key was found for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolMatch {
+    /// How much of the run stands before the key and stays (`(` of `(>=`).
+    pub lead: usize,
+    pub text: String,
+    /// What the field may show for the run (`shown_forms`).
+    pub forms: Vec<String>,
+    /// The run as the key was read from it: its keys, or what they show.
+    read_as: String,
+}
+
+impl SymbolMatch {
+    /// The text with what stands before the key.
+    pub(crate) fn with_lead(&self) -> String {
+        format!("{}{}", &self.read_as[..self.lead], self.text)
+    }
+
+    /// Whether `c`, typed next, may go on to a longer key (`h2o.vn`).
+    pub fn may_go_on(&self, c: char) -> bool {
+        candidates(&self.read_as).any(|k| symbol_key_starts(&format!("{k}{c}")))
+    }
+}
+
+/// The macro for a run: of its keys, or else of what they show, where a mark
+/// key typed twice left a plain letter (`#brieff` shows `#brief`). `text_of`
+/// gives the text of a key.
+pub fn symbol_match(run: &str, text_of: impl Fn(&str) -> Option<String>) -> Option<SymbolMatch> {
+    let look_up = |s: &str| candidates(s).find_map(|k| text_of(k).map(|text| (s.len() - k.len(), text)));
+    if let Some((lead, text)) = look_up(run) {
+        return Some(SymbolMatch { lead, text, forms: shown_forms(run), read_as: run.into() });
+    }
+    // Numbers and lone symbols end here at every Space.
+    if !run.contains(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    // Only the form the key was read from may be replaced.
+    shown_forms(run).into_iter().filter(|f| f.is_ascii() && f != run).find_map(|form| {
+        let (lead, text) = look_up(&form)?;
+        Some(SymbolMatch { lead, text, forms: vec![form.clone()], read_as: form })
+    })
 }
 
 /// The letters `run` ends with, which a composition holds.

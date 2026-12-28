@@ -8,7 +8,7 @@ use crate::words::{choices, count, lock_example, method_example};
 use crate::{apps, chat, keys, macros, mine, savings, templates};
 use std::collections::{BTreeMap, BTreeSet};
 use wingosen_typing::hotkey::{ALT_Z, Clash, Hotkey, Refused};
-use wingosen_typing::{AppRule, is_console_exe, offered_input_methods};
+use wingosen_typing::{AppRule, Scope, is_console_exe, offered_input_methods};
 
 pub type Id = &'static str;
 
@@ -41,7 +41,7 @@ pub struct State {
     /// What is typed in the fields.
     pub texts: BTreeMap<Id, String>,
     /// The entries of the lists, and which of them the search shows.
-    pub entries: BTreeMap<Id, Vec<(String, String)>>,
+    pub entries: BTreeMap<Id, Vec<macros::Pair>>,
     pub shown: BTreeMap<Id, Vec<usize>>,
     /// Why the learned words are not there; empty while they are being read.
     pub learned_problem: Option<&'static str>,
@@ -64,8 +64,9 @@ pub struct State {
     pub version: String,
     pub update: Option<Version>,
     pub update_off: bool,
-    /// The macro whose line is being changed.
+    /// The macro whose line is being changed, and when what is in the two fields expands.
     pub editing: Option<String>,
+    pub scope: Scope,
     /// The saved macros could not be read: nothing may be written over them.
     pub macros_unread: bool,
     /// What is open on the page for macros of several lines.
@@ -91,6 +92,15 @@ pub const STARTUP: Id = "startup";
 /// Windows' key that switches, and where the keyboard is listed: Windows' settings, not saved ones.
 pub const SWITCH_KEY: Id = "switch-key";
 pub const SWITCH_STYLE: Id = "switch-style";
+/// When a macro expands: kept in the table with it, not a setting.
+pub const MACRO_SCOPE: Id = "macro-scope";
+pub const TEMPLATE_SCOPE: Id = "template-scope";
+pub const SCOPES: [Scope; 3] = [Scope::Both, Scope::Vietnamese, Scope::English];
+
+/// What a list says of a macro that does not always expand.
+pub fn scope_note(scope: Scope) -> &'static str {
+    SCOPES.iter().position(|s| *s == scope).filter(|n| *n > 0).map_or("", |n| choices(MACRO_SCOPE)[n])
+}
 
 impl State {
     pub fn value(&self, id: &str) -> &'static str {
@@ -116,6 +126,8 @@ impl State {
                 Some(_) => Key::ALL.len() + 1,
                 None => Key::ALL.iter().position(|k| *k == self.switch_key).unwrap_or(0),
             },
+            MACRO_SCOPE => SCOPES.iter().position(|s| *s == self.scope).unwrap_or(0),
+            TEMPLATE_SCOPE => SCOPES.iter().position(|s| *s == self.template.scope).unwrap_or(0),
             SWITCH_STYLE => Style::ALL.iter().position(|s| Some(*s) == self.style).unwrap_or(0),
             _ => self.values_of(id).iter().position(|v| *v == self.value(id)).unwrap_or(0),
         }
@@ -188,6 +200,7 @@ impl State {
             // Only Telex types a mark with a letter that also spells an English word.
             "PreferEnglish" => self.is_on("AutoNonVnRestore") && self.value("InputMethod").starts_with("Telex"),
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
+            "MacrosInEnglish" => self.is_on("Macros") && self.types_english(),
             "macro-add" => !self.macros_unread && self.edit().usable,
             "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
             "template-delete" => self.template.saved.is_some(),
@@ -199,7 +212,7 @@ impl State {
     pub fn text(&self, id: &str) -> &str {
         self.texts.get(id).map_or("", String::as_str)
     }
-    pub fn entries(&self, list: &str) -> &[(String, String)] {
+    pub fn entries(&self, list: &str) -> &[macros::Pair] {
         // One table on two pages.
         let list = if list == "templates" { "macros" } else { list };
         self.entries.get(list).map_or(&[], Vec::as_slice)
@@ -234,7 +247,8 @@ impl State {
         mine::candidate(self.text("mine-word"), &self.mine())
     }
     /// Gives a list its entries.
-    pub fn fill(&mut self, list: Id, entries: Vec<(String, String)>) {
+    pub fn fill(&mut self, list: Id, entries: Vec<impl Into<macros::Pair>>) {
+        let entries: Vec<macros::Pair> = entries.into_iter().map(Into::into).collect();
         let (was, now) = (self.entries(list).len(), entries.len());
         self.entries.insert(list, entries);
         self.search(list);
@@ -255,6 +269,17 @@ impl State {
         let all = self.entries(list);
         let found = (0..all.len()).filter(|&i| wanted.is_empty() || mine::fold(&all[i].0).contains(&wanted)).collect();
         self.shown.insert(list, found);
+    }
+    /// Whether Ngó Sen still gets the keys while English is typed.
+    fn types_english(&self) -> bool {
+        self.style.is_some_and(Style::own_mode)
+    }
+    /// Why a macro for English does nothing now; empty when it works.
+    pub fn scope_problem(&self, scope: Scope) -> &'static str {
+        if scope != Scope::English || self.types_english() {
+            return "";
+        }
+        "Chưa chạy được khi gõ tiếng Anh: ở trang Gõ chữ, đổi Cách chuyển Anh/Việt sang Kiểu UniKey hoặc Chỉ Ngó Sen."
     }
     fn guesses(&self) -> bool {
         self.is_on("FixTypos") || self.is_on("GuessDiacritics")
@@ -408,8 +433,8 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::List(id) if !s.shown(id).is_empty() => vec![*id],
         Block::Entry(field, button, _) => vec![*field, *button],
         Block::Macro { cancel, .. } => {
-            let all = ["macro-key", "macro-text", "macro-add", "macro-cancel"];
-            all[..if *cancel { 4 } else { 3 }].to_vec()
+            let all = ["macro-key", "macro-text", MACRO_SCOPE, "macro-add", "macro-cancel"];
+            all[..if *cancel { 5 } else { 4 }].to_vec()
         }
         Block::Swap([(from, _), (to, _)]) => vec![*from, "swap", *to],
         Block::Add(_, id, _) => vec![*id],
@@ -417,7 +442,7 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::Pair(a, b) => vec![*a, *b],
         Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
         Block::MacroFind => vec!["macro-find", "import", "export"],
-        Block::Templates => vec!["template-find", "template-add", "template-key", "template-text", "template-delete"],
+        Block::Templates => vec!["template-find", "template-add", "template-key", TEMPLATE_SCOPE, "template-text", "template-delete"],
         Block::Offer(_, id, _) | Block::Check(id, ..) => vec![*id],
         _ => vec![],
     });
@@ -696,16 +721,25 @@ fn quick(s: &State) -> Vec<Block> {
     }
     let table = s.entries("macros");
     let edit = s.edit();
+    let hint = [s.scope_problem(s.scope), &edit.hint].join(" ").trim_start().to_string();
+    let in_english = if !s.types_english() {
+        "Cần Kiểu UniKey hoặc Chỉ Ngó Sen, chọn ở dòng Cách chuyển Anh/Việt trong trang Gõ chữ. Theo Windows thì khi gõ tiếng Anh, Ngó Sen không nhận phím nào."
+    } else if s.is_on("MacrosInEnglish") {
+        "Bung cả khi biểu tượng đang là E. Không bung trong ô mật khẩu, cửa sổ dòng lệnh, trình viết mã và Excel."
+    } else {
+        "Khi biểu tượng đang là E, chỉ bung những chữ tắt chọn riêng “Gõ tiếng Anh”."
+    };
     all.extend([
         Block::Heading("Gõ tắt"),
         row("Dùng gõ tắt", "Gõ chữ tắt rồi dấu cách hoặc dấu câu: ra cả cụm.", "", Side::Toggle("Macros")),
+        row("Dùng cả khi gõ tiếng Anh", in_english, "", Side::Toggle("MacrosInEnglish")),
         Block::Gap(16),
         Block::Macro {
             title: s.editing.as_ref().map_or("Thêm gõ tắt".into(), |key| format!("Sửa gõ tắt “{key}”")),
             button: edit.button,
             cancel: s.editing.is_some(),
         },
-        Block::Note(edit.hint),
+        Block::Note(hint),
         Block::Offer(
             "Tin nhắn mẫu, địa chỉ, chữ ký có xuống dòng thì soạn ở trang riêng.".into(),
             "templates",
@@ -1310,7 +1344,7 @@ mod tests {
         s.learned_problem = Some("Chưa đọc được.");
         assert!(texts(&page_(&s)).contains("Chưa đọc được."));
         s.learned_problem = None;
-        s.fill("learned", vec![]);
+        s.fill("learned", words(&[]));
         assert_eq!(stops(&s, &page_(&s)), ["forget", "group-how"]);
         s.fill("learned", words(&["Đắk", "tuỷ", "roé"]));
         assert_eq!(stops(&s, &page_(&s)), ["find-word", "learned", "forget", "group-how"]);
@@ -1331,14 +1365,14 @@ mod tests {
         let page_ = |s: &State| page(s, 1, None);
         assert!(texts(&page_(&s)).contains("Đang bớt khoảng") && texts(&page_(&s)).contains("Chưa có gõ tắt nào"));
         let first =
-            ["Macros", "macro-key", "macro-text", "templates", "macro-find", "import", "chat-view", "ChatShorthand"];
+            ["Macros", "macro-key", "macro-text", MACRO_SCOPE, "templates", "macro-find", "import", "chat-view"];
         assert_eq!(stops(&s, &page_(&s))[..8], first);
-        s.fill("macros", vec![("vn".into(), "Việt Nam".into())]);
+        s.fill("macros", vec![("vn".to_string(), "Việt Nam".to_string())]);
         s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
-        s.offer = vec![("vn".into(), "Viet Nam".into())];
+        s.offer = vec![("vn".to_string(), "Viet Nam".to_string()).into()];
         s.editing = Some("vn".into());
-        assert_eq!(stops(&s, &page_(&s))[1..6], ["macro-key", "macro-text", "macro-add", "macro-cancel", "templates"]);
-        assert_eq!(stops(&s, &page_(&s))[6..10], ["macro-find", "import", "export", "take-file"]);
+        assert_eq!(stops(&s, &page_(&s))[1..6], ["macro-key", "macro-text", MACRO_SCOPE, "macro-add", "macro-cancel"]);
+        assert_eq!(stops(&s, &page_(&s))[6..10], ["templates", "macro-find", "import", "export"]);
         s.macros_unread = true;
         assert!(texts(&page_(&s)).contains("Không đọc được bảng gõ tắt"));
         assert!(!["macro-add", "templates", "import", "export"].iter().any(|id| s.enabled(id)));
@@ -1358,8 +1392,33 @@ mod tests {
     }
 
     #[test]
+    fn macros_in_english_need_ngo_sen_to_get_the_keys() {
+        let mut s = defaults();
+        let name = "Dùng cả khi gõ tiếng Anh";
+        for style in [None, Some(Style::Windows)] {
+            s.style = style;
+            assert!(!s.enabled("MacrosInEnglish"));
+            assert!(help(&page(&s, 1, None), name).contains("Cách chuyển Anh/Việt"));
+            assert!(!s.scope_problem(Scope::English).is_empty());
+            assert!(s.scope_problem(Scope::Both).is_empty() && s.scope_problem(Scope::Vietnamese).is_empty());
+        }
+        for style in [Style::English, Style::Alone] {
+            s.style = Some(style);
+            assert!(s.enabled("MacrosInEnglish") && s.scope_problem(Scope::English).is_empty());
+            assert!(help(&page(&s, 1, None), name).contains("chọn riêng"));
+        }
+        s.values.insert("MacrosInEnglish", "1");
+        assert!(help(&page(&s, 1, None), name).contains("ô mật khẩu"));
+        s.values.insert("Macros", "0");
+        assert!(!s.enabled("MacrosInEnglish"));
+        s.scope = Scope::English;
+        assert_eq!(s.choice(MACRO_SCOPE), "Gõ tiếng Anh");
+        assert_eq!((scope_note(Scope::Both), scope_note(Scope::Vietnamese)), ("", "Gõ tiếng Việt"));
+    }
+
+    #[test]
     fn the_page_for_several_lines_keeps_its_rows_while_an_entry_changes() {
-        let pair = |k: &str, t: &str| (k.to_string(), t.to_string());
+        let pair = |k: &str, t: &str| macros::Pair::from((k.to_string(), t.to_string()));
         let mut s = defaults();
         s.fill("macros", vec![pair("bg", "Báo giá"), pair("stk", "123"), pair("gia", "9k")]);
         assert_eq!(stops(&s, &page(&s, 1, Some("templates")))[..2], ["template-find", "template-add"]);
@@ -1455,6 +1514,7 @@ mod tests {
     fn every_setting_has_its_place() {
         let mut s = defaults();
         // Everything that can be turned off or folded away is not.
+        s.style = Some(Style::English);
         s.open = ["group-fix", "group-charset"].into();
         s.values.extend([("FixTypos", "1"), ("LearnDiacritics", "1"), ("InputMethod", "Telex")]);
         let shown: Vec<Id> = (0..crate::words::PAGES.len()).flat_map(|n| stops(&s, &page(&s, n, None))).collect();

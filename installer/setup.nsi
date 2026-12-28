@@ -102,10 +102,22 @@ Section
   !insertmacro Note "unpacking to $Stage"
   SetDetailsPrint none
   SetOutPath "$Stage"
-  File /r "${PACKAGE}\*.*"
+  File /r /x ngosen-tray.exe /x ngosen-update.exe "${PACKAGE}\*.*"
+  ; Typing works without them: an antivirus that refuses a file does not stop setup.
+  SetOutPath "$Stage\settings"
+  SetOverwrite try
+  File "${PACKAGE}\settings\ngosen-tray.exe"
+  File "${PACKAGE}\settings\ngosen-update.exe"
+  SetOverwrite on
+  SetOutPath "$Stage"
+  ClearErrors
   SetDetailsPrint both
   Call CheckUpdating
-  !insertmacro RunScript install.ps1
+  StrCpy $R5 ""
+  ${If} ${Silent}
+    StrCpy $R5 " -Silent"
+  ${EndIf}
+  !insertmacro RunScript install.ps1 $R5
   StrCpy $1 $0
   StrCpy $Ran 1
   SetErrorLevel $1
@@ -117,6 +129,11 @@ Section
     !insertmacro CleanStage
     DetailPrint "Đã cài xong Ngó Sen."
     ${If} ${Silent}
+      Return
+    ${EndIf}
+    ; That window says what these messages would, and this one makes way for it.
+    ${If} $Asks == 1
+      SetAutoClose true
       Return
     ${EndIf}
     !insertmacro MUI_HEADER_TEXT "Đã cài xong" "Ngó Sen đã có trên máy này."

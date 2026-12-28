@@ -11,12 +11,9 @@
 mod methods;
 mod rivals;
 mod state;
-mod update;
 
 #[cfg(windows)]
 mod app;
-#[cfg(windows)]
-mod fetch;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]

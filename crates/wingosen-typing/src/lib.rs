@@ -25,6 +25,7 @@ mod capital;
 mod quick;
 mod retone;
 mod sent;
+mod retype;
 mod shorthand;
 mod slash;
 mod symbol_run;
@@ -48,7 +49,7 @@ pub use lists::{
     set_dictionary_words_from,
 };
 pub use macros::{
-    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, join_table, macros_on, parse_table, paste_text, pasted, set_macros, split_table, split_multi_sz, symbol_key, symbol_key_starts,
+    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, Macro, Scope, StoredTable, VIETNAMESE_LETTERS, capitalize_macros, english_key_starts, english_macros_on, english_macro, english_table, join_table, macros_on, parse_table, paste_text, pasted, set_english_macros, set_macros, split_table, split_multi_sz, stored_table, symbol_key, symbol_key_starts,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
@@ -57,8 +58,9 @@ pub use held_key::{HeldKey, formula, key_may_follow};
 pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, Around, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_around, retone_in_word, shortcut_edits};
-pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, shown_late, keeps_no_text, with_capital};
+pub use symbol_run::{RunKey, SymbolMatch, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, symbol_match, shown_late, keeps_no_text, with_capital};
 pub use sent::SentKeys;
+pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash, breaks_word};
 pub use overwrite::{Overwrite, OverwriteKey};

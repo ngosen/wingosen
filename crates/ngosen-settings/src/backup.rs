@@ -8,12 +8,12 @@ use crate::apps;
 use crate::json::Json;
 use crate::keys::{self, CAPITALS, LINE_START, OLD_LINE_START, Spec};
 use crate::linux_backup;
-use crate::macros::{NAME, Pair, TEMPLATES, no_tabs};
+use crate::macros::{NAME, Pair, no_tabs, parts};
 use crate::store::{Area, Registry, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
 use wingosen_typing::{
-    AppRule, MAX_APP_RULES, MAX_DICTIONARY_WORDS, MAX_ENTRIES, dictionary_word, valid_abbreviation, valid_text,
+    AppRule, MAX_APP_RULES, MAX_DICTIONARY_WORDS, MAX_ENTRIES, Macro, Scope, dictionary_word, valid_abbreviation, valid_text,
 };
 
 const VERSION: i32 = 1;
@@ -61,8 +61,6 @@ pub struct Backup {
     pub learned: Option<String>,
     /// Entries of the file this version cannot use.
     pub skipped: usize,
-    /// Macros of a Linux edition left out because they are for typing English.
-    pub english_macros: usize,
     /// From a Linux edition: `words` join the ones here instead of replacing them, and `restore` counts
     /// how many were new in `added`.
     pub from_linux: bool,
@@ -127,15 +125,24 @@ fn usable_apps(all: &[Json], skipped: &mut usize) -> Vec<AppRule> {
     usable
 }
 
-/// The macros of a file; damaged when an entry is not one at all.
+/// How a file of this edition names when a macro expands; one that always does has no name.
+const SCOPES: [(&str, Scope); 2] = [("vietnamese", Scope::Vietnamese), ("english", Scope::English)];
+
+/// The macros of a file; damaged when an entry is not one at all. `names`: those of the abbreviation, the
+/// text and the scope.
 pub fn macros<'a>(
     all: impl IntoIterator<Item = &'a Json>,
-    key: &str,
-    text: &str,
+    names: [&str; 3],
+    scopes: &[(&str, Scope)],
     skipped: &mut usize,
 ) -> std::result::Result<Vec<Pair>, String> {
-    let part = |m: &Json, name: &str| m.get(name).and_then(Json::scalar).map(String::from);
-    let pairs: Option<Vec<Pair>> = all.into_iter().map(|m| Some((part(m, key)?, part(m, text)?))).collect();
+    let part = |m: &'a Json, name: &str| m.get(name).and_then(Json::scalar);
+    let scope = |m: &'a Json| match m.get(names[2]) {
+        None => Some(Scope::Both),
+        Some(s) => s.scalar().and_then(|s| Some(scopes.iter().find(|known| known.0 == s)?.1)),
+    };
+    let read = |m: &'a Json| Some(Macro(part(m, names[0])?.into(), part(m, names[1])?.into(), scope(m)?));
+    let pairs: Option<Vec<Pair>> = all.into_iter().map(read).collect();
     Ok(usable_macros(pairs.ok_or(DAMAGED)?, skipped))
 }
 
@@ -226,11 +233,21 @@ impl Backup {
         let texts = |all: &Option<Vec<String>>| Json::List(all.iter().flatten().map(|s| text(s)).collect());
         let value = |s: &Spec| self.settings.as_ref().and_then(|all| all.get(s.name).copied());
         let settings = covered().filter_map(|s| Some((s.name, value(s)?.map_or(Json::Null, text))));
-        let macros = self.macros.iter().flatten().map(|m| map(vec![("key", text(&m.0)), ("text", text(&m.1))]));
+        // Those for typing English only are a list of their own: a version that knows no scopes would make
+        // them expand while typing Vietnamese.
+        let (english, others): (Vec<&Pair>, Vec<_>) = self.macros.iter().flatten().partition(|m| m.2 == Scope::English);
+        let macros = |all: Vec<&Pair>| {
+            let one = |m: &Pair| {
+                let scope = SCOPES.iter().find(|s| s.1 == m.2).map(|s| ("scope", text(s.0)));
+                map([("key", text(&m.0)), ("text", text(&m.1))].into_iter().chain(scope).collect())
+            };
+            Json::List(all.into_iter().map(one).collect())
+        };
         let mut inside: Vec<_> = self.learned.iter().map(|l| ("learned", text(l))).collect();
         inside.extend([
             ("settings", map(settings.collect())),
-            ("macros", Json::List(macros.collect())),
+            ("macros", macros(others)),
+            ("englishMacros", macros(english)),
             ("words", texts(&self.words)),
             ("keptAbbreviations", texts(&self.kept)),
         ]);
@@ -311,7 +328,8 @@ impl Backup {
         }
         // Nothing usable in a list with entries: writing it would only clear the user's.
         if let Some(all) = list("macros")? {
-            let usable = macros(all, "key", "text", &mut data.skipped)?;
+            let all: Vec<&Json> = all.iter().chain(list("englishMacros")?.into_iter().flatten()).collect();
+            let usable = macros(all.iter().copied(), ["key", "text", "scope"], &SCOPES, &mut data.skipped)?;
             if !all.is_empty() && usable.is_empty() {
                 return Err(DAMAGED.into());
             }
@@ -509,10 +527,9 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         want(vec![Step::new(place, Area::Main, spec.name, after.map(value), spec.name)?]);
     }
     if let Some(macros) = &data.macros {
-        // Two parts of one table: put back together.
-        let (rows, apart) = wingosen_typing::split_table(macros);
+        // Parts of one table: put back together.
         let mut group = vec![];
-        for (name, part) in [(TEMPLATES, apart), (NAME, rows)] {
+        for (name, part) in parts(macros) {
             let has = place.read(Area::Macros, name)?.and_then(|v| v.as_list()).is_some_and(|l| !l.is_empty());
             if has || !part.is_empty() {
                 group.push(Step::new(place, Area::Macros, name, Some(Value::list(&part)), NAME)?);
@@ -605,7 +622,10 @@ pub mod tests {
         kept_garbles: bool,
     }
     fn area(name: &str) -> Area {
-        if [NAME, TEMPLATES].contains(&name) { Area::Macros } else { Area::Main }
+        if parts(&[]).iter().any(|p| p.0 == name) { Area::Macros } else { Area::Main }
+    }
+    pub fn pair(key: &str, text: &str, scope: Scope) -> Pair {
+        Macro(key.into(), text.into(), scope)
     }
     fn refused<T>() -> Result<T> {
         Err(ErrorKind::PermissionDenied.into())
@@ -753,7 +773,7 @@ pub mod tests {
         let mut old = read(sample).unwrap();
         assert!(old.apps.replace(vec![]).is_none(), "a file from before leaves the apps alone");
         let settings = old.settings.as_mut().unwrap();
-        for new in ["FixMisspellings", "PreferEnglish"] {
+        for new in ["FixMisspellings", "PreferEnglish", "MacrosInEnglish"] {
             assert!(settings.insert(new, None).is_none(), "and a setting it did not know");
         }
         assert_eq!(old.write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
@@ -1013,7 +1033,7 @@ pub mod tests {
             (lists.skipped, lists.macros.unwrap(), lists.words.unwrap(), lists.kept.unwrap()),
             (
                 3,
-                vec![("vn".into(), "b".into()), ("l".into(), "a\nb".into())],
+                vec![pair("vn", "b", Scope::Both), pair("l", "a\nb", Scope::Both)],
                 vec!["a".to_string(), "b".into()],
                 vec!["ko".to_string()]
             )
@@ -1025,6 +1045,29 @@ pub mod tests {
         // An empty list is the user's choice and clears the one here.
         into(&mut there, &windows("\"macros\":[]")).unwrap();
         assert!(there.lines("Table").is_empty());
+    }
+
+    #[test]
+    fn a_macro_goes_with_its_scope() {
+        let table = vec![
+            pair("vn", "Việt Nam", Scope::Both),
+            pair("ko", "không", Scope::Vietnamese),
+            pair("tysm", "Thank you", Scope::English),
+        ];
+        let mut s = Fake::installed();
+        crate::store::save_macros(&mut s, &table).unwrap();
+        let file = Backup::take(&s, &ABBREVIATIONS).unwrap().write("", "");
+        // What a version without scopes reads: nothing for typing English.
+        let root = Json::read(&file).unwrap();
+        let Some(Json::List(known)) = root.get("windows").and_then(|w| w.get("macros")) else { panic!() };
+        assert_eq!(known.len(), 2);
+        let mut there = other();
+        let mut steps = into(&mut there, &file).unwrap();
+        assert_eq!(crate::store::macro_table(&there).unwrap(), table);
+        assert_eq!(undo(&mut there, &mut steps).unwrap(), 0);
+        assert_eq!(there.values, other().values);
+        let odd = file.replace("\"vietnamese\"", "\"sometimes\"");
+        assert!(odd != file && read(&odd).is_err());
     }
 
     #[test]

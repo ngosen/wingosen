@@ -13,11 +13,12 @@ mod macros_page;
 mod popup;
 mod templates_page;
 mod typing;
+mod welcome;
 
 use crate::backup;
 use crate::motion::{FADE, Knob, MOVE, eased};
 use crate::pages::{
-    ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, SWITCH_KEY, SWITCH_STYLE, State,
+    ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, MACRO_SCOPE, SCOPES, STARTUP, SWITCH_KEY, SWITCH_STYLE, State, TEMPLATE_SCOPE,
     VIETNAMESE,
 };
 use crate::registry::User;
@@ -25,7 +26,7 @@ use crate::store::{self, Change};
 use crate::sys::{self, wide};
 use crate::theme::{Colors, DARK, LIGHT};
 use crate::words::{self, Icon, PAGES, REOPEN, list_of, row_buttons};
-use crate::{apps, keys, startup, tsf};
+use crate::{apps, checks, keys, startup, tsf};
 pub use access::start as start_com;
 use draw::{Canvas, colorref};
 use field::new_field;
@@ -133,6 +134,8 @@ enum Kind {
     Push,
     Edit,
     Check,
+    /// One of the first install's two choices.
+    Radio,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Act {
@@ -279,6 +282,8 @@ type Rows = (i32, Vec<usize>);
 
 struct App {
     state: State,
+    /// The window asks the first install's question, and shows nothing else.
+    welcome: Option<welcome::Welcome>,
     typing: typing::Typing,
     look: Colors,
     hc: bool,
@@ -356,9 +361,13 @@ impl App {
         knob.at(now)
     }
     fn entry(&self, list: &str, i: usize) -> (String, String) {
-        let (key, text) = self.state.entries(list).get(i).cloned().unwrap_or_default();
+        let wingosen_typing::Macro(key, text, _) = self.state.entries(list).get(i).cloned().unwrap_or_default();
         let macros = matches!(list, "macros" | templates_page::LIST);
         (key, if macros { crate::macros::in_row(&text) } else { text })
+    }
+    /// What a list says of an entry that does not always expand; empty for the others.
+    fn entry_note(&self, list: &str, i: usize) -> &'static str {
+        self.state.entries(list).get(i).map_or("", |e| crate::pages::scope_note(e.2))
     }
     fn can_undo(&self) -> bool {
         self.undo.is_some() || self.restored.is_some()
@@ -416,7 +425,10 @@ impl App {
     }
     /// Whether the control can be used now.
     fn works(&self, act: Act) -> bool {
-        act.kind == Kind::Page || self.state.enabled(act.id)
+        match &self.welcome {
+            Some(w) => w.works(),
+            None => act.kind == Kind::Page || self.state.enabled(act.id),
+        }
     }
     fn choose_look(&mut self) {
         self.hc = high_contrast();
@@ -916,12 +928,19 @@ fn act(hwnd: HWND, act: Act) {
                 apps_page::pick(hwnd, act.id, act.row as usize);
             } else if matches!(act.id, SWITCH_KEY | SWITCH_STYLE) {
                 typing::pick_switching(hwnd, act.id, act.row as usize);
+            } else if act.id == MACRO_SCOPE {
+                with(|a| a.state.scope = SCOPES[act.row as usize]);
+                refresh(hwnd);
+            } else if act.id == TEMPLATE_SCOPE {
+                templates_page::pick_scope(hwnd, SCOPES[act.row as usize]);
             } else if let Some(value) = value {
                 change(hwnd, act.id, value);
             }
             access::picked(hwnd, Act { kind: Kind::Choice, row: 0, ..act });
         }
         Kind::Edit => focus(hwnd, act, false),
+        Kind::Radio => welcome::pick(hwnd, act),
+        Kind::Push if with(|a| a.welcome.is_some()) == Some(true) => welcome::pushed(hwnd, act.id),
         Kind::Push => pushed(hwnd, act),
         Kind::Check => {
             let was = with(|a| {
@@ -1032,11 +1051,14 @@ fn hit(x: i32, y: i32) -> Option<Act> {
 fn next(hwnd: HWND, back: bool) {
     let to = with(|a| {
         let mut order = vec![];
-        if a.dialog.is_none() {
+        if a.dialog.is_none() && a.welcome.is_none() {
             order.push(Act { kind: Kind::Page, id: "page", row: a.page as u32 });
         }
         for n in if a.dialog.is_some() { &a.dflow } else { &a.flow } {
             match *n {
+                // The two choices are one stop, moved in with the arrows.
+                Node::Item(act)
+                    if act.kind == Kind::Radio && a.welcome.as_ref().is_some_and(|w| w.picked() != act.row) => {}
                 Node::Item(act) if a.works(act) => order.push(act),
                 Node::List(id) => {
                     if let Some(l) = a.lists.iter().find(|l| l.id == id && !l.shown.is_empty()) {
@@ -1056,13 +1078,19 @@ fn next(hwnd: HWND, back: bool) {
                 || x.kind == Kind::Page && f.kind == Kind::Page
         };
         let n = order.len();
+        if n == 0 {
+            return None;
+        }
         let at = a.focus.and_then(|f| order.iter().position(|x| same(x, f)));
-        order[match at {
-            None => 0,
-            Some(i) if back => (i + n - 1) % n,
-            Some(i) => (i + 1) % n,
-        }]
-    });
+        Some(
+            order[match at {
+                None => 0,
+                Some(i) if back => (i + n - 1) % n,
+                Some(i) => (i + 1) % n,
+            }],
+        )
+    })
+    .flatten();
     if let Some(act) = to {
         focus(hwnd, act, true);
     }
@@ -1268,6 +1296,10 @@ fn key(hwnd: HWND, vk: u16) {
         VK_END => Some(height),
         _ => None,
     };
+    if vk == VK_ESCAPE && with(|a| a.welcome.is_some()) == Some(true) {
+        unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+        return;
+    }
     if vk == VK_ESCAPE {
         return if with(|a| a.dialog.is_some()) == Some(true) { act(hwnd, push("dialog-cancel")) } else { back(hwnd) };
     }
@@ -1304,6 +1336,13 @@ fn key(hwnd: HWND, vk: u16) {
         }
     }
     match (vk, f.kind) {
+        // Enter answers, as in any dialog.
+        (VK_RETURN, Kind::Radio) => act(hwnd, push(welcome::DONE_BUTTON)),
+        (VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT, Kind::Radio) => {
+            if with(|a| a.works(f)) == Some(true) {
+                welcome::other(hwnd, f)
+            }
+        }
         (VK_SPACE | VK_RETURN, _) => {
             with(|a| a.ring = true);
             act(hwnd, f)
@@ -1429,7 +1468,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 dress(hwnd);
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
-            WM_GETMINMAXINFO => {
+            WM_GETMINMAXINFO if with(|a| a.welcome.is_none()) == Some(true) => {
                 let s = GetDpiForWindow(hwnd).max(96) as i32;
                 // At large scaling a small screen's work area is below the least size.
                 let work = work_area(hwnd);
@@ -1574,6 +1613,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 0
             }
+            // Held down, the key that answers would go on to close what the window says next.
+            WM_KEYDOWN
+                if lp >> 30 & 1 == 1
+                    && matches!(wp as u16, VK_RETURN | VK_SPACE | VK_ESCAPE)
+                    && with(|a| a.welcome.is_some()) == Some(true) =>
+            {
+                0
+            }
             WM_KEYDOWN => {
                 key(hwnd, wp as u16);
                 0
@@ -1623,6 +1670,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_QUERYENDSESSION => {
                 templates_page::commit(hwnd, false);
                 1
+            }
+            WM_CLOSE if with(|a| a.welcome.is_some()) == Some(true) => {
+                if welcome::may_close(hwnd) {
+                    DefWindowProcW(hwnd, msg, wp, lp)
+                } else {
+                    0
+                }
             }
             WM_CLOSE => {
                 let asked = with(|a| a.dialog == Some("template-close")) == Some(true);
@@ -1691,8 +1745,23 @@ fn show_other() {
     }
 }
 
-/// Opens the window; `check`: on the page that checks the machine.
-pub fn open(check: bool) {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Open {
+    Settings,
+    /// On the page that checks the machine.
+    Check,
+    /// Only the question of a first install.
+    Welcome,
+}
+
+pub fn open(what: Open) {
+    let check = what == Open::Check;
+    // Also when the user is first to open the settings: setup counts on the question being asked.
+    let asks = !check && checks::to_ask();
+    if what == Open::Welcome && !asks {
+        return;
+    }
+
     sys::start_tray();
     unsafe {
         let single = CreateMutexW(null(), 1, wide(&sys::single_name()).as_ptr());
@@ -1734,7 +1803,7 @@ pub fn open(check: bool) {
             0,
             CLASS,
             wide(words::TITLE).as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            if asks { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW } | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             800,
@@ -1751,6 +1820,7 @@ pub fn open(check: bool) {
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 state,
+                welcome: asks.then(welcome::Welcome::new),
                 typing: Default::default(),
                 look: LIGHT,
                 hc: false,
@@ -1807,9 +1877,16 @@ pub fn open(check: bool) {
         let (x, y) = ((work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2);
         SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER);
         dress(hwnd);
-        open_page(hwnd, if check { CHECK_PAGE } else { 0 }, None);
-        ShowWindow(hwnd, SW_SHOW);
-        listen(hwnd);
+        if asks {
+            welcome::fit(hwnd);
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            focus(hwnd, welcome::first_focus(), false);
+        } else {
+            open_page(hwnd, if check { CHECK_PAGE } else { 0 }, None);
+            ShowWindow(hwnd, SW_SHOW);
+            listen(hwnd);
+        }
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) && with(|a| a.popup.is_some()) == Some(true) {
