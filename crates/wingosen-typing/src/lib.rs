@@ -48,7 +48,7 @@ pub use lists::{
     set_dictionary_words_from,
 };
 pub use macros::{
-    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, Macro, Scope, StoredTable, VIETNAMESE_LETTERS, capitalize_macros, english_key_starts, english_macros_on, english_table, english_text, join_table, macros_on, parse_table, paste_text, pasted, set_english_macros, set_macros, split_table, split_multi_sz, stored_table, symbol_key, symbol_key_starts,
+    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, Macro, Scope, StoredTable, VIETNAMESE_LETTERS, capitalize_macros, english_key_starts, english_macros_on, english_macro, english_table, join_table, macros_on, parse_table, paste_text, pasted, set_english_macros, set_macros, split_table, split_multi_sz, stored_table, symbol_key, symbol_key_starts,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};

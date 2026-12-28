@@ -1,7 +1,7 @@
 //! Macros while typing English: the keys go to the field as typed.
 
 use wingosen_typing::{
-    RunKey, SymbolRun, english_key_starts, english_macros_on, english_text, set_english_macros, set_macros, symbol_candidates,
+    RunKey, SymbolRun, english_key_starts, english_macro, english_macros_on, set_english_macros, set_macros,
 };
 
 /// The text of the macro the last of `keys` ends, with what it replaces.
@@ -20,7 +20,7 @@ fn ended(keys: &str) -> Option<(String, String)> {
         out = by_mark.or(run.key(key, true));
     }
     let run = out?;
-    symbol_candidates(&run).find_map(|k| Some((k.to_string(), english_text(k)?)))
+    english_macro(&run).map(|(lead, text)| (run[lead..].to_string(), text))
 }
 
 fn text(keys: &str) -> Option<String> {
@@ -49,7 +49,7 @@ fn a_macro_expands_by_the_keys_typed_in_english() {
     assert_eq!(ended("(tysm "), Some(("tysm".into(), "Thank you so much".into())));
 
     // Inside a word, an address or a path.
-    for keys in ["xtysm ", "tysmx ", "don'", "tysm@", "tysm-", "/tysm ", "a.tysm ", "tysm", "éas "] {
+    for keys in ["xtysm ", "tysmx ", "don'", "tysm@", "tysm-", "/tysm ", "a.tysm ", "@tysm ", "#tysm ", "tysm", "éas "] {
         assert_eq!(text(keys), None, "{keys}");
     }
     assert!(english_key_starts("H2") && !english_key_starts("vn"));

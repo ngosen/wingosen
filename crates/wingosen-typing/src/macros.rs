@@ -409,9 +409,18 @@ pub fn paste_text(key: &str) -> Option<String> {
     look_up(&PASTES, |shared| shared.pastes.clone(), &paste_key(key))
 }
 
-/// The text for the keys typed in English, `pasted` or not.
-pub fn english_text(key: &str) -> Option<String> {
-    look_up(&ENGLISH, |shared| shared.english.as_ref().map(|e| e.macros.clone()), &paste_key(key))
+/// The macro a run typed in English ends with: where its key starts, and its
+/// text, `pasted` or not. Only an opening bracket or quote may stand before
+/// the key: `@tysm` is a name and `#tysm` a tag.
+pub fn english_macro(run: &str) -> Option<(usize, String)> {
+    crate::symbol_candidates(run).find_map(|key| {
+        let lead = run.len() - key.len();
+        if !run[..lead].chars().all(|c| "([{\"'".contains(c)) {
+            return None;
+        }
+        let text = look_up(&ENGLISH, |shared| shared.english.as_ref().map(|e| e.macros.clone()), &paste_key(key))?;
+        Some((lead, text))
+    })
 }
 
 fn look_up(

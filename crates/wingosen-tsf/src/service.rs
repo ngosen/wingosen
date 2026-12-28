@@ -1719,6 +1719,12 @@ impl TextService_Impl {
         if !on {
             return None;
         }
+        // Looked up before the field is read: most words are no macro.
+        let found = if english { Some(wingosen_typing::english_macro(&run)?) } else { None };
+        if english {
+            // As `plan_key` does before a key typed in Vietnamese.
+            self.compose_in_chromium(ctx);
+        }
         {
             let inner = self.inner.borrow();
             if inner.console && !self.console_on() {
@@ -1757,15 +1763,10 @@ impl TextService_Impl {
         if self.url_field(ctx) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
-        let (lead, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| {
-                let text = if english {
-                    wingosen_typing::english_text(k)
-                } else {
-                    wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k))
-                };
-                text.map(|t| (run.len() - k.len(), t))
-            })?;
+        let (lead, text) = found.or_else(|| {
+            wingosen_typing::symbol_candidates(&run)
+                .find_map(|k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)).map(|t| (run.len() - k.len(), t)))
+        })?;
         // A longer key may still be coming (`h2o.vn`). Not with a bracket
         // stepped over, which the run does not take.
         if let RunKey::Typed(c) = key
