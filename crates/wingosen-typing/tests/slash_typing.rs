@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use wingosen_typing::{SlashRun, TypingSettings, Word, set_raw_after_slash, set_settings, trailing_word};
+use wingosen_typing::{SlashRun, TypingSettings, Word, retyped, set_raw_after_slash, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -55,5 +55,18 @@ fn a_word_that_starts_with_a_slash_is_typed_as_it_is() {
     }
     set_raw_after_slash(false);
     assert_eq!(typed("/dd "), "/đ ");
+    set_raw_after_slash(true);
+}
+
+#[test]
+fn cuu_chu_leaves_a_slash_word_as_typed() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings::default());
+    set_raw_after_slash(true);
+    assert_eq!(retyped("ddi ddaau"), Some("đi đâu".into()));
+    // The command is not Vietnamese: nothing to retype.
+    assert_eq!(retyped("/ddi ddaau"), None);
+    set_raw_after_slash(false);
+    assert_eq!(retyped("/ddi ddaau"), Some("/đi đâu".into()));
     set_raw_after_slash(true);
 }

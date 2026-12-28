@@ -26,6 +26,10 @@
 !define EXIT_FAILED 1
 !define EXIT_REFUSED 2
 !define EXIT_RESTART 3010
+; $AskLine in common.ps1.
+!define ASK_LINE "Choose how to switch between English and Vietnamese in the window that opens."
+; 1 when the tray program asks a first user how to switch.
+Var Asks
 
 ; How long the script may say nothing before the window says so, and before
 ; the wait is given up. The script is not stopped: it may be replacing files.
@@ -43,6 +47,7 @@ Var Seen
 Var Last
 Var Idle
 Var Told
+Var Free
 
 ; Adds the line on the stack to the log.
 Function Note
@@ -160,6 +165,9 @@ Function ReadLog
       ${Continue}
     ${EndIf}
     ; Lines with "#" are facts for the log only.
+    ${If} $R2 == "${ASK_LINE}"
+      StrCpy $Asks 1
+    ${EndIf}
     StrCpy $R3 $R2 1
     ${If} $R3 != "#"
     ${AndIf} $R2 != ""
@@ -175,6 +183,7 @@ Function WaitScript
   StrCpy $Code ""
   StrCpy $Idle 0
   StrCpy $Told 0
+  StrCpy $Free 0
   ${Do}
     Sleep 200
     IntOp $Idle $Idle + 200
@@ -189,6 +198,8 @@ Function WaitScript
           ${Break}
         ${EndIf}
       ${Loop}
+      ; cmd.exe may still have "ended" open, and the folder could not be removed.
+      Sleep 300
       ${Break}
     ${EndIf}
     ${If} ${FileExists} "$Stage\ended"
@@ -197,6 +208,25 @@ Function WaitScript
       ${If} $Code == ""
         StrCpy $Code "ended"
       ${EndIf}
+      ${Break}
+    ${EndIf}
+    ; cmd.exe holds console.txt open for writing while PowerShell runs. Free for
+    ; two seconds, or not there for ten, with no "ended" file: the window was closed.
+    ${IfNot} ${FileExists} "$Stage\console.txt"
+      IntOp $Free $Free + 1
+    ${Else}
+      ClearErrors
+      FileOpen $R1 "$Stage\console.txt" a
+      ${If} ${Errors}
+        StrCpy $Free 0
+      ${Else}
+        FileClose $R1
+        IntOp $Free $Free + 5
+      ${EndIf}
+    ${EndIf}
+    ${If} $Free >= 50
+      !insertmacro Note "the PowerShell window was closed"
+      StrCpy $Code "ended"
       ${Break}
     ${EndIf}
     ${If} $Idle >= ${QUIET_TOLD}
@@ -250,11 +280,14 @@ FunctionEnd
 ; Runs SCRIPT from $Stage and leaves its exit code in $0, its lines in the
 ; details view and the log. Started through cmd.exe, which keeps what
 ; PowerShell itself prints and leaves a file when PowerShell has ended: a
-; script that ends without its last line is then not waited for. Hidden from
-; its start, so there is no console to close. The profiler variables would
-; make PowerShell load a DLL named in the user's environment.
-!macro RunScript SCRIPT
+; script that ends without its last line is then not waited for. Its
+; window is shown, as antivirus programs distrust a hidden PowerShell, and says
+; what it is; WaitScript notices when it is closed. Hidden with /S, which
+; promises no window. The profiler variables
+; would make PowerShell load a DLL named in the user's environment.
+!macro RunScript SCRIPT OPTIONS
   Delete "$Stage\ended"
+  Delete "$Stage\console.txt"
   !insertmacro Note "starting ${SCRIPT}"
   StrCpy $Seen 0
   ClearErrors
@@ -266,7 +299,13 @@ FunctionEnd
   StrCpy $Last "starting Windows PowerShell"
   ClearErrors
   SetDetailsPrint none
-  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_HIDE
+  StrCpy $R4 '/d /c "title Ngó Sen&"$SYSDIR\mode.com" con cols=68 lines=4&echo Ngó Sen đang chạy. Cửa sổ này tự đóng khi xong, xin đừng tắt.&set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""'
+  ClearErrors
+  ${If} ${Silent}
+    ExecShell "open" "$SYSDIR\cmd.exe" $R4 SW_HIDE
+  ${Else}
+    ExecShell "open" "$SYSDIR\cmd.exe" $R4 SW_SHOWNORMAL
+  ${EndIf}
   SetDetailsPrint both
   ${If} ${Errors}
     StrCpy $Code "ended"

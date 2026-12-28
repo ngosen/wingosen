@@ -157,16 +157,21 @@ fn tray_icon_values_mean_what_the_window_says() {
 fn the_taskbar_shows_one_v() {
     use wingosen_typing::mode_button_wanted as button;
     // Windows 11: the icon on the taskbar, or the button in its place.
-    assert!(!button(false, false, true, true));
-    assert!(button(false, false, false, true), "the icon is still behind the arrow");
-    assert!(button(false, false, true, false), "the program does not start with Windows");
-    // Windows 10: the icon, wherever it is.
-    assert!(!button(true, false, false, true));
-    assert!(button(true, false, false, false), "the program is not running");
+    for english in [false, true] {
+        assert!(!button(false, english, false, true, true));
+        assert!(button(false, english, false, false, true), "the icon is still behind the arrow");
+        assert!(button(false, english, false, true, false), "the program does not start with Windows");
+    }
+    // Windows 10 under Vietnamese: the icon, wherever it is.
+    assert!(!button(true, false, false, false, true));
+    assert!(button(true, false, false, false, false), "the program is not running");
+    // Under English, Windows would put a V there that never turns to E.
+    assert!(button(true, true, false, false, true));
+    assert!(button(true, true, false, false, false));
     // Hidden: VIE alone.
     for windows_10 in [false, true] {
-        assert!(!button(windows_10, true, true, true));
-        assert!(!button(windows_10, true, false, false));
+        assert!(!button(windows_10, false, true, true, true));
+        assert!(!button(windows_10, false, true, false, false));
     }
 }
 

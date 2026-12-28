@@ -134,18 +134,23 @@ Linux; `ui/` places, draws and answers for it.
   same words, and Huỷ. Afterwards a note says it is done, without Undo.
 - Gõ tắt của bạn, from "Soạn mẫu nhiều dòng…" on Gõ nhanh: the same table with room for texts of several lines. The list
   is on the left (abbreviation, number of lines, first line) and the open entry on the right; below each other in a narrow
-  window. It opens on a new entry, or on the one asked for. Choosing a row, also with the arrow keys, opens it; choosing it
+  window. "Dùng khi" beside the abbreviation is saved as soon as it is picked. It opens on a new entry, or on the one asked for. Choosing a row, also with the arrow keys, opens it; choosing it
   again goes to its text. There is no Save button: the abbreviation and the text are saved when their field is left, and
   each opening of an entry has one Undo, back to how it was opened. What cannot be saved (an abbreviation in use, over
   2.000 characters, a part still empty) says why under the text and stays: another entry cannot be opened before it is put
   right or dropped with "Bỏ thay đổi", and closing the window asks first. Several lines pasted into the one-line field of
   Gõ nhanh are carried here with the abbreviation typed there. A table that cannot be read is never written over.
-- Gõ tắt, on Gõ nhanh: the switch, a card to add or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint
-  that says why a key is refused, then the table with search, import and export. Abbreviations and texts show at the
+- Gõ tắt, on Gõ nhanh: the switch, "Dùng cả khi gõ tiếng Anh" (MacrosInEnglish, the Linux EnableMacroInOffMode; off for
+  earlier users, on for new ones), a card to add or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu, and under them
+  the box "Dùng khi") with a hint that says why a key is refused, then the table with search, import and export. Abbreviations and texts show at the
   typed size. Each add, edit, delete or import saves the whole table at once, with Undo. A text of several lines shows as its first line and
   "(6 dòng)"; its pencil, two clicks on its row, or its abbreviation typed in the card (the button is then "Sửa mẫu…") opens
   it on the page below, so that one line never takes the place of several. The table scrolls by itself, so
-  a long one leaves the settings below within reach. Then the chat abbreviations: a card with a switch ("Bung chữ
+  a long one leaves the settings below within reach. "Dùng khi" is the Linux scope: Cả hai, Gõ tiếng Việt, Gõ tiếng Anh. Only
+  a macro limited to one of them says so, under its text and in the name screen readers get. The switch is for those of
+  Cả hai: one for Gõ tiếng Anh always expands in English. With "Theo Windows" Ngó Sen gets no key while English is typed,
+  so the switch is off limits there, its line says which choice changes that, and so does the hint of a macro for Gõ tiếng
+  Anh. Then the chat abbreviations: a card with a switch ("Bung chữ
   viết tắt khi chat", off by default, two examples at the typed size), one line
   naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list
   (kept ones first, "Bung lại" on each, "Để nguyên" on the others; the button keeps one width so the

@@ -11,6 +11,7 @@ name = "ngosen-tray"
 path = "src/main.rs"
 
 [dependencies]
+ngosen-update = { path = "../ngosen-update" }
 wingosen-typing = { path = "../wingosen-typing" }
 
 [target.'cfg(windows)'.dependencies]

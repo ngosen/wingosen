@@ -21,7 +21,7 @@ rm -rf "$out/settings"
 mkdir "$out/settings"
 cp "$root/dist/ngosen-settings.exe" "$out/settings/NgoSen.Settings.exe"
 # Installed and removed with the settings window, beside it.
-cp "$root/dist/ngosen-tray.exe" "$out/settings/"
+cp "$root/dist/ngosen-tray.exe" "$root/dist/ngosen-update.exe" "$out/settings/"
 # Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
 # The sayings list left the core; a reused package folder must not ship an old copy.
 rm -f "$out/diacritics.sayings" "$out/diacritics.sayings.license"

@@ -72,6 +72,7 @@ fn children(a: &App, n: Node) -> Vec<Node> {
         |v: &[Node]| v.iter().copied().filter(|n| !matches!(n, Node::Item(Act { kind: Kind::Edit, .. }))).collect();
     match n {
         Node::Root if a.dialog.is_some() => vec![Node::Dialog],
+        Node::Root if a.welcome.is_some() => vec![Node::Body],
         Node::Root => vec![Node::Nav, Node::Body],
         Node::Nav => (0..PAGES.len() as u32).map(|row| Node::Item(Act { kind: Kind::Page, id: "page", row })).collect(),
         Node::Body => seen(&a.flow),
@@ -105,13 +106,17 @@ fn name(a: &App, n: Node) -> String {
     match n {
         Node::Root => TITLE.into(),
         Node::Nav => "Các trang".into(),
-        Node::Body => a.sub.map_or(PAGES[a.page], sub_title).into(),
+        Node::Body => match &a.welcome {
+            Some(w) => w.title().into(),
+            None => a.sub.map_or(PAGES[a.page], sub_title).into(),
+        },
         Node::Dialog => a.dialog.map_or("", |d| question(d, 0).title).into(),
         Node::Text(i) => a.texts.get(i as usize).map(|t| t.1.clone()).unwrap_or_default(),
         Node::List(id) => list_name(id).into(),
         Node::Row(id, r) => {
             let (k, v) = row_name(a, id, r);
-            if v.is_empty() { k } else { format!("{k}, {v}") }
+            let note = a.state.shown(id).get(r as usize).map_or("", |&i| a.entry_note(id, i));
+            [k.as_str(), &v, note].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
         }
         Node::Item(x) if x.kind == Kind::Option => {
             a.state.choices(x.id).into_iter().nth(x.row as usize).unwrap_or_default()
@@ -196,6 +201,7 @@ fn control(n: Node) -> UIA_CONTROLTYPE_ID {
             Kind::Choice => UIA_ComboBoxControlTypeId,
             Kind::Option => UIA_ListItemControlTypeId,
             Kind::Check => UIA_CheckBoxControlTypeId,
+            Kind::Radio => UIA_RadioButtonControlTypeId,
             Kind::Edit => UIA_EditControlTypeId,
             _ => UIA_ButtonControlTypeId,
         },
@@ -226,12 +232,15 @@ fn property(n: Node, id: UIA_PROPERTY_ID) -> VARIANT {
         UIA_IsDialogPropertyId => VARIANT::from(n == Node::Dialog),
         UIA_PositionInSetPropertyId => match n {
             Node::Row(_, r) => VARIANT::from(r as i32 + 1),
-            Node::Item(x) if matches!(x.kind, Kind::Page | Kind::Option) => VARIANT::from(x.row as i32 + 1),
+            Node::Item(x) if matches!(x.kind, Kind::Page | Kind::Option | Kind::Radio) => {
+                VARIANT::from(x.row as i32 + 1)
+            }
             _ => VARIANT::default(),
         },
         UIA_SizeOfSetPropertyId => match n {
             Node::Row(l, _) => VARIANT::from(rows(a, l) as i32),
             Node::Item(x) if x.kind == Kind::Page => VARIANT::from(PAGES.len() as i32),
+            Node::Item(x) if x.kind == Kind::Radio => VARIANT::from(2),
             Node::Item(x) if x.kind == Kind::Option => VARIANT::from(a.state.choices(x.id).len() as i32),
             _ => VARIANT::default(),
         },
@@ -414,7 +423,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
             UIA_TogglePatternId => matches!(kind, Some(Kind::Toggle | Kind::Check)),
             UIA_InvokePatternId => kind == Some(Kind::Push),
             UIA_ExpandCollapsePatternId => matches!(kind, Some(Kind::Choice | Kind::Group)),
-            UIA_SelectionItemPatternId => matches!(kind, Some(Kind::Page | Kind::Option)),
+            UIA_SelectionItemPatternId => matches!(kind, Some(Kind::Page | Kind::Option | Kind::Radio)),
             UIA_ValuePatternId => kind == Some(Kind::Choice),
             UIA_ScrollPatternId => self.n == Node::Body,
             UIA_ScrollItemPatternId => matches!(self.n, Node::Item(_) | Node::Row(..)),
@@ -530,7 +539,11 @@ impl ISelectionItemProvider_Impl for El_Impl {
     fn IsSelected(&self) -> Result<BOOL> {
         let i = self.item()?;
         Ok(BOOL::from(
-            with(|a| if i.kind == Kind::Page { a.page } else { a.state.picked(i.id) }) == Some(i.row as usize),
+            with(|a| match (i.kind, &a.welcome) {
+                (Kind::Radio, Some(w)) => w.picked() as usize,
+                (Kind::Page, _) => a.page,
+                _ => a.state.picked(i.id),
+            }) == Some(i.row as usize),
         ))
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
@@ -651,6 +664,12 @@ pub fn opened(h: HWND, of: Act, at: Act) {
         )
     };
     focused(h, Node::Item(at));
+}
+/// One of the first install's choices was picked.
+pub fn selected(h: HWND, a: Act) {
+    if heard() {
+        let _ = unsafe { UiaRaiseAutomationEvent(&simple(h, Node::Item(a)), UIA_SelectionItem_ElementSelectedEventId) };
+    }
 }
 pub fn picked(h: HWND, of: Act) {
     if !heard() {

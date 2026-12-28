@@ -123,10 +123,10 @@ def reset(**values):
                    for n, v in values.items())
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','FixMisspellings','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
-         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeLineStart','CapitalizeStartOfText','Macros',"
+         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeLineStart','CapitalizeStartOfText','Macros','MacrosInEnglish',"
          "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
          "'ConvertFrom','ConvertTo','ConvertCase','ConvertStripDiacritics','ConvertHotkey','UpdateCheck','Log'){"
-         "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
+         "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table,Templates,English,VietnameseOnly -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
 
 
 # The keys' own rules, which a .reg file does not hold.
@@ -266,7 +266,8 @@ def quick():
                                         "Press 'Bung lại “ko”'; \"$a $([IO.File]::ReadAllText($F) -match '(?m)^ko\\t')\""), 'True False')
         shot('go-nhanh-chat')
         for label, name in (('Âm cuối một phím', 'ShortFinals'), ('Phụ âm đầu một phím', 'ShortOnsets'), ('Hai dấu cách ra dấu chấm', 'DoubleSpaceToPeriod'),
-                            ('Dùng gõ tắt', 'Macros'), ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
+                            ('Dùng gõ tắt', 'Macros'), ('Dùng cả khi gõ tiếng Anh', 'MacrosInEnglish'),
+                            ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
             check(f'switch {name}', u(SET + f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; Press 'Hoàn tác'; \"$($b -ne $a) $((Val {name}) -eq $a)\""), 'True True')
         many = ''.join(f"m{chr(97 + i // 26)}{chr(97 + i % 26)}:chữ thay số {i}\r\n" for i in range(500)) + 'vn:Viet Nam\r\nbad line\r\n'
         vm.gput(DIR + r'\many.txt', many.encode())
@@ -278,6 +279,33 @@ def quick():
         print('    memory with 500 rows, MB:', u('$p.Refresh(); [math]::Round($p.PrivateMemorySize64/1MB,1)'))
     finally:
         vm.u(CHAT + ("Remove-Item $F -ea 0" if kept == 'none' else f"[IO.File]::WriteAllBytes($F,[Convert]::FromBase64String('{kept}'))"))
+
+
+def scopes():
+    """When each macro expands, on both pages. Needs a way to switch where Ngó Sen gets the English keys."""
+    reset()
+    start()
+    only = SET + ("function Only($t){ (Pat 'Dùng khi' $E).Expand(); Start-Sleep -m 300; (Pat $t $S).Select(); Start-Sleep -m 300 } "
+                  "function Now { (Pat 'Dùng khi' $V).Current.Value } $M=\"$K\\Macros\"; "
+                  "function Held { $x=Get-ItemProperty $M; ((@($x.Table)+@($x.English)+@($x.Templates)+@('/')+@($x.VietnameseOnly) | ? { $_ }) "
+                  "-replace \"`t\",'=' -replace \"`r?`n\",'~') -join '|' } "
+                  "function Rows { (Kind $C::ListItem | % { $_.Current.Name }) -join ' | ' } ")
+    u("Go 'Gõ nhanh'")
+    check('each scope is kept', u(only + "foreach($x in @('vn','Việt Nam','Cả hai'),@('omw','On my way','Gõ tiếng Anh'),@('vs','với','Gõ tiếng Việt')){ "
+                                  "Put 'Chữ tắt' $x[0]; Put 'Thay bằng' $x[1]; Only $x[2]; Press 'Thêm' }; \"$(Held) $(Now)\""),
+          'vn=Việt Nam|vs=với|1=omw=On my way|/|vs Cả hai')
+    check('the list tells the limited ones', u(only + 'Rows'), 'vn, Việt Nam | omw, On my way, Gõ tiếng Anh | vs, với, Gõ tiếng Việt')
+    shot('pham-vi')
+    check('a line opens with its scope', u(only + "Press 'Sửa gõ tắt omw'; $a=Now; Only 'Cả hai'; Press 'Lưu'; $b=Held; Press 'Hoàn tác'; \"$a / $b / $(Held)\""),
+          'Gõ tiếng Anh / vn=Việt Nam|omw=On my way|vs=với|/|vs / vn=Việt Nam|vs=với|1=omw=On my way|/|vs')
+    u(only + "Press 'Sửa gõ tắt omw'")
+    shot('pham-vi-sua')
+    u(only + "Press 'Huỷ'; (Pat 'Dùng khi' $E).Expand(); Start-Sleep -m 300")
+    shot('pham-vi-chon')
+    u("(Pat 'Dùng khi' $E).Collapse(); (Pat 'Soạn mẫu nhiều dòng…' $I).Invoke(); Start-Sleep -m 400")
+    check('the other page saves it at once', u(only + "Press 'Mở gõ tắt vs'; $a=Now; Only 'Gõ tiếng Anh'; \"$a / $(Held)\""),
+          'Gõ tiếng Việt / vn=Việt Nam|1=omw=On my way|2=vs=với|/')
+    shot('pham-vi-mau')
 
 
 def pick(path):
@@ -646,7 +674,7 @@ def look():
         vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {was}; {tell}")
 
 
-PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'apps': apps, 'convert': convert, 'backup': backup, 'machine': machine, 'about': about,
+PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'scopes': scopes, 'apps': apps, 'convert': convert, 'backup': backup, 'machine': machine, 'about': about,
          'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
 
 

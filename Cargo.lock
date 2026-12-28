@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ngosen-settings"
-version = "1.8.4"
+version = "1.9.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -46,11 +46,20 @@ dependencies = [
 
 [[package]]
 name = "ngosen-tray"
-version = "1.8.4"
+version = "1.9.0"
 dependencies = [
+ "ngosen-update",
  "windows",
  "windows-core",
  "wingosen-typing",
+]
+
+[[package]]
+name = "ngosen-update"
+version = "1.9.0"
+dependencies = [
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -164,7 +173,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vmtest-probe"
-version = "1.8.4"
+version = "1.9.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -311,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "wingosen-tsf"
-version = "1.8.4"
+version = "1.9.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -320,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "wingosen-typing"
-version = "1.8.4"
+version = "1.9.0"
 dependencies = [
  "ngosen-bamboo",
 ]

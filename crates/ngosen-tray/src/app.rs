@@ -43,9 +43,9 @@ use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Icons, Look};
 use crate::state::{self, Clicks, ListNews, Lock, PutBack, Selected, Threads};
-use crate::update::{self, Version};
+use ngosen_update::{self as update, MSG_UPDATE, Version};
 use crate::rivals::Why;
-use crate::{fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
+use crate::{keywatch, methods, mode, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -92,9 +92,6 @@ const MSG_ICON: u32 = WM_APP + 1;
 const MSG_SETTINGS: u32 = WM_APP + 2;
 /// The id of the user's own switch key among this window's hot keys.
 const HOTKEY_SWITCH: i32 = 1;
-/// From the `--check-update` copy: wParam major << 16 | minor, lParam
-/// patch + 1; both 0 when the check failed.
-const MSG_UPDATE: u32 = WM_APP + 3;
 /// From the language watch: Windows' keyboard list changed.
 const MSG_LANGUAGES: u32 = WM_APP + 4;
 /// From the switch key watch: Windows' own keys changed.
@@ -168,6 +165,9 @@ const EXITED: PCWSTR = w!("TrayExited");
 /// The argument in the Run entry, which only a sign-in passes. Must match
 /// installer/common.ps1 and ngosen-settings/src/startup.rs.
 const SIGN_IN: &str = "--sign-in";
+/// 1 from a first install until the user has said how to switch; the settings window asks and clears
+/// it (ngosen-settings/src/checks.rs).
+const ASKED: PCWSTR = w!("AskSwitching");
 /// 1 when Ngo Sen was on as the last session ended, until the next start.
 const LEFT_ON: PCWSTR = w!("TrayLeftOn");
 /// After an "off" report: a thread that ended by then was closing, not
@@ -328,7 +328,7 @@ struct App {
     balloon: Balloon,
     /// When the update check may next be looked at.
     update_next: Instant,
-    /// When the `--check-update` copy was started, until it answers.
+    /// When the update program was started, until it answers.
     checking: Option<Instant>,
     /// A notice held back while a warning about another input method shows.
     notice_waiting: Option<Version>,
@@ -360,25 +360,6 @@ pub fn main() {
             let _ = ImmDisableIME(u32::MAX);
         }
         save_log();
-        return;
-    }
-    if std::env::args().nth(1).as_deref() == Some("--check-update") {
-        // Started by the running copy: asks GitHub, tells it, and exits.
-        // Turned off since it was started: nothing is sent.
-        if !update_check_on() {
-            return;
-        }
-        let found = fetch::latest();
-        sys::log(&format!("tray: update check answered {found:?}"));
-        if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }
-            && !hwnd.0.is_null()
-        {
-            let (w, l) = match found {
-                Ok(v) => (((v.0 as usize) << 16) | v.1 as usize, v.2 as isize + 1),
-                Err(_) => (0, 0),
-            };
-            let _ = unsafe { PostMessageW(Some(hwnd), MSG_UPDATE, WPARAM(w), LPARAM(l)) };
-        }
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--quit") {
@@ -533,6 +514,9 @@ pub fn main() {
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
+    if sys::dword(ASKED) == Some(1) {
+        run_settings(&["--welcome"]);
+    }
     sys::trim_memory();
 
     let mut msg = MSG::default();
@@ -867,10 +851,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         MSG_UPDATE => {
-            let found = (lparam.0 != 0).then(|| {
-                Version((wparam.0 >> 16) as u16, (wparam.0 & 0xFFFF) as u16, (lparam.0 - 1) as u16)
-            });
-            with(|app| app.update_answered(found));
+            with(|app| app.update_answered(update::from_message(wparam.0, lparam.0)));
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
@@ -1810,18 +1791,17 @@ impl App {
             return;
         }
         let Ok(exe) = std::env::current_exe() else { return };
-        match std::process::Command::new(exe).arg("--check-update").spawn() {
+        match std::process::Command::new(exe.with_file_name(update::PROGRAM)).spawn() {
             Ok(_) => self.checking = Some(now),
             Err(e) => sys::log(&format!("tray: update check did not start: {e}")),
         }
     }
 
-    /// The `--check-update` copy's answer; None when it failed, tried again
-    /// in an hour.
-    fn update_answered(&mut self, found: Option<Version>) {
+    /// The update program's answer; a failure is tried again in an hour.
+    fn update_answered(&mut self, found: Result<Version, u32>) {
         self.checking = None;
         sys::log(&format!("tray: latest release {found:?}, running {}", running()));
-        let Some(latest) = found else { return };
+        let Ok(latest) = found else { return };
         sys::set_dword(UPDATE_LAST_CHECK, sys::unix_now());
         sys::set_string(UPDATE_LATEST, &latest.to_string());
         let announced = sys::string(UPDATE_ANNOUNCED).as_deref().and_then(Version::parse);

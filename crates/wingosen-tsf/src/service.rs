@@ -51,6 +51,9 @@ use crate::repost;
 use crate::sta::Sta;
 use wingosen_typing::own_mode::{self, TapGoes};
 
+mod retype;
+use retype::Rescue;
+
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
@@ -438,6 +441,8 @@ struct Inner {
     /// at the last key, and the replacement planned for this Space.
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
+    /// Cứu chữ, see `retype`.
+    rescue: Rescue,
     /// When the last key went to `symbols`.
     symbol_at: u64,
     symbol_edit: Option<SymbolEdit>,
@@ -669,6 +674,7 @@ impl TextService {
                 quick_presses: None,
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
+                rescue: Rescue::default(),
                 symbol_at: 0,
                 symbol_edit: None,
                 paste_edit: None,
@@ -1643,10 +1649,14 @@ impl TextService_Impl {
     /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
     /// followed whatever plans them. Only where the field can be read and
     /// written outside a composition: in place, and in plain Edit controls.
+    /// While typing English the same for the macros for it, also of letters
+    /// alone, which no engine expands then.
     fn plan_symbol(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
         if is_toggle_or_shift(vk) {
             return None;
         }
+        let english = self.inner.borrow().english;
+        let on = if english { wingosen_typing::english_macros_on() } else { wingosen_typing::symbol_keys_on() };
         let mut key = self.run_key(vk);
         // It still ends a key before it (`(h2o)`).
         let mut stepped = None;
@@ -1655,7 +1665,7 @@ impl TextService_Impl {
         // would delete the editor's character.
         if let RunKey::Typed(c) = key
             && wingosen_typing::may_step_over(c)
-            && wingosen_typing::symbol_keys_on()
+            && on
         {
             match self.closer_after_caret(ctx, c) {
                 Some(false) => {}
@@ -1687,14 +1697,14 @@ impl TextService_Impl {
         };
         let composes = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // Read before the key goes to the field.
-        let starts = unknown && wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx);
+        let starts = unknown && on && !english && self.caret_at_word_start(ctx);
         let run = {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             let ended = match punctuation {
                 // Not a mark the input method takes into the word (VIQR), nor
                 // a bracket it may take there: the word kept can be a key late.
-                Some(c) if !wingosen_typing::composes_inside_words_only(c) && !inner.word.composes_with(c) => {
+                Some(c) if english || !wingosen_typing::composes_inside_words_only(c) && !inner.word.composes_with(c) => {
                     inner.symbols.ended_by(c)
                 }
                 _ => None,
@@ -1712,8 +1722,14 @@ impl TextService_Impl {
             RunKey::Space => Some(' '),
             _ => None,
         };
-        if !wingosen_typing::symbol_keys_on() {
+        if !on {
             return None;
+        }
+        // Looked up before the field is read: most words are no macro.
+        let found = if english { Some(wingosen_typing::english_macro(&run)?) } else { None };
+        if english {
+            // As `plan_key` does before a key typed in Vietnamese.
+            self.compose_in_chromium(ctx);
         }
         {
             let inner = self.inner.borrow();
@@ -1728,10 +1744,14 @@ impl TextService_Impl {
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
         }
-        if read_only(ctx) || self.private_here(ctx) || imm::writes_abbreviation() {
+        // In English the word followed does not tell when to read the field
+        // again, and a field that does not answer gets no text.
+        let private = if english { self.private_field(ctx) != Some(false) } else { self.private_here(ctx) };
+        if read_only(ctx) || private || imm::writes_abbreviation() {
             return None;
         }
-        let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
+        // In English no letter tried the field before: Word is known by name.
+        let composed = !is_imm_emulated(ctx) && (self.uses_composition(ctx) || (english && self.rewrites_committed(ctx)));
         // In place, a composition is not open; a composition route ends the
         // one holding the run's last letters (`h` of `g.h`). Word may copy
         // while its text is rewritten, and only the composition route keeps
@@ -1749,15 +1769,26 @@ impl TextService_Impl {
         if self.url_field(ctx) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
-        let found = wingosen_typing::symbol_match(&run, |k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)))?;
+        let next = if let RunKey::Typed(c) = key { Some(c) } else { None };
+        let (lead, text, mut forms, goes_on) = match found {
+            Some((lead, text)) => {
+                let goes_on = next.is_some_and(|c| {
+                    wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::english_key_starts(&format!("{k}{c}")))
+                });
+                // English shows the keys as typed.
+                (lead, text, vec![run.clone()], goes_on)
+            }
+            None => {
+                let found = wingosen_typing::symbol_match(&run, |k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)))?;
+                let goes_on = next.is_some_and(|c| found.may_go_on(c));
+                (found.lead, found.text, found.forms, goes_on)
+            }
+        };
         // A longer key may still be coming (`h2o.vn`). Not with a bracket
         // stepped over, which the run does not take.
-        if let RunKey::Typed(c) = key
-            && found.may_go_on(c)
-        {
+        if goes_on {
             return None;
         }
-        let wingosen_typing::SymbolMatch { lead, text, mut forms, .. } = found;
         let as_keys = self.inner.borrow().as_keys && !composed;
         // Enter goes to the app at once there, as after a word.
         if as_keys && end.is_none() && !wingosen_typing::pasted(&text) {
@@ -1768,7 +1799,7 @@ impl TextService_Impl {
         // Begun inside a word, only the plain keys tell the run from it.
         let starts_word = self.inner.borrow().symbols.starts_word();
         forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
-        if composed {
+        if composed || english {
             forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
         }
         let as_typed = forms.contains(&run);
@@ -1779,12 +1810,7 @@ impl TextService_Impl {
             }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
-            // A Unicode control that scrolls: a code page may not hold the
-            // text, and one that cannot grow may refuse it.
-            if !feed.is_edit_control()
-                || feed.has_selection()
-                || !imm::edit_takes_back(hwnd)
-            {
+            if !self.window_takes_symbol(hwnd, &feed, end) {
                 return None;
             }
             let before = feed.before();
@@ -1817,7 +1843,7 @@ impl TextService_Impl {
                 Ok(())
             });
             let shown = found.take().or_else(|| {
-                unseen = as_typed && composed && !self.rewrites_committed(ctx) && self.symbol_shown_nowhere(ctx, &run);
+                unseen = as_typed && (composed || english) && !self.rewrites_committed(ctx) && self.symbol_shown_nowhere(ctx, &run);
                 unseen.then(|| run.clone())
             });
             let Some(shown) = shown else {
@@ -2183,6 +2209,8 @@ impl TextService_Impl {
         }
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
+        let refused = Rc::new(Cell::new(false));
+        let refused2 = refused.clone();
         let ctx2 = ctx.clone();
         let units = edit.key.encode_utf16().count();
         let to = edit.written();
@@ -2200,6 +2228,7 @@ impl TextService_Impl {
             let back = edit::selection(&ctx2, ec).ok().flatten().and_then(|sel| edit::text_before(&sel, ec, read).ok());
             if back.as_ref().is_some_and(|b| !b.ends_with(to.as_str()) && b.ends_with(run.as_str())) {
                 config::log("symbol macro: edit left the text as it was");
+                refused2.set(true);
                 return Ok(());
             }
             done2.set(true);
@@ -2207,6 +2236,13 @@ impl TextService_Impl {
         });
         if done.get() {
             self.symbol_written(end);
+        } else if refused.get() && self.inner.borrow().english {
+            // Vietnamese letters would have told before (`type_in_place`):
+            // composed over instead.
+            self.refuse_in_place(ctx);
+            if self.uses_composition(ctx) {
+                self.inner.borrow_mut().symbol_edit = Some(edit);
+            }
         }
         done.get()
     }
@@ -2232,6 +2268,83 @@ impl TextService_Impl {
         }
         inner.own_sent = Some(std::time::Instant::now());
         true
+    }
+
+    /// Pastes the macro a key ends, or readies what writing it needs: the
+    /// plan left to carry out, or whether the key is eaten already.
+    fn settle_symbol(
+        &self,
+        ctx: &ITfContext,
+        plan: Plan,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> std::result::Result<(Plan, Option<crate::convert_key::Kept>), bool> {
+        let plan = if plan == Plan::Paste {
+            match self.paste_macro(ctx, wparam.0, lparam) {
+                None => return Err(true),
+                // Claimed and handed back, an IMM32 app drops the key.
+                Some(Plan::Pass) if is_imm_emulated(ctx) => {
+                    return Err(imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)));
+                }
+                Some(instead) => instead,
+            }
+        } else {
+            plan
+        };
+        if plan != Plan::ComposedSymbol || !self.rewrites_committed(ctx) {
+            return Ok((plan, None));
+        }
+        crate::convert_key::settle_kept();
+        match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+            Some(Ok(kept)) => Ok((plan, Some(kept))),
+            // The key then ends the word as it would with no macro.
+            _ => {
+                config::log("symbol macro: clipboard cannot be kept, key as usual");
+                self.inner.borrow_mut().symbol_edit = None;
+                Ok((self.plan_without_symbol(ctx, wparam.0), None))
+            }
+        }
+    }
+
+    /// Writes the planned text of a macro key; false leaves the key to the app.
+    fn write_symbol(
+        &self,
+        ctx: &ITfContext,
+        plan: Plan,
+        kept: Option<crate::convert_key::Kept>,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> bool {
+        match plan {
+            Plan::Symbol | Plan::ComposedSymbol => {
+                // The window the key was typed in: the edit may move focus.
+                let target = imm::focus();
+                let goes_on = self.symbol_key_goes_on();
+                let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx, kept) };
+                // The field showed only now that it takes no edit in place.
+                let done = done || (plan == Plan::Symbol && self.inner.borrow().symbol_edit.is_some() && self.symbol_compose(ctx, None));
+                if goes_on {
+                    is_imm_emulated(ctx)
+                        && self.replaced_key(ctx, wparam.0).is_none()
+                        && target.is_some_and(|h| repost::key(h, wparam, lparam))
+                } else {
+                    done
+                }
+            }
+            Plan::WindowSymbol(hwnd) => {
+                // Not written: the key goes on, sent again, as an IMM32
+                // app drops a key claimed and handed back, unless it is
+                // one typed in its place below. Enter goes on either way.
+                // Only to the window that claimed it, taken before the
+                // edit, which may move focus.
+                let target = imm::focus().filter(|h| h.0 as usize == hwnd);
+                let goes_on = self.symbol_key_goes_on();
+                let done = self.window_symbol(hwnd);
+                (done && !goes_on)
+                    || (is_imm_emulated(ctx) && self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam)))
+            }
+            _ => false,
+        }
     }
 
     /// `symbol_write` on a composition route: the open composition ends as
@@ -2313,18 +2426,37 @@ impl TextService_Impl {
         done.get()
     }
 
-    /// `symbol_write` for a plain Edit control: false leaves the Space to it.
+    /// Whether a macro key can be replaced through the window. An Edit control
+    /// must be Unicode and scroll: a code page may not hold the text, and one
+    /// that cannot grow may refuse it. Scintilla (Notepad++) takes the macros
+    /// of English, at the keys whole words expand by there in Vietnamese.
+    fn window_takes_symbol(&self, hwnd: HWND, feed: &imm::Feed, end: Option<char>) -> bool {
+        if feed.is_edit_control() {
+            return !feed.has_selection() && imm::edit_takes_back(hwnd);
+        }
+        let inner = self.inner.borrow();
+        inner.english && end.is_some() && imm_end_safe(&inner, feed, hwnd)
+    }
+
+    /// `symbol_write` through the app's window: false leaves the key to it.
     fn window_symbol(&self, planned: usize) -> bool {
         let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
-        if !feed.is_edit_control()
-            || feed.has_selection()
-            || !imm::edit_takes_back(hwnd)
-            || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
-        {
+        if !self.window_takes_symbol(hwnd, &feed, edit.end) || !wingosen_typing::at_word_start(&feed.before(), &edit.run) {
             return false;
+        }
+        if !feed.is_edit_control() {
+            let chars = edit.key.chars().count();
+            let Some(end) = edit.end.filter(|_| imm::scintilla_changeable(hwnd, chars)) else { return false };
+            // The key that ended it as typed: it may close a bracket or complete.
+            imm::scintilla_undo_group(hwnd, true);
+            imm::scintilla_replace_before(hwnd, chars, &edit.text);
+            imm::send_chars(hwnd, end.encode_utf8(&mut [0; 4]));
+            imm::scintilla_undo_group(hwnd, false);
+            self.symbol_written(edit.end);
+            return true;
         }
         let units = edit.key.encode_utf16().count();
         let to = edit.written();
@@ -4408,6 +4540,36 @@ impl TextService_Impl {
         typed_char(vk).map_or(Plan::Pass, |c| Plan::Queue(Queued::English(c)))
     }
 
+    /// `english_plan`, but for a key that ends a macro for typing English.
+    fn plan_english_all(&self, ctx: Option<&ITfContext>, vk: usize) -> Plan {
+        self.inner.borrow_mut().paste_edit = None;
+        if let Some(ctx) = ctx {
+            if !self.english_macros_here(ctx) {
+                self.inner.borrow_mut().symbols.forget();
+            } else if let Some(plan) = self.plan_symbol(ctx, vk) {
+                return if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { plan };
+            }
+        }
+        self.english_plan(ctx, vk)
+    }
+
+    /// Whether macros may expand here while typing English. As on Linux not
+    /// where commands or code are typed, nor in an app where Vietnamese is
+    /// always off; nor in a field that turned the keyboard off, as browsers
+    /// do for passwords. `plan_symbol` asks about the other private fields.
+    fn english_macros_here(&self, ctx: &ITfContext) -> bool {
+        if !wingosen_typing::english_macros_on() || config::code_editor() || config::excel() {
+            return false;
+        }
+        {
+            let inner = self.inner.borrow();
+            if inner.console || inner.sent_keys {
+                return false;
+            }
+        }
+        !self.keyboard_off(ctx) && !self.known_game(ctx) && !imm::writes_abbreviation()
+    }
+
     fn has_queue(&self, ctx: &ITfContext) -> bool {
         self.inner.borrow().queued.is_some_and(|(id, n)| id == ctx_id(ctx) && n > 0)
     }
@@ -5541,7 +5703,7 @@ impl TextService_Impl {
                     | Plan::Quick(_)
                     | Plan::WindowQuick(..)
             );
-        if !ends || !writes || modifier_down() || self.composing_key(vk).is_some() {
+        if !ends || !writes || modifier_down() || (!self.inner.borrow().english && self.composing_key(vk).is_some()) {
             return false;
         }
         let found = {
@@ -5651,9 +5813,17 @@ impl TextService_Impl {
         let unseen = self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.unseen);
         Some(edit.and_then(|e| e.instead).filter(|_| !unseen).unwrap_or_else(|| {
             self.inner.borrow_mut().symbol_edit = None;
-            let usual = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
-            self.keep_behind(vk, usual)
+            self.plan_without_symbol(ctx, vk)
         }))
+    }
+
+    /// The plan for a key whose macro cannot be written.
+    fn plan_without_symbol(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        if self.inner.borrow().english {
+            return self.english_plan(Some(ctx), vk);
+        }
+        let usual = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
+        self.keep_behind(vk, usual)
     }
 
     /// A key while a macro's text is pasted: ours goes to the app, the user's
@@ -6265,6 +6435,7 @@ impl TextService_Impl {
                 after.moved();
             }
             inner.firefox_end = None;
+            inner.rescue.forget();
             inner.quick.forget();
             let just_now = now_ms().saturating_sub(inner.symbol_at) <= MOVED_LETTER_MS;
             inner.symbols.field_changed(just_now);
@@ -6771,6 +6942,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_erase = config::console_erase();
                     config::console_may_change();
                     inner.lock_key = config::lock_word_key();
+                    inner.rescue.on = config::retype_after_switch();
                     config::load_own_rule();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
@@ -6854,6 +7026,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.window_back_at = None;
                 inner.retoned = None;
                 inner.retone_plan = None;
+                inner.rescue.forget();
             }
             if foreground.as_bool() {
                 // The icon may have come or gone while another app was in front.
@@ -6878,7 +7051,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if self.inner.borrow().english {
                 self.tap_down(wparam.0);
-                return Ok((self.english_plan(pic.as_ref(), wparam.0) != Plan::Pass).into());
+                let plan = self.plan_english_all(pic.as_ref(), wparam.0);
+                self.inner.borrow_mut().tested = Some((wparam.0, plan));
+                self.follow_english_key(pic.as_ref(), wparam.0, lparam.0, plan == Plan::Pass, true);
+                return Ok((plan != Plan::Pass).into());
             }
             self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
@@ -6893,6 +7069,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             if self.keyboard_off(ctx) {
                 return Ok(self.replaced_key(ctx, wparam.0).is_some().into());
+            }
+            if self.rescue_key(ctx, wparam.0) {
+                return Ok(true.into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
@@ -6920,12 +7099,22 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.inner.borrow().english {
                 // Ctrl and Shift come here without OnTestKeyDown.
                 self.tap_down(wparam.0);
-                let sent = match (pic.as_ref(), self.english_plan(pic.as_ref(), wparam.0)) {
-                    (Some(ctx), Plan::Queue(key)) => self.queue_key(ctx, key),
-                    (_, Plan::Behind(c)) => self.queue_keys(0, &c.to_string()),
-                    _ => false,
+                let tested = self.inner.borrow_mut().tested.take().filter(|(vk, _)| *vk == wparam.0);
+                let plan = tested.map_or_else(|| self.plan_english_all(pic.as_ref(), wparam.0), |(_, plan)| plan);
+                self.follow_english_key(pic.as_ref(), wparam.0, lparam.0, plan == Plan::Pass, false);
+                let Some(ctx) = pic.as_ref() else {
+                    return Ok(matches!(plan, Plan::Behind(c) if self.queue_keys(0, &c.to_string())).into());
                 };
-                return Ok(sent.into());
+                let (plan, kept) = match self.settle_symbol(ctx, plan, wparam, lparam) {
+                    Ok(settled) => settled,
+                    Err(eaten) => return Ok(eaten.into()),
+                };
+                let eaten = match plan {
+                    Plan::Queue(key) => self.queue_key(ctx, key),
+                    Plan::Behind(c) => self.queue_keys(0, &c.to_string()),
+                    _ => self.write_symbol(ctx, plan, kept, wparam, lparam),
+                };
+                return Ok(eaten.into());
             }
             // Not every app tests a key first; seen twice, a key counts once.
             self.watch_overwrite(wparam.0);
@@ -6936,6 +7125,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(self.type_replaced(ctx, wparam.0).into());
             }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
+                return Ok(true.into());
+            }
+            if self.take_back_rescue(ctx, wparam.0) {
                 return Ok(true.into());
             }
             let tested = self.inner.borrow_mut().tested.take();
@@ -6951,36 +7143,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     (false, plan)
                 }
             };
-            let plan = if plan == Plan::Paste {
-                match self.paste_macro(ctx, wparam.0, lparam) {
-                    None => return Ok(true.into()),
-                    // Claimed and handed back, an IMM32 app drops the key.
-                    Some(Plan::Pass) if is_imm_emulated(ctx) => {
-                        return Ok(imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)).into());
-                    }
-                    Some(instead) => instead,
-                }
-            } else {
-                plan
-            };
-            let mut symbol_kept = None;
-            let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
-                crate::convert_key::settle_kept();
-                match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
-                    Some(Ok(kept)) => {
-                        symbol_kept = Some(kept);
-                        plan
-                    }
-                    // The key then ends the word as it would with no macro.
-                    _ => {
-                        config::log("symbol macro: clipboard cannot be kept, key as usual");
-                        self.inner.borrow_mut().symbol_edit = None;
-                        let usual = self.plan_quick(ctx, wparam.0).unwrap_or_else(|| self.plan_key(ctx, wparam.0));
-                        self.keep_behind(wparam.0, usual)
-                    }
-                }
-            } else {
-                plan
+            let (plan, symbol_kept) = match self.settle_symbol(ctx, plan, wparam, lparam) {
+                Ok(settled) => settled,
+                Err(eaten) => return Ok(eaten.into()),
             };
             let eaten = match plan {
                 // Written above.
@@ -7080,18 +7245,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
-                Plan::Symbol | Plan::ComposedSymbol => {
-                    // The window the key was typed in: the edit may move focus.
-                    let target = imm::focus();
-                    let goes_on = self.symbol_key_goes_on();
-                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx, symbol_kept.take()) };
-                    if goes_on {
-                        is_imm_emulated(ctx)
-                            && self.replaced_key(ctx, wparam.0).is_none()
-                            && target.is_some_and(|h| repost::key(h, wparam, lparam))
-                    } else {
-                        done
-                    }
+                Plan::Symbol | Plan::ComposedSymbol | Plan::WindowSymbol(_) => {
+                    self.write_symbol(ctx, plan, symbol_kept, wparam, lparam)
                 }
                 Plan::ConsoleSymbol => {
                     let target = imm::focus();
@@ -7104,18 +7259,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                             self.console_pass(wparam.0);
                             false
                         }
-                }
-                Plan::WindowSymbol(hwnd) => {
-                    // Not written: the key goes on, sent again, as an IMM32
-                    // app drops a key claimed and handed back, unless it is
-                    // one typed in its place below. Enter goes on either way.
-                    // Only to the window that claimed it, taken before the
-                    // edit, which may move focus.
-                    let target = imm::focus().filter(|h| h.0 as usize == hwnd);
-                    let goes_on = self.symbol_key_goes_on();
-                    let done = self.window_symbol(hwnd);
-                    (done && !goes_on)
-                        || (is_imm_emulated(ctx) && self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
@@ -7202,6 +7345,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::no_scan_code(l) {
                 crate::convert_key::paste::came_up(w.0);
             }
+            self.inner.borrow_mut().rescue.key_up(w.0);
             if self.inner.borrow().english {
                 self.tap_up(pic.as_ref(), w.0);
                 return Ok(false.into());
@@ -7219,6 +7363,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::no_scan_code(l) {
                 crate::convert_key::paste::came_up(w.0);
             }
+            self.inner.borrow_mut().rescue.key_up(w.0);
             if self.inner.borrow().english {
                 self.tap_up(pic.as_ref(), w.0);
                 return Ok(false.into());
@@ -7459,6 +7604,7 @@ impl TextService_Impl {
         if english == std::mem::replace(&mut self.inner.borrow_mut().english, english) {
             return;
         }
+        let kept = self.inner.borrow_mut().rescue.take();
         self.leave_typed_text();
         let mut inner = self.inner.borrow_mut();
         forget_kept_words(&mut inner);
@@ -7466,6 +7612,7 @@ impl TextService_Impl {
         inner.tested = None;
         inner.swallow = None;
         inner.tap.reset();
+        inner.symbols.set_plain(english);
         inner.slash.moved();
         inner.quick.forget();
         inner.capital.forget();
@@ -7476,6 +7623,9 @@ impl TextService_Impl {
             button.redraw_icon();
         }
         config::log(if english { "mode: English" } else { "mode: Vietnamese" });
+        if !english && let Some(ctx) = self.focused_context() {
+            self.retype_kept(&ctx, kept);
+        }
     }
 
     /// Switches the mode for every app, in place of ngosen-tray.
@@ -7564,6 +7714,7 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
+        inner.rescue.on = config::retype_after_switch();
         inner.convert_key = config::convert_key();
         inner.quick_options = config::quick_options();
         inner.quick.forget();
@@ -7592,11 +7743,15 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
+    /// Listed under English it stays there too: V/E is switched without
+    /// leaving Ngó Sen, and the profile's own V would stand there in English.
     /// Never there when the user hid the icon.
     fn fit_button(&self) {
+        let english = crate::tray::under_english();
         let wanted = wingosen_typing::mode_button_wanted(
             config::windows_10(),
-            config::tray_hidden(crate::tray::under_english()),
+            english,
+            config::tray_hidden(english),
             config::tray_icon_placed(),
             crate::tray::icon_shown(),
         );
@@ -8083,6 +8238,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
                 // Another field: a sentence or a pair started here does not
                 // go on there.
                 inner.capital.forget();
+                inner.rescue.forget();
                 inner.quick.forget();
                 inner.symbols.forget();
             }
@@ -8097,6 +8253,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
                 // Another field: a sentence or a pair started here does not
                 // go on there.
                 inner.capital.forget();
+                inner.rescue.forget();
                 inner.quick.forget();
                 inner.symbols.forget();
             }

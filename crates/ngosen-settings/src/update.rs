@@ -1,4 +1,4 @@
-//! What the tray program's update check found (crates/ngosen-tray/src/update.rs).
+//! What the tray program's update check found (crates/ngosen-update/src/lib.rs).
 
 pub type Version = [u16; 3];
 

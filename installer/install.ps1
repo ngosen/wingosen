@@ -5,7 +5,8 @@
 # already. Run elevated, as setup.exe runs it, it does both parts.
 # -Log: setup.exe's log; every line goes there and not to a console.
 # -UserPart: only the part of the user signed in, never asking for rights.
-param([switch]$Quiet, [switch]$Machine, [switch]$UserPart, [string]$Log)
+# -Silent: nobody is there to answer, so the tray does not ask how to switch.
+param([switch]$Quiet, [switch]$Machine, [switch]$UserPart, [switch]$Silent, [string]$Log)
 # Any program can write a module into the user's Documents, or change the user's
 # environment variables, which an elevated run gets too. So the module folder
 # and Windows' own folders come from Windows, before the first command, which
@@ -89,7 +90,7 @@ function Install-UserPart {
     Write-Step 'your settings'
     Move-OldSettings
     Move-OldData
-    Update-SettingsVersion
+    Update-SettingsVersion (-not ($Silent -or $env:NGOSEN_QUIET))
     Remove-RetiredSettings
     Grant-AppPackagesRead
     Remove-DataFile $ModeFile
