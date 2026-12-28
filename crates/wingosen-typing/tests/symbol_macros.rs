@@ -4,8 +4,7 @@
 use std::sync::Mutex;
 
 use wingosen_typing::{
-    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_key_starts, symbol_keys_on, symbol_run_forms, with_capital,
-    symbol_text,
+    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_key_starts, symbol_keys_on, symbol_match, symbol_run_forms, symbol_text, with_capital,
 };
 
 static TURN: Mutex<()> = Mutex::new(());
@@ -24,10 +23,10 @@ fn typed(keys: &str) -> String {
         let key = if ch == ' ' { RunKey::Space } else { RunKey::Typed(ch) };
         if let Some(r) = run.key(key, true)
             && at_word_start(&doc, &r)
-            && let Some((k, text)) = symbol_candidates(&r).find_map(|k| symbol_text(k).map(|t| (k, t)))
+            && let Some(m) = symbol_match(&r, symbol_text)
         {
-            doc.truncate(doc.len() - k.len());
-            doc.push_str(&text);
+            doc.truncate(doc.len() - r.len() + m.lead);
+            doc.push_str(&m.text);
         }
         doc.push(ch);
     }
@@ -117,4 +116,26 @@ fn a_sentence_start_may_get_a_capital() {
     assert_eq!(with_capital("(â1").as_deref(), Some("(Â1"));
     assert_eq!(with_capital("H2o"), None);
     assert_eq!(with_capital(">="), None);
+}
+
+/// With words kept as composed, a mark key goes in twice to leave the letter
+/// plain: the key the field then shows counts, as the keys do.
+#[test]
+fn a_key_counts_as_typed_or_as_shown() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_settings(TypingSettings { restore_non_vietnamese: false, ..TypingSettings::default() });
+    set_macros(true, true, ["#brief\tBrief", "#brief.x\tLonger", "a1\tOne"].map(String::from).to_vec());
+    let found = |run: &str| symbol_match(run, symbol_text).map(|m| (m.lead, m.text, m.forms));
+    let forms = |all: &[&str]| all.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+    assert_eq!(found("#brief"), Some((0, "Brief".into(), forms(&["#brìe", "#brief"]))));
+    assert_eq!(found("#brieff"), Some((0, "Brief".into(), forms(&["#brief"]))));
+    assert_eq!(found("(#brieff"), Some((1, "Brief".into(), forms(&["(#brief"]))));
+    assert_eq!(found("#brie"), None);
+    assert_eq!(found("#briefff"), None);
+    // Shown with a mark, it is not the key `a1`.
+    assert_eq!(found("as1"), None);
+    let m = symbol_match("#brieff", symbol_text).unwrap();
+    assert!(m.may_go_on('.') && !m.may_go_on(','));
+    assert_eq!(wingosen_typing::HeldKey::from_keys("#brieff").text(Some(' ')).as_deref(), Some("Brief"));
+    set_settings(TypingSettings::default());
 }
