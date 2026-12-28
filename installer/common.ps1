@@ -1350,23 +1350,32 @@ $RunValue = 'NgoSen'
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
-# Typing works without these: an antivirus that takes one must not stop the install.
-$OptionalFiles = @($TrayExe, $UpdateExe)
 
-# Whether an antivirus took or blocks a file that was just written.
+# Whether an error means that an antivirus took or blocks a file that was just written.
+function Test-TakenError($record) {
+    $e = $record.Exception.GetBaseException()
+    # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+    ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
+}
+
+# Stops the install: without the tray, switching, notices and repairs are missing.
+function Stop-ForTakenFile([string]$name) {
+    # setup.exe looks for this line, and says what to do.
+    Write-Host "$BlockedLine$name"
+    throw "$name was removed or blocked, probably by an antivirus. Restore and allow it there, then install again."
+}
+
+# A file of our own that an administrator may not read is blocked too. One that
+# is only in use, by a scan for example, is not.
 function Test-FileTaken([string]$path) {
-    try { [IO.File]::OpenRead($path).Dispose(); return $false }
-    catch {
-        $e = $_.Exception.GetBaseException()
-        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
-        return ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
-    }
+    try { [IO.File]::OpenRead($path).Dispose(); $false }
+    catch { (Test-TakenError $_) -or ($_.Exception.GetBaseException() -is [UnauthorizedAccessException]) }
 }
 
-function Write-FileTaken([string]$name) {
-    $lost = if ($name -eq $TrayExe) { 'the icon by the clock is missing' } else { 'new releases are not announced' }
-    Write-Host "An antivirus seems to have removed $name. Typing works without it, but $lost." -ForegroundColor Yellow
+function Assert-FileNotTaken([string]$path, [string]$name) {
+    if (Test-FileTaken $path) { Stop-ForTakenFile $name }
 }
+$BlockedLine = 'Blocked file: '
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
@@ -1405,9 +1414,9 @@ function Stop-SettingsWindow {
 # Run before anything is changed: a failure here leaves the installed
 # version working.
 function Test-SettingsWindowReady([string]$from) {
+    if (-not (Test-Path $from)) { throw "$from not found" }
     foreach ($name in $SettingsFiles) {
-        if ($OptionalFiles -contains $name) { continue }
-        if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
+        Assert-FileNotTaken (Join-Path $from $name) $name
     }
     # A file queued for deletion at restart would take the new copy with it.
     $pending = Get-PendingRestartPaths
@@ -1508,16 +1517,6 @@ function Remove-DiacriticsFiles {
     $left
 }
 
-# Puts a staged file where none is; an optional one an antivirus took is skipped.
-function Move-StagedFile([string]$name) {
-    $target = Join-Path $Dest $name
-    try { [IO.File]::Move("$target.new", $target) }
-    catch {
-        if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
-        Write-FileTaken $name
-    }
-}
-
 function Install-SettingsWindow([string]$from) {
     # Every file is copied beside its target first: a copy that fails leaves
     # the installed window whole.
@@ -1527,10 +1526,12 @@ function Install-SettingsWindow([string]$from) {
             Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
             try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
             catch {
-                if ($OptionalFiles -notcontains $name) { throw }
-                if (-not ((Test-FileTaken (Join-Path $from $name)) -or (Test-FileTaken (Join-Path $Dest "$name.new")))) { throw }
+                if (Test-TakenError $_) { Stop-ForTakenFile $name }
+                Assert-FileNotTaken (Join-Path $from $name) $name
+                throw
             }
         }
+        foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest "$name.new") $name }
     } catch {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
         throw
@@ -1538,25 +1539,16 @@ function Install-SettingsWindow([string]$from) {
     # Names touched so far, the failing one included: Replace can move the
     # old file to .bak and still fail.
     $touched = @()
+    $placed = @()
     $keepBackups = $false
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
-            if ($OptionalFiles -contains $name -and (Test-FileTaken "$target.new")) {
-                Write-FileTaken $name
-                continue
-            }
             $touched += $name
             if (Test-Path $target) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
                     $err = $_
-                    # Taken since the check above: the old file is still in place.
-                    if ($OptionalFiles -contains $name -and -not (Test-Path "$target.bak") -and (Test-FileTaken "$target.new")) {
-                        $touched = @($touched | Where-Object { $_ -ne $name })
-                        Write-FileTaken $name
-                        continue
-                    }
                     # Defender lets an old file it reports be deleted, but not
                     # replaced, renamed or read. Nothing is lost: the file was
                     # of no use any more. Any other failure stays one, as does
@@ -1572,12 +1564,22 @@ function Install-SettingsWindow([string]$from) {
                         Remove-Item $target -Force -ErrorAction SilentlyContinue
                         if (Test-Path $target) { throw $err }
                     }
-                    Move-StagedFile $name
+                    [IO.File]::Move("$target.new", $target)
                 }
             }
-            else { Move-StagedFile $name }
+            else { [IO.File]::Move("$target.new", $target) }
+            $placed += $name
         }
+        # An antivirus may take a file a moment after it is in place. Later than
+        # this, the old input method is gone and nothing is put back.
+        Start-Sleep -Seconds 1
+        foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest $name) $name }
     } catch {
+        $err = $_
+        $last = $touched[-1]
+        # A failed Replace may hide the antivirus behind an error of its own.
+        $taken = (Test-TakenError $err) -or
+            ($placed -notcontains $last -and (Test-FileTaken (Join-Path $Dest "$last.new")))
         # Put back what was replaced, so the installed window still opens.
         foreach ($name in $touched) {
             $target = Join-Path $Dest $name
@@ -1586,14 +1588,18 @@ function Install-SettingsWindow([string]$from) {
                     # Renamed over it (MOVEFILE_REPLACE_EXISTING): the old file
                     # may not be readable, which a copy needs.
                     if (-not [NgoSen.Native]::MoveFileEx("$target.bak", $target, 1)) {
+                        # A blocked file may be deleted, but not written over.
+                        if (Test-FileTaken $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
                         Copy-Item "$target.bak" $target -Force -ErrorAction Stop
                     }
                 }
-                # A new file that was moved in goes; one still staged was never placed.
-                elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
+                # A new file that was moved in goes. A missing .new proves nothing:
+                # an antivirus may have taken it, with the old file still in place.
+                elseif ($placed -contains $name -and (Test-Path $target)) { Remove-Item $target -Force -ErrorAction Stop }
             } catch { $keepBackups = $true }
         }
-        throw
+        if ($taken) { Stop-ForTakenFile $last }
+        throw $err
     } finally {
         foreach ($name in $SettingsFiles) {
             Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
@@ -1637,7 +1643,7 @@ function Start-Tray {
     if (-not (Test-Path $exe)) {
         # An antivirus that stopped it left Windows' switch key off.
         Restore-TakenHotkey
-        return
+        Stop-ForTakenFile $TrayExe
     }
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
