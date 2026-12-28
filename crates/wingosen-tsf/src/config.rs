@@ -549,6 +549,11 @@ pub fn capitalize_macros_on() -> bool {
 /// The key whose tap alone keeps the word as shown: LockWordKey=ctrl (the
 /// default, as on Linux), shift or off. Alt is not offered: Windows does not
 /// pass it to the input method's key sink.
+/// Cứu chữ (on when unset, as on Linux).
+pub fn retype_after_switch() -> bool {
+    dword_value(&w!("RetypeAfterSwitch")) != Some(0)
+}
+
 pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
     wingosen_typing::lock_word_key(string_value(&w!("LockWordKey")).as_deref()).unwrap_or_else(|| {
         log("LockWordKey not known, using Ctrl");
