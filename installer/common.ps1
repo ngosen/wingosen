@@ -18,6 +18,14 @@ Add-Type -Namespace NgoSen -Name Native -MemberDefinition @'
 public static extern bool MoveFileEx(string existing, string target, int flags);
 [DllImport("user32.dll", SetLastError = true)]
 public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetConsoleWindow();
+[DllImport("kernel32.dll")]
+public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+[DllImport("user32.dll")]
+public static extern IntPtr GetSystemMenu(IntPtr window, bool revert);
+[DllImport("user32.dll")]
+public static extern bool DeleteMenu(IntPtr menu, uint item, uint flags);
 '@
 
 # What install.ps1 and uninstall.ps1 exit with, as Windows installers do:
@@ -57,7 +65,14 @@ function Write-LogLine([string]$text) {
     }
 }
 if ($Log) {
-    # Hidden, there is no console to write to.
+    # Ended between unregistering the old DLL and registering the new one, the
+    # script would leave no input method: no close button (SC_CLOSE), no Ctrl+C.
+    $console = [NgoSen.Native]::GetConsoleWindow()
+    if ($console -ne [IntPtr]::Zero) {
+        [void][NgoSen.Native]::DeleteMenu([NgoSen.Native]::GetSystemMenu($console, $false), 0xF060, 0)
+        [void][NgoSen.Native]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+    }
+    # The window of setup.exe shows these lines, not the console.
     function Write-Host {
         param([Parameter(Position = 0)][object]$Object, [ConsoleColor]$ForegroundColor)
         Write-LogLine "$Object"
@@ -191,8 +206,8 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
-    [IO.File]::WriteAllText($cmd, "@echo off`r`n$line`r`n", [Text.Encoding]::ASCII)
+    $line = "`"$powershell`" -NoProfile -NonInteractive$(if ($Silent) { ' -WindowStyle Hidden' }) -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
     $shown = 0
@@ -1333,6 +1348,22 @@ $RunValue = 'NgoSen'
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe)
+# Typing works without these: an antivirus that takes one must not stop the install.
+$OptionalFiles = @($TrayExe)
+
+# Whether an antivirus took or blocks a file that was just written.
+function Test-FileTaken([string]$path) {
+    try { [IO.File]::OpenRead($path).Dispose(); return $false }
+    catch {
+        $e = $_.Exception.GetBaseException()
+        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+        return ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
+    }
+}
+
+function Write-FileTaken([string]$name) {
+    Write-Host "An antivirus seems to have removed $name. Vietnamese typing works without it, but its icon by the clock is missing." -ForegroundColor Yellow
+}
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
@@ -1372,6 +1403,7 @@ function Stop-SettingsWindow {
 # version working.
 function Test-SettingsWindowReady([string]$from) {
     foreach ($name in $SettingsFiles) {
+        if ($OptionalFiles -contains $name) { continue }
         if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
     }
     # A file queued for deletion at restart would take the new copy with it.
@@ -1473,12 +1505,28 @@ function Remove-DiacriticsFiles {
     $left
 }
 
+# Puts a staged file where none is; an optional one an antivirus took is skipped.
+function Move-StagedFile([string]$name) {
+    $target = Join-Path $Dest $name
+    try { [IO.File]::Move("$target.new", $target) }
+    catch {
+        if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
+        Write-FileTaken $name
+    }
+}
+
 function Install-SettingsWindow([string]$from) {
     # Every file is copied beside its target first: a copy that fails leaves
     # the installed window whole.
     try {
         foreach ($name in $SettingsFiles) {
-            Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force
+            # Left by a run that was cut short, it would pass for this release's.
+            Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
+            try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
+            catch {
+                if ($OptionalFiles -notcontains $name) { throw }
+                if (-not ((Test-FileTaken (Join-Path $from $name)) -or (Test-FileTaken (Join-Path $Dest "$name.new")))) { throw }
+            }
         }
     } catch {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
@@ -1491,11 +1539,21 @@ function Install-SettingsWindow([string]$from) {
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
+            if ($OptionalFiles -contains $name -and (Test-FileTaken "$target.new")) {
+                Write-FileTaken $name
+                continue
+            }
             $touched += $name
             if (Test-Path $target) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
                     $err = $_
+                    # Taken since the check above: the old file is still in place.
+                    if ($OptionalFiles -contains $name -and -not (Test-Path "$target.bak") -and (Test-FileTaken "$target.new")) {
+                        $touched = @($touched | Where-Object { $_ -ne $name })
+                        Write-FileTaken $name
+                        continue
+                    }
                     # Defender lets an old file it reports be deleted, but not
                     # replaced, renamed or read. Nothing is lost: the file was
                     # of no use any more. Any other failure stays one, as does
@@ -1511,10 +1569,10 @@ function Install-SettingsWindow([string]$from) {
                         Remove-Item $target -Force -ErrorAction SilentlyContinue
                         if (Test-Path $target) { throw $err }
                     }
-                    [IO.File]::Move("$target.new", $target)
+                    Move-StagedFile $name
                 }
             }
-            else { [IO.File]::Move("$target.new", $target) }
+            else { Move-StagedFile $name }
         }
     } catch {
         # Put back what was replaced, so the installed window still opens.
@@ -1572,6 +1630,12 @@ function Test-TrayStartsAtSignIn {
 # up to date, and Windows goes on skipping it.
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
+    # Explorer would open the Documents folder instead.
+    if (-not (Test-Path $exe)) {
+        # An antivirus that stopped it left Windows' switch key off.
+        Restore-TakenHotkey
+        return
+    }
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
     # The argument lets the tray go back to Vietnamese when the last session ended in it.

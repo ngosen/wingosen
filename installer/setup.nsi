@@ -102,7 +102,14 @@ Section
   !insertmacro Note "unpacking to $Stage"
   SetDetailsPrint none
   SetOutPath "$Stage"
-  File /r "${PACKAGE}\*.*"
+  File /r /x ngosen-tray.exe "${PACKAGE}\*.*"
+  ; Typing works without it: an antivirus that refuses the file does not stop setup.
+  SetOutPath "$Stage\settings"
+  SetOverwrite try
+  File "${PACKAGE}\settings\ngosen-tray.exe"
+  SetOverwrite on
+  SetOutPath "$Stage"
+  ClearErrors
   SetDetailsPrint both
   Call CheckUpdating
   StrCpy $R5 ""
