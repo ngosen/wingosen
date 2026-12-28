@@ -1570,7 +1570,9 @@ function Install-SettingsWindow([string]$from) {
             else { [IO.File]::Move("$target.new", $target) }
             $placed += $name
         }
-        # An antivirus may take a file only once it is in place.
+        # An antivirus may take a file a moment after it is in place. Later than
+        # this, the old input method is gone and nothing is put back.
+        Start-Sleep -Seconds 1
         foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest $name) $name }
     } catch {
         $err = $_
