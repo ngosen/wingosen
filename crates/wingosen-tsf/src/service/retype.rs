@@ -3,6 +3,7 @@
 //! typing English have it: with Windows' own switch no key comes here then.
 
 use super::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
 
 /// The keys typed while English and what became of them.
 #[derive(Default)]
@@ -22,11 +23,15 @@ pub(super) struct Rescue {
     held: Option<usize>,
     /// The text just changed: Esc right after puts it back.
     done: Option<Rescued>,
+    /// Kept until the app takes edits again (`retype_kept`); the next key
+    /// drops them.
+    waiting: Option<KeptText>,
 }
 
 impl Rescue {
     /// Another field, window or context: starts over.
     pub(super) fn forget(&mut self) {
+        self.waiting = None;
         self.kept.clear();
         self.scope = None;
         self.done = None;
@@ -37,6 +42,7 @@ impl Rescue {
 
     /// The keys kept, as the mode changes.
     pub(super) fn take(&mut self) -> KeptText {
+        self.waiting = None;
         self.done = None;
         KeptText { keys: std::mem::take(&mut self.kept), clicks: self.clicks }
     }
@@ -157,12 +163,13 @@ impl TextService_Impl {
         if self.edit(ctx, false, |_| Ok(())) {
             return self.retype_now(ctx, kept);
         }
+        self.inner.borrow_mut().rescue.waiting = Some(kept);
         let this = self.to_object();
         let ctx2 = ctx.clone();
         self.request(ctx, TF_ES_ASYNC | TF_ES_READWRITE, move |_| {
-            // Switched back, or gone to another field meanwhile.
-            let here = this.focused_context().is_some_and(|c| ctx_id(&c) == ctx_id(&ctx2));
-            if here && !this.inner.borrow().english {
+            // Gone after a key, another switch or another field.
+            let kept = this.inner.borrow_mut().rescue.waiting.take();
+            if let Some(kept) = kept {
                 this.retype_now(&ctx2, kept);
             }
             Ok(())
@@ -184,7 +191,8 @@ impl TextService_Impl {
             config::detail("retype: a click since the last key, left as typed");
             return;
         }
-        if read_only(ctx) {
+        // WPF leaves the focus here while a menu opened with F10 has the keys.
+        if read_only(ctx) || !unsafe { GetCapture() }.is_invalid() {
             return;
         }
         // Read again: "show password" may have changed it.
@@ -269,7 +277,11 @@ impl TextService_Impl {
         if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
             return false;
         }
-        let r = self.inner.borrow_mut().rescue.done.take();
+        let r = {
+            let mut inner = self.inner.borrow_mut();
+            inner.rescue.waiting = None;
+            inner.rescue.done.take()
+        };
         let Some(r) = r else { return false };
         let r = Rescued { claimed: None, ..r };
         // Checked before the key is claimed: a WPF control does not get it back.
@@ -290,7 +302,11 @@ impl TextService_Impl {
         if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
             return false;
         }
-        let r = self.inner.borrow_mut().rescue.done.take();
+        let r = {
+            let mut inner = self.inner.borrow_mut();
+            inner.rescue.waiting = None;
+            inner.rescue.done.take()
+        };
         let Some(r) = r else { return false };
         if !self.rescue_undo_key(ctx, vk, &r) || read_only(ctx) || self.no_retype_field(ctx) != Some(false) {
             return false;
@@ -348,7 +364,7 @@ impl TextService_Impl {
                 return Ok(());
             }
             let units = from.encode_utf16().count();
-            let before = edit::text_before(&sel, ec, units + 1)?;
+            let before = edit::text_before(&sel, ec, units + PATH_LOOK_BACK)?;
             // Chromium's contenteditable reports a trailing space as U+00A0;
             // it is written back as it was.
             let nbsp = from.ends_with(' ') && before.ends_with('\u{a0}');
@@ -361,7 +377,8 @@ impl TextService_Impl {
             let continues = !from.ends_with(char::is_whitespace)
                 && edit::char_after(&sel, ec)?.is_some_and(joins);
             // A path or a command pasted before the keys goes on with them.
-            let slash = lead.ends_with('/') && wingosen_typing::raw_after_slash_on();
+            let slash = wingosen_typing::raw_after_slash_on()
+                && wingosen_typing::run_in(lead, true).is_some_and(wingosen_typing::starts_with_slash);
             if joined || continues || slash {
                 config::detail("retype: joined to the text around it");
                 return Ok(());
@@ -410,6 +427,10 @@ enum Replaced {
     /// Written and read back, the caret after it.
     Checked(ITfRange),
 }
+
+/// How far before the kept keys a `/` that makes them part of a path is
+/// looked for, in UTF-16 units.
+const PATH_LOOK_BACK: usize = 128;
 
 /// How long after Cứu chữ Esc still puts the keys back.
 const RESCUE_TAKE_BACK: std::time::Duration = std::time::Duration::from_secs(5);
