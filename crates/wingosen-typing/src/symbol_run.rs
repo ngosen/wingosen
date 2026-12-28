@@ -8,7 +8,7 @@
 //! says whether it is at a word start (`at_word_start`).
 
 use crate::MAX_WORD_CHARS;
-use crate::macros::KEY_SYMBOLS;
+use crate::macros::{KEY_SYMBOLS, symbol_key_starts};
 use crate::{Word, trailing_word};
 
 /// A key, as the run sees it.
@@ -251,6 +251,49 @@ pub fn shown_forms(run: &str) -> Vec<String> {
     let mut forms = vec![shown_in_place(run), shown_composed(run), run.to_string()];
     forms.dedup();
     forms
+}
+
+/// A run that a macro key was found for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolMatch {
+    /// How much of the run stands before the key and stays (`(` of `(>=`).
+    pub lead: usize,
+    pub text: String,
+    /// What the field may show for the run (`shown_forms`).
+    pub forms: Vec<String>,
+    /// The run as the key was read from it: its keys, or what they show.
+    read_as: String,
+}
+
+impl SymbolMatch {
+    /// The text with what stands before the key.
+    pub(crate) fn with_lead(&self) -> String {
+        format!("{}{}", &self.read_as[..self.lead], self.text)
+    }
+
+    /// Whether `c`, typed next, may go on to a longer key (`h2o.vn`).
+    pub fn may_go_on(&self, c: char) -> bool {
+        candidates(&self.read_as).any(|k| symbol_key_starts(&format!("{k}{c}")))
+    }
+}
+
+/// The macro for a run: of its keys, or else of what they show, where a mark
+/// key typed twice left a plain letter (`#brieff` shows `#brief`). `text_of`
+/// gives the text of a key.
+pub fn symbol_match(run: &str, text_of: impl Fn(&str) -> Option<String>) -> Option<SymbolMatch> {
+    let look_up = |s: &str| candidates(s).find_map(|k| text_of(k).map(|text| (s.len() - k.len(), text)));
+    if let Some((lead, text)) = look_up(run) {
+        return Some(SymbolMatch { lead, text, forms: shown_forms(run), read_as: run.into() });
+    }
+    // Numbers and lone symbols end here at every Space.
+    if !run.contains(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    // Only the form the key was read from may be replaced.
+    shown_forms(run).into_iter().filter(|f| f.is_ascii() && f != run).find_map(|form| {
+        let (lead, text) = look_up(&form)?;
+        Some(SymbolMatch { lead, text, forms: vec![form.clone()], read_as: form })
+    })
 }
 
 /// The letters `run` ends with, which a composition holds.

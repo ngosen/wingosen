@@ -1749,15 +1749,15 @@ impl TextService_Impl {
         if self.url_field(ctx) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
-        let (lead, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)).map(|t| (run.len() - k.len(), t)))?;
+        let found = wingosen_typing::symbol_match(&run, |k| wingosen_typing::paste_text(k).or_else(|| wingosen_typing::symbol_text(k)))?;
         // A longer key may still be coming (`h2o.vn`). Not with a bracket
         // stepped over, which the run does not take.
         if let RunKey::Typed(c) = key
-            && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
+            && found.may_go_on(c)
         {
             return None;
         }
+        let wingosen_typing::SymbolMatch { lead, text, mut forms, .. } = found;
         let as_keys = self.inner.borrow().as_keys && !composed;
         // Enter goes to the app at once there, as after a word.
         if as_keys && end.is_none() && !wingosen_typing::pasted(&text) {
@@ -1766,12 +1766,12 @@ impl TextService_Impl {
         // The field shows the letters as Vietnamese typing made them (`â1`
         // for `aa1`); the symbols before the key stay as typed.
         // Begun inside a word, only the plain keys tell the run from it.
-        let mut forms = wingosen_typing::symbol_run_forms(&run);
         let starts_word = self.inner.borrow().symbols.starts_word();
         forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
         if composed {
             forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
         }
+        let as_typed = forms.contains(&run);
         let mut unseen = false;
         let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
@@ -1817,7 +1817,7 @@ impl TextService_Impl {
                 Ok(())
             });
             let shown = found.take().or_else(|| {
-                unseen = composed && !self.rewrites_committed(ctx) && self.symbol_shown_nowhere(ctx, &run);
+                unseen = as_typed && composed && !self.rewrites_committed(ctx) && self.symbol_shown_nowhere(ctx, &run);
                 unseen.then(|| run.clone())
             });
             let Some(shown) = shown else {
@@ -2047,9 +2047,8 @@ impl TextService_Impl {
         if key != RunKey::Space || self.private_here(ctx) || self.inner.borrow().sent_keys {
             return None;
         }
-        let (lead, text) = wingosen_typing::symbol_candidates(run)
-            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
-        let mut forms = wingosen_typing::symbol_run_forms(run);
+        let wingosen_typing::SymbolMatch { lead, text, mut forms, .. } =
+            wingosen_typing::symbol_match(run, wingosen_typing::symbol_text)?;
         forms.retain(|f| f.starts_with(&run[..lead]));
         let mut inner = self.inner.borrow_mut();
         // A click or the wheel may have moved the caret since.
