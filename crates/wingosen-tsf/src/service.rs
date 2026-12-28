@@ -7700,11 +7700,15 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
+    /// Listed under English it stays there too: V/E is switched without
+    /// leaving Ngó Sen, and the profile's own V would stand there in English.
     /// Never there when the user hid the icon.
     fn fit_button(&self) {
+        let english = crate::tray::under_english();
         let wanted = wingosen_typing::mode_button_wanted(
             config::windows_10(),
-            config::tray_hidden(crate::tray::under_english()),
+            english,
+            config::tray_hidden(english),
             config::tray_icon_placed(),
             crate::tray::icon_shown(),
         );
