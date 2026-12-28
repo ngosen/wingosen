@@ -1690,7 +1690,8 @@ impl App {
             self.removed = removed;
             self.shown = None;
             self.tried = false;
-            self.follow_switch_key();
+            // Back on the list: the mode was not read while it was off.
+            self.enter_style(false);
             self.show(true);
         }
         match put_back {
