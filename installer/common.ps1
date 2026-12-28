@@ -57,7 +57,7 @@ function Write-LogLine([string]$text) {
     }
 }
 if ($Log) {
-    # Hidden, there is no console to write to.
+    # The window of setup.exe shows these lines, not the console.
     function Write-Host {
         param([Parameter(Position = 0)][object]$Object, [ConsoleColor]$ForegroundColor)
         Write-LogLine "$Object"
@@ -191,8 +191,8 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
-    [IO.File]::WriteAllText($cmd, "@echo off`r`n$line`r`n", [Text.Encoding]::ASCII)
+    $line = "`"$powershell`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
     $shown = 0
