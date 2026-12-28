@@ -64,6 +64,10 @@ impl KeptKeys {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.keys.clear();
         self.field = None;

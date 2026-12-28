@@ -30,6 +30,9 @@ impl Rescue {
         self.kept.clear();
         self.scope = None;
         self.done = None;
+        // Let go elsewhere, its up is never seen here.
+        self.held = None;
+        self.tested = None;
     }
 
     /// The keys kept, as the mode changes.
@@ -107,8 +110,20 @@ impl TextService_Impl {
             return;
         };
         let id = ctx_id(ctx);
-        // Asked once per field: reading the scope takes an edit session.
-        let known = self.inner.borrow().rescue.scope.filter(|(f, _)| *f == id).map(|(_, ok)| ok);
+        let clicks = click_mark();
+        {
+            let mut inner = self.inner.borrow_mut();
+            if clicks.is_none() || clicks != std::mem::replace(&mut inner.rescue.clicks, clicks) {
+                inner.rescue.kept.clear();
+            }
+        }
+        // Asked once per run of keys: reading the scope takes an edit
+        // session, and "show password" changes it in the same field.
+        let known = {
+            let inner = self.inner.borrow();
+            let same = inner.rescue.scope.filter(|(f, ok)| *f == id && !(*ok && inner.rescue.kept.is_empty()));
+            same.map(|(_, ok)| ok)
+        };
         let not_password = known.or_else(|| {
             let ok = self.no_retype_field(ctx).map(|p| !p);
             if let Some(ok) = ok {
@@ -116,10 +131,8 @@ impl TextService_Impl {
             }
             ok
         });
-        let clicks = click_mark();
         let mut inner = self.inner.borrow_mut();
-        let moved = clicks.is_none() || clicks != std::mem::replace(&mut inner.rescue.clicks, clicks);
-        if not_password != Some(true) || moved || modifier_down() {
+        if not_password != Some(true) || modifier_down() {
             inner.rescue.kept.clear();
         }
         if not_password != Some(true) || clicks.is_none() || modifier_down() {
@@ -135,11 +148,31 @@ impl TextService_Impl {
         }
     }
 
-    /// Cứu chữ, as Vietnamese is switched on: the keys typed while English,
-    /// typed again with marks in place of what they typed, when they are
-    /// surely Vietnamese (`wingosen_typing::retyped`), where
-    /// `retype_route` allows.
+    /// Cứu chữ, as Vietnamese is switched on: see `retype_now`. The mode changes in a compartment callback, where Word lets no one
+    /// edit at once: there it is done as soon as Word lets it.
     pub(super) fn retype_kept(&self, ctx: &ITfContext, kept: KeptText) {
+        if kept.keys.is_empty() {
+            return;
+        }
+        if self.edit(ctx, false, |_| Ok(())) {
+            return self.retype_now(ctx, kept);
+        }
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        self.request(ctx, TF_ES_ASYNC | TF_ES_READWRITE, move |_| {
+            // Switched back, or gone to another field meanwhile.
+            let here = this.focused_context().is_some_and(|c| ctx_id(&c) == ctx_id(&ctx2));
+            if here && !this.inner.borrow().english {
+                this.retype_now(&ctx2, kept);
+            }
+            Ok(())
+        });
+    }
+
+    /// The keys typed while English, typed again with marks in place of what
+    /// they typed, when they are surely Vietnamese
+    /// (`wingosen_typing::retyped`), where `retype_route` allows.
+    fn retype_now(&self, ctx: &ITfContext, kept: KeptText) {
         let KeptText { mut keys, clicks } = kept;
         let id = ctx_id(ctx);
         let Some(typed) = keys.take(id) else { return };
@@ -155,7 +188,7 @@ impl TextService_Impl {
             return;
         }
         // Read again: "show password" may have changed it.
-        if keyboard_disabled(ctx) || self.no_retype_field(ctx) != Some(false) {
+        if keyboard_disabled(ctx) || self.url_field(ctx) || self.no_retype_field(ctx) != Some(false) {
             config::log("retype: not in a password, number or address field");
             return;
         }
@@ -163,7 +196,16 @@ impl TextService_Impl {
             config::detail(&format!("retype: {n} keys left as typed"));
             return;
         };
-        match self.replace_typed(ctx, &typed, &marked, None, true) {
+        let (mut typed, mut marked) = (typed, marked);
+        let mut done = self.replace_typed(ctx, &typed, &marked, None, true);
+        // Office capitalizes the first letter of a sentence by itself.
+        if matches!(done, Replaced::No)
+            && let (Some(t), Some(m)) = (wingosen_typing::with_capital(&typed), wingosen_typing::with_capital(&marked))
+        {
+            (typed, marked) = (t, m);
+            done = self.replace_typed(ctx, &typed, &marked, None, true);
+        }
+        match done {
             Replaced::Checked(caret) => {
                 config::log(&format!("retype: {n} keys typed again with marks"));
                 let mut inner = self.inner.borrow_mut();
@@ -269,6 +311,25 @@ impl TextService_Impl {
     /// typed before the keys were kept. With `write` false, only says
     /// whether it would (`Written`).
     fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str, at: Option<ITfRange>, write: bool) -> Replaced {
+        // Word copies text an input method edits.
+        if !write || !(config::word_app() || self.rewrites_committed(ctx)) {
+            return self.replace_before_caret(ctx, from, to, at, write);
+        }
+        crate::convert_key::settle_kept();
+        let Some(Ok(kept)) = (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) else {
+            config::log("retype: clipboard cannot be kept, left as typed");
+            return Replaced::No;
+        };
+        let done = self.replace_before_caret(ctx, from, to, at, write);
+        if matches!(done, Replaced::No) {
+            crate::convert_key::drop_kept();
+        } else {
+            crate::convert_key::after_typing_edit(kept);
+        }
+        done
+    }
+
+    fn replace_before_caret(&self, ctx: &ITfContext, from: &str, to: &str, at: Option<ITfRange>, write: bool) -> Replaced {
         let done = Rc::new(RefCell::new(Replaced::No));
         let out = done.clone();
         let (ctx2, from, mut to) = (ctx.clone(), from.to_owned(), to.to_owned());
@@ -299,7 +360,9 @@ impl TextService_Impl {
             // Nor to text after the caret: `boo` typed before a `k` is `book`.
             let continues = !from.ends_with(char::is_whitespace)
                 && edit::char_after(&sel, ec)?.is_some_and(joins);
-            if joined || continues {
+            // A path or a command pasted before the keys goes on with them.
+            let slash = lead.ends_with('/') && wingosen_typing::raw_after_slash_on();
+            if joined || continues || slash {
                 config::detail("retype: joined to the text around it");
                 return Ok(());
             }
