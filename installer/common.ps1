@@ -1587,7 +1587,7 @@ function Install-SettingsWindow([string]$from) {
                     # may not be readable, which a copy needs.
                     if (-not [NgoSen.Native]::MoveFileEx("$target.bak", $target, 1)) {
                         # A blocked file may be deleted, but not written over.
-                        Remove-Item $target -Force -ErrorAction SilentlyContinue
+                        if (Test-FileTaken $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
                         Copy-Item "$target.bak" $target -Force -ErrorAction Stop
                     }
                 }
