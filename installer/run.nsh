@@ -198,6 +198,8 @@ Function WaitScript
           ${Break}
         ${EndIf}
       ${Loop}
+      ; cmd.exe may still have "ended" open, and the folder could not be removed.
+      Sleep 300
       ${Break}
     ${EndIf}
     ${If} ${FileExists} "$Stage\ended"
