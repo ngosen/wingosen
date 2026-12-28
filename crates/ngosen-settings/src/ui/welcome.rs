@@ -23,9 +23,8 @@ enum Step {
 
 pub struct Welcome {
     pick: Style,
-    /// With Ngó Sen alone, nothing but its V / E is next to the clock. Not on Windows 10, which puts
-    /// that icon behind the arrow and keeps a mark of its own there.
-    only_letter: bool,
+    /// Windows would show no language next to the clock with Ngó Sen alone.
+    english_only: bool,
     step: Step,
 }
 
@@ -37,7 +36,7 @@ impl Welcome {
         let english_only = checks::english_only();
         Welcome {
             pick: if english_only { Style::Alone } else { Style::Windows },
-            only_letter: english_only && !sys::windows10(),
+            english_only,
             step: Step::Asking { failed: false },
         }
     }
@@ -176,7 +175,7 @@ pub fn fit(hwnd: HWND) {
 }
 
 pub fn lay(p: &mut Pen) {
-    let Some((pick, only_letter, step)) = p.app.welcome.as_ref().map(|w| (w.pick, w.only_letter, w.step)) else {
+    let Some((pick, english_only, step)) = p.app.welcome.as_ref().map(|w| (w.pick, w.english_only, w.step)) else {
         return;
     };
     let (k, title) = (p.app.look, p.app.welcome.as_ref().map_or("", Welcome::title));
@@ -187,12 +186,12 @@ pub fn lay(p: &mut Pen) {
     if let Step::Told { restart } = step {
         told(p, pick, restart);
     } else {
-        let alone = if only_letter {
+        let alone = if english_only {
             "Chỉ còn chữ V / E của Ngó Sen cạnh đồng hồ. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”."
         } else {
             "Ngó Sen gõ cả tiếng Việt lẫn tiếng Anh. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”."
         };
-        option(p, Style::Alone, pick, "Giống UniKey", "Ctrl+Shift", alone, !only_letter);
+        option(p, Style::Alone, pick, "Giống UniKey", "Ctrl+Shift", alone, !english_only);
         p.y += p.px(8);
         let windows = "Hợp với máy gõ thêm tiếng Nhật, Hàn, Trung. Windows hiện VIE / ENG cạnh đồng hồ.";
         option(p, Style::Windows, pick, "Theo Windows", "Win+Space", windows, true);
@@ -222,10 +221,6 @@ fn told(p: &mut Pen, pick: Style, restart: bool) {
     let text = p.c.text(how, body, k.ink, 0, 0, p.x + p.w - left, false);
     p.say(how, body, k.ink, left, mid - text / 2, p.x + p.w - left);
     p.y += tall + p.px(12);
-    if pick == Style::Alone && sys::windows10() {
-        let place = "Chữ V / E nằm trong mũi tên ^ cạnh đồng hồ. Kéo nó ra ngoài thì lúc nào cũng thấy.";
-        p.y += p.say(place, body, k.ink, p.x, p.y, p.w) + p.px(12);
-    }
     let note = if restart {
         "Khởi động lại máy một lần rồi hãy gõ: trước đó, hàng phím số có thể ra chữ ă, â, ê."
     } else {
