@@ -103,7 +103,8 @@ Section
   SetDetailsPrint none
   SetOutPath "$Stage"
   File /r /x ngosen-tray.exe /x ngosen-update.exe "${PACKAGE}\*.*"
-  ; Typing works without them: an antivirus that refuses a file does not stop setup.
+  ; An antivirus often refuses these two. Skipped here without NSIS's own retry
+  ; box: install.ps1 finds them missing and stops with the reason.
   SetOutPath "$Stage\settings"
   SetOverwrite try
   File "${PACKAGE}\settings\ngosen-tray.exe"
@@ -153,6 +154,9 @@ Section
     SetDetailsView show
     ${If} $1 = ${EXIT_REFUSED}
       DetailPrint "Chưa cài, chưa có gì thay đổi. Dòng trên cho biết lý do: máy chưa hỗ trợ, hoặc cần khởi động lại máy rồi cài lại."
+    ${ElseIf} $Blocked != ""
+      DetailPrint "Cài không xong: tệp $Blocked đã bị xoá hoặc bị chặn, có thể do phần mềm diệt virus."
+      !insertmacro OfferLog "Chưa cài được Ngó Sen ${VERSION}.$\r$\n$\r$\nTệp $Blocked đã bị xoá hoặc bị chặn, có thể do phần mềm diệt virus. Hãy cho phép tệp này trong phần mềm diệt virus rồi chạy lại bộ cài."
     ${Else}
       DetailPrint "Cài không xong (mã $1). Xem lỗi ở trên, khởi động lại máy rồi thử lại."
       !insertmacro OfferLog "Cài Ngó Sen không xong. Các dòng trong cửa sổ cài đặt cho biết đã dừng ở đâu."

@@ -1350,8 +1350,6 @@ $RunValue = 'NgoSen'
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
-# Typing works without these: an antivirus that takes one must not stop the install.
-$OptionalFiles = @($TrayExe, $UpdateExe)
 
 # Whether an antivirus took or blocks a file that was just written.
 function Test-FileTaken([string]$path) {
@@ -1363,10 +1361,14 @@ function Test-FileTaken([string]$path) {
     }
 }
 
-function Write-FileTaken([string]$name) {
-    $lost = if ($name -eq $TrayExe) { 'the icon by the clock is missing' } else { 'new releases are not announced' }
-    Write-Host "An antivirus seems to have removed $name. Typing works without it, but $lost." -ForegroundColor Yellow
+# Stops the install: without the tray, switching, notices and repairs are missing.
+function Assert-FileNotTaken([string]$path, [string]$name) {
+    if (-not (Test-FileTaken $path)) { return }
+    # setup.exe looks for this line, and says what to do.
+    Write-Host "$BlockedLine$name"
+    throw "$name was removed or blocked, probably by an antivirus. Restore and allow it there, then install again."
 }
+$BlockedLine = 'Blocked file: '
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
@@ -1406,8 +1408,7 @@ function Stop-SettingsWindow {
 # version working.
 function Test-SettingsWindowReady([string]$from) {
     foreach ($name in $SettingsFiles) {
-        if ($OptionalFiles -contains $name) { continue }
-        if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
+        Assert-FileNotTaken (Join-Path $from $name) $name
     }
     # A file queued for deletion at restart would take the new copy with it.
     $pending = Get-PendingRestartPaths
@@ -1508,16 +1509,6 @@ function Remove-DiacriticsFiles {
     $left
 }
 
-# Puts a staged file where none is; an optional one an antivirus took is skipped.
-function Move-StagedFile([string]$name) {
-    $target = Join-Path $Dest $name
-    try { [IO.File]::Move("$target.new", $target) }
-    catch {
-        if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
-        Write-FileTaken $name
-    }
-}
-
 function Install-SettingsWindow([string]$from) {
     # Every file is copied beside its target first: a copy that fails leaves
     # the installed window whole.
@@ -1527,10 +1518,11 @@ function Install-SettingsWindow([string]$from) {
             Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
             try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
             catch {
-                if ($OptionalFiles -notcontains $name) { throw }
-                if (-not ((Test-FileTaken (Join-Path $from $name)) -or (Test-FileTaken (Join-Path $Dest "$name.new")))) { throw }
+                Assert-FileNotTaken (Join-Path $from $name) $name
+                throw
             }
         }
+        foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest "$name.new") $name }
     } catch {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
         throw
@@ -1542,21 +1534,11 @@ function Install-SettingsWindow([string]$from) {
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
-            if ($OptionalFiles -contains $name -and (Test-FileTaken "$target.new")) {
-                Write-FileTaken $name
-                continue
-            }
             $touched += $name
             if (Test-Path $target) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
                     $err = $_
-                    # Taken since the check above: the old file is still in place.
-                    if ($OptionalFiles -contains $name -and -not (Test-Path "$target.bak") -and (Test-FileTaken "$target.new")) {
-                        $touched = @($touched | Where-Object { $_ -ne $name })
-                        Write-FileTaken $name
-                        continue
-                    }
                     # Defender lets an old file it reports be deleted, but not
                     # replaced, renamed or read. Nothing is lost: the file was
                     # of no use any more. Any other failure stays one, as does
@@ -1572,11 +1554,13 @@ function Install-SettingsWindow([string]$from) {
                         Remove-Item $target -Force -ErrorAction SilentlyContinue
                         if (Test-Path $target) { throw $err }
                     }
-                    Move-StagedFile $name
+                    [IO.File]::Move("$target.new", $target)
                 }
             }
-            else { Move-StagedFile $name }
+            else { [IO.File]::Move("$target.new", $target) }
         }
+        # An antivirus may take a file only once it is in place.
+        foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest $name) $name }
     } catch {
         # Put back what was replaced, so the installed window still opens.
         foreach ($name in $touched) {
@@ -1590,7 +1574,7 @@ function Install-SettingsWindow([string]$from) {
                     }
                 }
                 # A new file that was moved in goes; one still staged was never placed.
-                elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
+                elseif (-not (Test-Path "$target.new") -and (Test-Path $target)) { Remove-Item $target -Force -ErrorAction Stop }
             } catch { $keepBackups = $true }
         }
         throw
