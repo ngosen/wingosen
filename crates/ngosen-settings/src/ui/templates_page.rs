@@ -122,7 +122,8 @@ pub fn commit(hwnd: HWND, say: bool) -> bool {
 /// The box for when it expands: saved at once, as leaving a field is.
 pub fn pick_scope(hwnd: HWND, scope: Scope) {
     with(|a| a.state.template.scope = scope);
-    commit(hwnd, true);
+    // Why it cannot be saved yet is already told under the text.
+    commit(hwnd, false);
     refresh(hwnd);
 }
 
