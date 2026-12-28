@@ -158,6 +158,13 @@ pub fn may_close(hwnd: HWND) -> bool {
 
 /// Makes the window as tall as what it says, within the screen.
 pub fn fit(hwnd: HWND) {
+    // The height is the one at the width the window has: opened wider, its
+    // text takes more lines once it is narrowed.
+    fit_once(hwnd);
+    fit_once(hwnd);
+}
+
+fn fit_once(hwnd: HWND) {
     refresh(hwnd);
     let Some((height, scale)) = with(|a| (a.height, a.scale)) else { return };
     unsafe {
