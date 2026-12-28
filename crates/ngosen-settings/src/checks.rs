@@ -22,6 +22,7 @@ use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessI
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, UnloadKeyboardLayout};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETLANGTOGGLE, SystemParametersInfoW};
 use wingosen_typing::hotkey::Hotkey;
+use wingosen_typing::language_list::KEEP_FORMATS;
 use wingosen_typing::own_mode;
 
 // Same as $Clsid and $ProfileId in installer/common.ps1.
@@ -349,7 +350,8 @@ fn typing_apps() -> Vec<&'static str> {
 /// a keyboard no longer in the list.
 fn run_script(script: &str) -> Option<i32> {
     let exe = sys::windows_folder().join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let args = ["-NoProfile", "-NonInteractive", "-Command", script];
+    let script = format!("{KEEP_FORMATS}{script}");
+    let args = ["-NoProfile", "-NonInteractive", "-Command", &script];
     std::process::Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW).status().ok()?.code()
 }
 
@@ -670,6 +672,17 @@ pub fn add_keyboard() -> bool {
 /// and nothing changes when Ngó Sen is back already, also under English.
 pub fn put_keyboard_back() -> bool {
     add("lost")
+}
+
+/// The same under English, in the style it was in: only `Alone` has the user's plain keyboards saved.
+pub fn put_back_under_english() -> bool {
+    if in_user_list() {
+        return true;
+    }
+    let saved = user_value(NGOSEN, "RemovedEnglish").and_then(|v| v.as_list()).unwrap_or_default();
+    let style = if saved.iter().any(|k| !k.is_empty()) { Style::Alone } else { Style::English };
+    let (language, layout) = toggles();
+    set_switching(style, Some(style), switching::key(style, &language, &layout))
 }
 
 fn add(lost: &str) -> bool {

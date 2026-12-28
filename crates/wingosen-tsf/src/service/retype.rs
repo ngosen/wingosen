@@ -291,6 +291,8 @@ impl TextService_Impl {
             && !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret.clone()), false), Replaced::No);
         if claim {
             self.inner.borrow_mut().rescue.done = Some(Rescued { claimed: Some(vk), ..r });
+        } else if vk == VK_ESCAPE.0 as usize {
+            config::log(&format!("retype: Esc left to the app {} ms after", r.at.elapsed().as_millis()));
         }
         claim
     }
@@ -361,6 +363,7 @@ impl TextService_Impl {
             if let Some(at) = &at
                 && !unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
             {
+                config::detail("retype: the caret is elsewhere");
                 return Ok(());
             }
             let units = from.encode_utf16().count();
@@ -369,7 +372,10 @@ impl TextService_Impl {
             // it is written back as it was.
             let nbsp = from.ends_with(' ') && before.ends_with('\u{a0}');
             let read = if nbsp { format!("{} ", &before[..before.len() - '\u{a0}'.len_utf8()]) } else { before };
-            let Some(lead) = read.strip_suffix(from.as_str()) else { return Ok(()) };
+            let Some(lead) = read.strip_suffix(from.as_str()) else {
+                config::detail(&format!("retype: other text before the caret ({} of {units})", read.encode_utf16().count()));
+                return Ok(());
+            };
             // A lone half of a surrogate pair reads as U+FFFD: not a word start.
             let joined = !from.starts_with(char::is_whitespace)
                 && lead.chars().next_back().is_some_and(joins);
