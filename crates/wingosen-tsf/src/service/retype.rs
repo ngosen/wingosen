@@ -378,7 +378,7 @@ impl TextService_Impl {
                 && edit::char_after(&sel, ec)?.is_some_and(joins);
             // A path or a command pasted before the keys goes on with them.
             let slash = wingosen_typing::raw_after_slash_on()
-                && wingosen_typing::run_in(lead, true).is_some_and(wingosen_typing::starts_with_slash);
+                && (lead.ends_with('/') || wingosen_typing::run_in(lead, true).is_some_and(wingosen_typing::starts_with_slash));
             if joined || continues || slash {
                 config::detail("retype: joined to the text around it");
                 return Ok(());
