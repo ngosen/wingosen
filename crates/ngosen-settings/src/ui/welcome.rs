@@ -18,23 +18,14 @@ const ASK: &str = "Chuyển Anh/Việt bằng cách nào?";
 enum Step {
     Asking { failed: bool },
     Changing,
-    Told { restart: Restart },
-}
-
-/// What a restart of Windows is still needed for.
-#[derive(Clone, Copy, PartialEq)]
-enum Restart {
-    None,
-    /// Windows' own Vietnamese layout is loaded until then.
-    Digits,
-    /// Windows 10 shows V / E next to the clock only from the next sign-in; typing is right before it.
-    Icon,
+    Told { restart: bool },
 }
 
 pub struct Welcome {
     pick: Style,
-    /// Windows would show no language next to the clock with Ngó Sen alone.
-    english_only: bool,
+    /// With Ngó Sen alone, nothing but its V / E is next to the clock. Not on Windows 10, which puts
+    /// that icon behind the arrow and keeps a mark of its own there.
+    only_letter: bool,
     step: Step,
 }
 
@@ -46,7 +37,7 @@ impl Welcome {
         let english_only = checks::english_only();
         Welcome {
             pick: if english_only { Style::Alone } else { Style::Windows },
-            english_only,
+            only_letter: english_only && !sys::windows10(),
             step: Step::Asking { failed: false },
         }
     }
@@ -92,6 +83,9 @@ pub fn other(hwnd: HWND, act: Act) {
 
 pub fn pushed(hwnd: HWND, id: Id) {
     match id {
+        // A screen reader can hold the button, or a choice, after the answer.
+        DONE_BUTTON
+            if with(|a| a.welcome.as_ref().is_some_and(|w| matches!(w.step, Step::Asking { .. }))) != Some(true) => {}
         DONE_BUTTON => done(hwnd),
         // The window stays until Windows closes it: a restart may be refused.
         RESTART => sys::restart_windows(),
@@ -125,15 +119,7 @@ fn done(hwnd: HWND) {
 const FAILED: &str = "Không đổi được. Bấm Xong để thử lại, hoặc chọn Theo Windows.";
 
 fn tell(hwnd: HWND) {
-    let alone = with(|a| a.welcome.as_ref().is_some_and(|w| w.pick == Style::Alone)) == Some(true);
-    let restart = if checks::sign_in_pending() {
-        Restart::Digits
-    } else if alone && sys::windows10() {
-        Restart::Icon
-    } else {
-        Restart::None
-    };
-    step(hwnd, Step::Told { restart });
+    step(hwnd, Step::Told { restart: checks::sign_in_pending() });
     // Not on the restart: a second Enter must not close the user's apps.
     focus(hwnd, push(CLOSE), false);
     access::changed(hwnd);
@@ -190,7 +176,7 @@ pub fn fit(hwnd: HWND) {
 }
 
 pub fn lay(p: &mut Pen) {
-    let Some((pick, english_only, step)) = p.app.welcome.as_ref().map(|w| (w.pick, w.english_only, w.step)) else {
+    let Some((pick, only_letter, step)) = p.app.welcome.as_ref().map(|w| (w.pick, w.only_letter, w.step)) else {
         return;
     };
     let (k, title) = (p.app.look, p.app.welcome.as_ref().map_or("", Welcome::title));
@@ -201,12 +187,12 @@ pub fn lay(p: &mut Pen) {
     if let Step::Told { restart } = step {
         told(p, pick, restart);
     } else {
-        let alone = if english_only {
+        let alone = if only_letter {
             "Chỉ còn chữ V / E của Ngó Sen cạnh đồng hồ. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”."
         } else {
             "Ngó Sen gõ cả tiếng Việt lẫn tiếng Anh. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”."
         };
-        option(p, Style::Alone, pick, "Giống UniKey", "Ctrl+Shift", alone, !english_only);
+        option(p, Style::Alone, pick, "Giống UniKey", "Ctrl+Shift", alone, !only_letter);
         p.y += p.px(8);
         let windows = "Hợp với máy gõ thêm tiếng Nhật, Hàn, Trung. Windows hiện VIE / ENG cạnh đồng hồ.";
         option(p, Style::Windows, pick, "Theo Windows", "Win+Space", windows, true);
@@ -222,7 +208,7 @@ pub fn lay(p: &mut Pen) {
     p.app.height = p.y + p.app.scroll + p.px(24);
 }
 
-fn told(p: &mut Pen, pick: Style, restart: Restart) {
+fn told(p: &mut Pen, pick: Style, restart: bool) {
     let k = p.app.look;
     let (keys, how) = match pick {
         Style::Alone => ("Ctrl+Shift", "Chuyển Anh/Việt. Chữ V là gõ tiếng Việt, E là gõ tiếng Anh."),
@@ -236,18 +222,17 @@ fn told(p: &mut Pen, pick: Style, restart: Restart) {
     let text = p.c.text(how, body, k.ink, 0, 0, p.x + p.w - left, false);
     p.say(how, body, k.ink, left, mid - text / 2, p.x + p.w - left);
     p.y += tall + p.px(12);
-    let note = match restart {
-        Restart::None => "App đang mở cần mở lại mới gõ được tiếng Việt.",
-        Restart::Digits => "Khởi động lại máy một lần rồi hãy gõ: trước đó, hàng phím số có thể ra chữ ă, â, ê.",
-        Restart::Icon => {
-            "Gõ được ngay, app đang mở thì cần mở lại. Khởi động lại máy một lần thì chữ V / E mới hiện cạnh đồng hồ."
-        }
-    };
-    let buttons: &[(Id, &'static str)] = if restart == Restart::None {
-        &[(CLOSE, "Đóng")]
+    if pick == Style::Alone && sys::windows10() {
+        let place = "Chữ V / E nằm trong mũi tên ^ cạnh đồng hồ. Kéo nó ra ngoài thì lúc nào cũng thấy.";
+        p.y += p.say(place, body, k.ink, p.x, p.y, p.w) + p.px(12);
+    }
+    let note = if restart {
+        "Khởi động lại máy một lần rồi hãy gõ: trước đó, hàng phím số có thể ra chữ ă, â, ê."
     } else {
-        &[(CLOSE, "Để sau"), (RESTART, "Khởi động lại")]
+        "App đang mở cần mở lại mới gõ được tiếng Việt."
     };
+    let buttons: &[(Id, &'static str)] =
+        if restart { &[(CLOSE, "Để sau"), (RESTART, "Khởi động lại")] } else { &[(CLOSE, "Đóng")] };
     p.y += p.say(note, body, k.ink, p.x, p.y, p.w) + p.px(20);
     p.rule(k.hair);
     footer(p, "Đổi cách chuyển trong Cài đặt, trang Gõ chữ.", k.soft, buttons);

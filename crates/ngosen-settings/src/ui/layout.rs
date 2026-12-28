@@ -983,6 +983,7 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     let mut p = Pen { app, c, x: 0, y: 0, w: 0, app_top: 0, paint };
     if p.app.welcome.is_some() {
         p.app.view = whole;
+        p.c.set_clip(whole);
         welcome::lay(&mut p);
         p.page_bar();
         return;

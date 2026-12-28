@@ -1607,7 +1607,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             // Held down, the key that answers would go on to close what the window says next.
             WM_KEYDOWN
                 if lp >> 30 & 1 == 1
-                    && matches!(wp as u16, VK_RETURN | VK_SPACE)
+                    && matches!(wp as u16, VK_RETURN | VK_SPACE | VK_ESCAPE)
                     && with(|a| a.welcome.is_some()) == Some(true) =>
             {
                 0
