@@ -672,6 +672,17 @@ pub fn put_keyboard_back() -> bool {
     add("lost")
 }
 
+/// The same under English, in the style it was in: only `Alone` has the user's plain keyboards saved.
+pub fn put_back_under_english() -> bool {
+    if in_user_list() {
+        return true;
+    }
+    let saved = user_value(NGOSEN, "RemovedEnglish").and_then(|v| v.as_list()).unwrap_or_default();
+    let style = if saved.iter().any(|k| !k.is_empty()) { Style::Alone } else { Style::English };
+    let (language, layout) = toggles();
+    set_switching(style, Some(style), switching::key(style, &language, &layout))
+}
+
 fn add(lost: &str) -> bool {
     let code = run_script(&ADD.replace("{ours}", NGO_SEN).replace("{lost}", lost).replace("{suffix}", TIP_SUFFIX));
     // At once: whatever fails later must not hide the restart.

@@ -140,21 +140,27 @@ pub fn ngosen_listed() -> Option<bool> {
     ngosen_language().map(|l| l.is_some())
 }
 
-/// Whether Vietnamese lost only its Ngo Sen entry while Windows still offers
-/// it: the order of the keyboards still names it. Windows updates both when the
+/// The language that lost only its Ngo Sen entry while Windows still offers
+/// it: the order of its keyboards still names it. Windows updates both when the
 /// user takes a keyboard off; a program that only writes the list does not. The
 /// order alone is not enough: it outlives a language taken off whole.
-pub fn ngosen_overwritten() -> bool {
-    ngosen_listed() == Some(false)
-        && languages().is_some_and(|l| l.iter().any(|l| l.eq_ignore_ascii_case("vi")))
-        && ngosen_in_order()
+pub fn ngosen_overwritten() -> Option<u16> {
+    if ngosen_listed() != Some(false) {
+        return None;
+    }
+    let languages = languages()?;
+    crate::state::HOMES
+        .into_iter()
+        .find(|(id, tag)| languages.iter().any(|l| l.eq_ignore_ascii_case(tag)) && ngosen_in_order(*id))
+        .map(|(id, _)| id)
 }
 
-fn ngosen_in_order() -> bool {
-    // GUID_TFCAT_TIP_KEYBOARD, then the place in the order.
-    const ORDER: &str = "Software\\Microsoft\\CTF\\SortOrder\\AssemblyItem\\0x0000042a\\{34745C63-B2F0-4784-8B67-5E12C8701A31}";
+fn ngosen_in_order(language: u16) -> bool {
     (0..32).any(|place| {
-        let key = HSTRING::from(format!("{ORDER}\\{place:08x}"));
+        // GUID_TFCAT_TIP_KEYBOARD, then the place in the order.
+        let key = HSTRING::from(format!(
+            "Software\\Microsoft\\CTF\\SortOrder\\AssemblyItem\\{language:#010x}\\{{34745C63-B2F0-4784-8B67-5E12C8701A31}}\\{place:08x}"
+        ));
         string_at(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), w!("CLSID"))
             .is_some_and(|id| id.eq_ignore_ascii_case("{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}"))
     })
