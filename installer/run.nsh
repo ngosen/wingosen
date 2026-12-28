@@ -47,6 +47,7 @@ Var Seen
 Var Last
 Var Idle
 Var Told
+Var Free
 
 ; Adds the line on the stack to the log.
 Function Note
@@ -182,6 +183,7 @@ Function WaitScript
   StrCpy $Code ""
   StrCpy $Idle 0
   StrCpy $Told 0
+  StrCpy $Free 0
   ${Do}
     Sleep 200
     IntOp $Idle $Idle + 200
@@ -205,6 +207,23 @@ Function WaitScript
         StrCpy $Code "ended"
       ${EndIf}
       ${Break}
+    ${EndIf}
+    ; cmd.exe holds console.txt open for writing while PowerShell runs. Free for
+    ; two seconds with no "ended" file: the window was closed.
+    ${If} ${FileExists} "$Stage\console.txt"
+      ClearErrors
+      FileOpen $R1 "$Stage\console.txt" a
+      ${If} ${Errors}
+        StrCpy $Free 0
+      ${Else}
+        FileClose $R1
+        IntOp $Free $Free + 1
+      ${EndIf}
+      ${If} $Free >= 10
+        !insertmacro Note "the PowerShell window was closed"
+        StrCpy $Code "ended"
+        ${Break}
+      ${EndIf}
     ${EndIf}
     ${If} $Idle >= ${QUIET_TOLD}
     ${AndIf} $Told == 0
@@ -257,11 +276,13 @@ FunctionEnd
 ; Runs SCRIPT from $Stage and leaves its exit code in $0, its lines in the
 ; details view and the log. Started through cmd.exe, which keeps what
 ; PowerShell itself prints and leaves a file when PowerShell has ended: a
-; script that ends without its last line is then not waited for. Hidden from
-; its start, so there is no console to close. The profiler variables would
-; make PowerShell load a DLL named in the user's environment.
+; script that ends without its last line is then not waited for. Its
+; window is shown, as antivirus programs distrust a hidden PowerShell, and says
+; what it is; WaitScript notices when it is closed. The profiler variables
+; would make PowerShell load a DLL named in the user's environment.
 !macro RunScript SCRIPT OPTIONS
   Delete "$Stage\ended"
+  Delete "$Stage\console.txt"
   !insertmacro Note "starting ${SCRIPT}"
   StrCpy $Seen 0
   ClearErrors
@@ -273,7 +294,7 @@ FunctionEnd
   StrCpy $Last "starting Windows PowerShell"
   ClearErrors
   SetDetailsPrint none
-  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_HIDE
+  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "title Ngó Sen&echo Ngó Sen đang chạy. Cửa sổ này tự đóng khi xong, xin đừng tắt.&set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_SHOWNOACTIVATE
   SetDetailsPrint both
   ${If} ${Errors}
     StrCpy $Code "ended"
