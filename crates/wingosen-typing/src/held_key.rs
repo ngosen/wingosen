@@ -3,7 +3,7 @@
 //! text late: deleting a key already typed there loses letters.
 
 use crate::macros::{symbol_key_starts, symbol_text};
-use crate::symbol_run::{builds_words, candidates};
+use crate::symbol_run::{builds_words, candidates, symbol_match};
 use crate::{MAX_WORD_CHARS, Word, joins_word, raw_after_slash_on, trailing_word};
 
 /// The keys typed and what they show: words between digits and symbols, as a
@@ -93,8 +93,7 @@ impl HeldKey {
         let keys = self.keys.as_deref()?;
         let ends = end.is_none_or(|c| c == ' ' || (c.is_ascii_punctuation() && keys.ends_with(|l: char| l.is_ascii_alphanumeric())));
         // Symbols before the key stay as typed (`(` of `(>=`).
-        ends.then(|| candidates(keys).find_map(|k| symbol_text(k).map(|t| format!("{}{t}", &keys[..keys.len() - k.len()]))))
-            .flatten()
+        ends.then(|| symbol_match(keys, symbol_text).map(|m| m.with_lead())).flatten()
     }
 
     /// What is written when the keys are no such macro key, the character
