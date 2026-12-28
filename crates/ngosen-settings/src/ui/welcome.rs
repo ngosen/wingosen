@@ -186,14 +186,11 @@ pub fn lay(p: &mut Pen) {
     if let Step::Told { restart } = step {
         told(p, pick, restart);
     } else {
-        let alone = if english_only {
-            "Chỉ còn chữ V / E của Ngó Sen cạnh đồng hồ. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”."
-        } else {
-            "Ngó Sen gõ cả tiếng Việt lẫn tiếng Anh. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”."
-        };
+        let alone =
+            "Quên bật tiếng Việt thì bấm Ctrl+Shift, “tieengs” thành “tiếng”. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”.";
         option(p, Style::Alone, pick, "Giống UniKey", "Ctrl+Shift", alone, !english_only);
         p.y += p.px(8);
-        let windows = "Hợp với máy gõ thêm tiếng Nhật, Hàn, Trung. Windows hiện VIE / ENG cạnh đồng hồ.";
+        let windows = "Hợp với máy gõ thêm tiếng Nhật, Hàn, Trung. Không có gõ tắt khi gõ tiếng Anh, cũng không sửa được chữ gõ lúc quên bật tiếng Việt.";
         option(p, Style::Windows, pick, "Theo Windows", "Win+Space", windows, true);
         p.y += p.px(20);
         p.rule(k.hair);

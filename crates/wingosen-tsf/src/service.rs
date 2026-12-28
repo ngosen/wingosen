@@ -51,6 +51,9 @@ use crate::repost;
 use crate::sta::Sta;
 use wingosen_typing::own_mode::{self, TapGoes};
 
+mod retype;
+use retype::Rescue;
+
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
@@ -438,6 +441,8 @@ struct Inner {
     /// at the last key, and the replacement planned for this Space.
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
+    /// Cứu chữ, see `retype`.
+    rescue: Rescue,
     /// When the last key went to `symbols`.
     symbol_at: u64,
     symbol_edit: Option<SymbolEdit>,
@@ -669,6 +674,7 @@ impl TextService {
                 quick_presses: None,
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
+                rescue: Rescue::default(),
                 symbol_at: 0,
                 symbol_edit: None,
                 paste_edit: None,
@@ -6429,6 +6435,7 @@ impl TextService_Impl {
                 after.moved();
             }
             inner.firefox_end = None;
+            inner.rescue.forget();
             inner.quick.forget();
             let just_now = now_ms().saturating_sub(inner.symbol_at) <= MOVED_LETTER_MS;
             inner.symbols.field_changed(just_now);
@@ -6935,6 +6942,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_erase = config::console_erase();
                     config::console_may_change();
                     inner.lock_key = config::lock_word_key();
+                    inner.rescue.on = config::retype_after_switch();
                     config::load_own_rule();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
@@ -7018,6 +7026,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.window_back_at = None;
                 inner.retoned = None;
                 inner.retone_plan = None;
+                inner.rescue.forget();
             }
             if foreground.as_bool() {
                 // The icon may have come or gone while another app was in front.
@@ -7044,6 +7053,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.tap_down(wparam.0);
                 let plan = self.plan_english_all(pic.as_ref(), wparam.0);
                 self.inner.borrow_mut().tested = Some((wparam.0, plan));
+                self.follow_english_key(pic.as_ref(), wparam.0, lparam.0, plan == Plan::Pass, true);
                 return Ok((plan != Plan::Pass).into());
             }
             self.watch_overwrite(wparam.0);
@@ -7059,6 +7069,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             if self.keyboard_off(ctx) {
                 return Ok(self.replaced_key(ctx, wparam.0).is_some().into());
+            }
+            if self.rescue_key(ctx, wparam.0) {
+                return Ok(true.into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
@@ -7088,6 +7101,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.tap_down(wparam.0);
                 let tested = self.inner.borrow_mut().tested.take().filter(|(vk, _)| *vk == wparam.0);
                 let plan = tested.map_or_else(|| self.plan_english_all(pic.as_ref(), wparam.0), |(_, plan)| plan);
+                self.follow_english_key(pic.as_ref(), wparam.0, lparam.0, plan == Plan::Pass, false);
                 let Some(ctx) = pic.as_ref() else {
                     return Ok(matches!(plan, Plan::Behind(c) if self.queue_keys(0, &c.to_string())).into());
                 };
@@ -7111,6 +7125,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(self.type_replaced(ctx, wparam.0).into());
             }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
+                return Ok(true.into());
+            }
+            if self.take_back_rescue(ctx, wparam.0) {
                 return Ok(true.into());
             }
             let tested = self.inner.borrow_mut().tested.take();
@@ -7328,6 +7345,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::no_scan_code(l) {
                 crate::convert_key::paste::came_up(w.0);
             }
+            self.inner.borrow_mut().rescue.key_up(w.0);
             if self.inner.borrow().english {
                 self.tap_up(pic.as_ref(), w.0);
                 return Ok(false.into());
@@ -7345,6 +7363,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::no_scan_code(l) {
                 crate::convert_key::paste::came_up(w.0);
             }
+            self.inner.borrow_mut().rescue.key_up(w.0);
             if self.inner.borrow().english {
                 self.tap_up(pic.as_ref(), w.0);
                 return Ok(false.into());
@@ -7585,6 +7604,7 @@ impl TextService_Impl {
         if english == std::mem::replace(&mut self.inner.borrow_mut().english, english) {
             return;
         }
+        let kept = self.inner.borrow_mut().rescue.take();
         self.leave_typed_text();
         let mut inner = self.inner.borrow_mut();
         forget_kept_words(&mut inner);
@@ -7603,6 +7623,9 @@ impl TextService_Impl {
             button.redraw_icon();
         }
         config::log(if english { "mode: English" } else { "mode: Vietnamese" });
+        if !english && let Some(ctx) = self.focused_context() {
+            self.retype_kept(&ctx, kept);
+        }
     }
 
     /// Switches the mode for every app, in place of ngosen-tray.
@@ -7691,6 +7714,7 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
+        inner.rescue.on = config::retype_after_switch();
         inner.convert_key = config::convert_key();
         inner.quick_options = config::quick_options();
         inner.quick.forget();
@@ -8214,6 +8238,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
                 // Another field: a sentence or a pair started here does not
                 // go on there.
                 inner.capital.forget();
+                inner.rescue.forget();
                 inner.quick.forget();
                 inner.symbols.forget();
             }
@@ -8228,6 +8253,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
                 // Another field: a sentence or a pair started here does not
                 // go on there.
                 inner.capital.forget();
+                inner.rescue.forget();
                 inner.quick.forget();
                 inner.symbols.forget();
             }
