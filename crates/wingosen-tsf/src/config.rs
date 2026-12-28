@@ -616,8 +616,8 @@ static MACROS_LOADING: Mutex<()> = Mutex::new(());
 
 /// Gives the typing core the user's macros and the chat abbreviations: the
 /// Macros, CapitalizeMacros and ChatShorthand switches, and the table in the
-/// subkey Macros (value Table, lines of "abbreviation<TAB>text", and value
-/// Templates, see `split_table`). The subkey
+/// subkey Macros (lines of "abbreviation<TAB>text", see `StoredTable`), those
+/// for typing English by themselves. The subkey
 /// is not readable from app containers (Start search), where macros then stay
 /// off. Read on each activation and each save: a save while no service in the
 /// process was active reaches it at the next activation. Unchanged, it costs
@@ -626,20 +626,29 @@ pub fn load_macros() {
     let _loading = MACROS_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
     let on = wingosen_typing::macros_on(dword_value(&w!("Macros")));
     let capitalize = wingosen_typing::capitalize_macros(dword_value(&w!("CapitalizeMacros")));
-    let lines = if on { macro_lines() } else { Vec::new() };
-    log(&format!("macros: {}, {} lines", if on { "on" } else { "off" }, lines.len()));
+    let stored = if on { stored_macros() } else { Default::default() };
+    let both = dword_value(&w!("MacrosInEnglish")) == Some(1);
+    let lines = wingosen_typing::join_table(stored.lines.clone(), &stored.apart);
+    let english = wingosen_typing::english_table(stored, both);
+    log(&format!("macros: {}, {} lines, {} in English", if on { "on" } else { "off" }, lines.len(), english.len()));
     wingosen_typing::set_macros(on, capitalize, lines);
+    wingosen_typing::set_english_macros(capitalize, english);
     let chat = wingosen_typing::chat_shorthand_on(default_was_on(&w!("ChatShorthand")));
     let file = if chat { kept_shorthand_file() } else { None };
     log(&format!("chat shorthand: {}, kept keys {}", if chat { "on" } else { "off" }, if file.is_some() { "from file" } else { "none" }));
     wingosen_typing::set_chat_shorthand(chat, file.as_deref());
 }
 
-/// The table's lines; none when the subkey is missing, unreadable or too
+/// The stored table; empty when the subkey is missing, unreadable or too
 /// large. The text is never logged.
-fn macro_lines() -> Vec<String> {
+fn stored_macros() -> wingosen_typing::StoredTable {
     let part = |value| multi_sz(w!("Software\\NgoSen\\Macros"), value);
-    wingosen_typing::join_table(part(w!("Table")), &part(w!("Templates")))
+    wingosen_typing::StoredTable {
+        lines: part(w!("Table")),
+        apart: part(w!("Templates")),
+        english: part(w!("English")),
+        vietnamese: part(w!("VietnameseOnly")),
+    }
 }
 
 /// DictionaryWords: words counted as Vietnamese on top of the core's list
