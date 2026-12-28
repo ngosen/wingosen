@@ -156,7 +156,7 @@ Section
       DetailPrint "Chưa cài, chưa có gì thay đổi. Dòng trên cho biết lý do: máy chưa hỗ trợ, hoặc cần khởi động lại máy rồi cài lại."
     ${ElseIf} $Blocked != ""
       DetailPrint "Cài không xong: tệp $Blocked đã bị xoá hoặc bị chặn, có thể do phần mềm diệt virus."
-      !insertmacro OfferLog "Chưa cài được Ngó Sen ${VERSION}.$\r$\n$\r$\nTệp $Blocked đã bị xoá hoặc bị chặn, có thể do phần mềm diệt virus. Hãy cho phép tệp này trong phần mềm diệt virus rồi chạy lại bộ cài."
+      !insertmacro OfferLog "Chưa cài xong Ngó Sen ${VERSION}.$\r$\n$\r$\nTệp $Blocked đã bị xoá hoặc bị chặn, có thể do phần mềm diệt virus. Hãy cho phép tệp này trong phần mềm diệt virus rồi chạy lại bộ cài."
     ${Else}
       DetailPrint "Cài không xong (mã $1). Xem lỗi ở trên, khởi động lại máy rồi thử lại."
       !insertmacro OfferLog "Cài Ngó Sen không xong. Các dòng trong cửa sổ cài đặt cho biết đã dừng ở đâu."

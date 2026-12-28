@@ -1365,9 +1365,15 @@ function Stop-ForTakenFile([string]$name) {
     throw "$name was removed or blocked, probably by an antivirus. Restore and allow it there, then install again."
 }
 
+# A file of our own that an administrator may not read is blocked too. One that
+# is only in use, by a scan for example, is not.
+function Test-FileTaken([string]$path) {
+    try { [IO.File]::OpenRead($path).Dispose(); $false }
+    catch { (Test-TakenError $_) -or ($_.Exception.GetBaseException() -is [UnauthorizedAccessException]) }
+}
+
 function Assert-FileNotTaken([string]$path, [string]$name) {
-    try { [IO.File]::OpenRead($path).Dispose() }
-    catch { if (Test-TakenError $_) { Stop-ForTakenFile $name } }
+    if (Test-FileTaken $path) { Stop-ForTakenFile $name }
 }
 $BlockedLine = 'Blocked file: '
 # The user's own Start menu entry. Looked up when used: an account with no
@@ -1568,6 +1574,10 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest $name) $name }
     } catch {
         $err = $_
+        $last = $touched[-1]
+        # A failed Replace may hide the antivirus behind an error of its own.
+        $taken = (Test-TakenError $err) -or
+            ($placed -notcontains $last -and (Test-FileTaken (Join-Path $Dest "$last.new")))
         # Put back what was replaced, so the installed window still opens.
         foreach ($name in $touched) {
             $target = Join-Path $Dest $name
@@ -1576,6 +1586,8 @@ function Install-SettingsWindow([string]$from) {
                     # Renamed over it (MOVEFILE_REPLACE_EXISTING): the old file
                     # may not be readable, which a copy needs.
                     if (-not [NgoSen.Native]::MoveFileEx("$target.bak", $target, 1)) {
+                        # A blocked file may be deleted, but not written over.
+                        Remove-Item $target -Force -ErrorAction SilentlyContinue
                         Copy-Item "$target.bak" $target -Force -ErrorAction Stop
                     }
                 }
@@ -1584,7 +1596,7 @@ function Install-SettingsWindow([string]$from) {
                 elseif ($placed -contains $name -and (Test-Path $target)) { Remove-Item $target -Force -ErrorAction Stop }
             } catch { $keepBackups = $true }
         }
-        if (Test-TakenError $err) { Stop-ForTakenFile $touched[-1] }
+        if ($taken) { Stop-ForTakenFile $last }
         throw $err
     } finally {
         foreach ($name in $SettingsFiles) {
@@ -1629,7 +1641,7 @@ function Start-Tray {
     if (-not (Test-Path $exe)) {
         # An antivirus that stopped it left Windows' switch key off.
         Restore-TakenHotkey
-        return
+        Stop-ForTakenFile $TrayExe
     }
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
