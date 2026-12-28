@@ -105,7 +105,11 @@ Section
   File /r "${PACKAGE}\*.*"
   SetDetailsPrint both
   Call CheckUpdating
-  !insertmacro RunScript install.ps1
+  StrCpy $R5 ""
+  ${If} ${Silent}
+    StrCpy $R5 " -Silent"
+  ${EndIf}
+  !insertmacro RunScript install.ps1 $R5
   StrCpy $1 $0
   StrCpy $Ran 1
   SetErrorLevel $1
@@ -117,6 +121,11 @@ Section
     !insertmacro CleanStage
     DetailPrint "Đã cài xong Ngó Sen."
     ${If} ${Silent}
+      Return
+    ${EndIf}
+    ; That window says what these messages would, and this one makes way for it.
+    ${If} $Asks == 1
+      SetAutoClose true
       Return
     ${EndIf}
     !insertmacro MUI_HEADER_TEXT "Đã cài xong" "Ngó Sen đã có trên máy này."

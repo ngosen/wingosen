@@ -168,6 +168,9 @@ const EXITED: PCWSTR = w!("TrayExited");
 /// The argument in the Run entry, which only a sign-in passes. Must match
 /// installer/common.ps1 and ngosen-settings/src/startup.rs.
 const SIGN_IN: &str = "--sign-in";
+/// 1 from a first install until the user has said how to switch; the settings window asks and clears
+/// it (ngosen-settings/src/checks.rs).
+const ASKED: PCWSTR = w!("AskSwitching");
 /// 1 when Ngo Sen was on as the last session ended, until the next start.
 const LEFT_ON: PCWSTR = w!("TrayLeftOn");
 /// After an "off" report: a thread that ended by then was closing, not
@@ -533,6 +536,9 @@ pub fn main() {
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
+    if sys::dword(ASKED) == Some(1) {
+        run_settings(&["--welcome"]);
+    }
     sys::trim_memory();
 
     let mut msg = MSG::default();

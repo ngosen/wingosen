@@ -191,7 +191,7 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet -Log `"$report`""
+    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
     [IO.File]::WriteAllText($cmd, "@echo off`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
@@ -281,7 +281,9 @@ $LearnedFiles = @('learned-diacritics', 'kept-chat-shorthand')
 # The decision is recorded before the switches are written, so an install
 # stopped halfway decides the same when run again.
 # Run after Move-OldSettings and before this install writes the key.
-function Update-SettingsVersion {
+function Update-SettingsVersion([bool]$ask) {
+    # Left by an install stopped before it finished.
+    if (-not $ask) { Remove-ItemProperty $SettingsKey 'AskSwitching' -ErrorAction SilentlyContinue }
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
     $names = if ($key) { @($key.GetValueNames() | Where-Object { $_ }) } else { @() }
     if ($names -contains 'SettingsVersion' -and [int]$key.GetValue('SettingsVersion') -ge $SettingsVersion) { return }
@@ -306,6 +308,8 @@ function Update-SettingsVersion {
     if (-not $had -and $key.GetValueNames() -notcontains 'MacrosInEnglish') {
         Set-ItemProperty $SettingsKey 'MacrosInEnglish' 1 -Type DWord
     }
+    # The tray program then asks how to switch, once.
+    if ($ask -and -not $had) { Set-ItemProperty $SettingsKey 'AskSwitching' 1 -Type DWord }
     Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
 }
 
@@ -1574,14 +1578,18 @@ function Start-Tray {
     Set-ItemProperty $RunKey $RunValue "`"$exe`" --sign-in" -Type String
     # explorer.exe lingers a few seconds after handing the start over; started
     # from the setup's folder it would keep that folder from being removed.
-    if ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn)) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
+    if (-not ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn))) { return }
+    Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest
+    # setup.exe looks for this line: that window says the rest, so setup does not.
+    if ((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).AskSwitching -eq 1) { Write-Host $AskLine }
 }
+$AskLine = 'Choose how to switch between English and Vietnamese in the window that opens.'
 
 # The user's own entries: the tray's start at sign-in, the shortcut and what
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'KeyboardLastListed', 'TrayLeftOn', 'OwnModeEnglish') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'KeyboardLastListed', 'TrayLeftOn', 'OwnModeEnglish', 'AskSwitching') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath

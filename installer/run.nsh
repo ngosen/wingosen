@@ -26,6 +26,10 @@
 !define EXIT_FAILED 1
 !define EXIT_REFUSED 2
 !define EXIT_RESTART 3010
+; $AskLine in common.ps1.
+!define ASK_LINE "Choose how to switch between English and Vietnamese in the window that opens."
+; 1 when the tray program asks a first user how to switch.
+Var Asks
 
 ; How long the script may say nothing before the window says so, and before
 ; the wait is given up. The script is not stopped: it may be replacing files.
@@ -160,6 +164,9 @@ Function ReadLog
       ${Continue}
     ${EndIf}
     ; Lines with "#" are facts for the log only.
+    ${If} $R2 == "${ASK_LINE}"
+      StrCpy $Asks 1
+    ${EndIf}
     StrCpy $R3 $R2 1
     ${If} $R3 != "#"
     ${AndIf} $R2 != ""
@@ -253,7 +260,7 @@ FunctionEnd
 ; script that ends without its last line is then not waited for. Hidden from
 ; its start, so there is no console to close. The profiler variables would
 ; make PowerShell load a DLL named in the user's environment.
-!macro RunScript SCRIPT
+!macro RunScript SCRIPT OPTIONS
   Delete "$Stage\ended"
   !insertmacro Note "starting ${SCRIPT}"
   StrCpy $Seen 0
@@ -266,7 +273,7 @@ FunctionEnd
   StrCpy $Last "starting Windows PowerShell"
   ClearErrors
   SetDetailsPrint none
-  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_HIDE
+  ExecShell "open" "$SYSDIR\cmd.exe" '/d /c "set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""' SW_HIDE
   SetDetailsPrint both
   ${If} ${Errors}
     StrCpy $Code "ended"

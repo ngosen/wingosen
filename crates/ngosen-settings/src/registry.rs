@@ -95,6 +95,9 @@ pub fn set_user_value(path: &str, name: &str, value: &Value) -> Result<()> {
     let (name, data) = (wide(name), &value.data);
     check(unsafe { RegSetValueExW(k.0, name.as_ptr(), 0, value.kind, data.as_ptr(), data.len() as u32) })
 }
+pub fn delete_user_key(path: &str) {
+    unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(path).as_ptr()) };
+}
 /// Makes a key of the user's that goes at sign-out.
 pub fn create_volatile(path: &str) {
     let mut k = null_mut();
