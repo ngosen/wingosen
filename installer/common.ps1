@@ -1342,14 +1342,16 @@ $SettingsExe = 'NgoSen.Settings.exe'
 # fix-up when Win+Space stops on Vietnamese without Ngo Sen, and the warning
 # when another Vietnamese typing program starts. Started at sign-in.
 $TrayExe = 'ngosen-tray.exe'
+# Asks GitHub for a new release and ends; the tray starts it.
+$UpdateExe = 'ngosen-update.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
 # Windows' record of the Run entries the user switched, from Task Manager or
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
-$SettingsFiles = @($SettingsExe, $TrayExe)
+$SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
 # Typing works without these: an antivirus that takes one must not stop the install.
-$OptionalFiles = @($TrayExe)
+$OptionalFiles = @($TrayExe, $UpdateExe)
 
 # Whether an antivirus took or blocks a file that was just written.
 function Test-FileTaken([string]$path) {
@@ -1362,7 +1364,8 @@ function Test-FileTaken([string]$path) {
 }
 
 function Write-FileTaken([string]$name) {
-    Write-Host "An antivirus seems to have removed $name. Vietnamese typing works without it, but its icon by the clock is missing." -ForegroundColor Yellow
+    $lost = if ($name -eq $TrayExe) { 'the icon by the clock is missing' } else { 'new releases are not announced' }
+    Write-Host "An antivirus seems to have removed $name. Typing works without it, but $lost." -ForegroundColor Yellow
 }
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
@@ -1377,8 +1380,8 @@ $AppPackagesSid = 'S-1-15-2-1'
 function Stop-SettingsWindow {
     # A window started from the folder of a build before the rename counts too.
     # The tray program shares the folder and is replaced with it.
-    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe))
-    $names = @($SettingsExe, $TrayExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $UpdateExe))
+    $names = @($SettingsExe, $TrayExe, $UpdateExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
     $running = @(Get-Process $names -ErrorAction SilentlyContinue |
         Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }

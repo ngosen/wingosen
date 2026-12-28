@@ -48,9 +48,18 @@ dependencies = [
 name = "ngosen-tray"
 version = "1.8.4"
 dependencies = [
+ "ngosen-update",
  "windows",
  "windows-core",
  "wingosen-typing",
+]
+
+[[package]]
+name = "ngosen-update"
+version = "1.8.4"
+dependencies = [
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
