@@ -18,6 +18,14 @@ Add-Type -Namespace NgoSen -Name Native -MemberDefinition @'
 public static extern bool MoveFileEx(string existing, string target, int flags);
 [DllImport("user32.dll", SetLastError = true)]
 public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetConsoleWindow();
+[DllImport("kernel32.dll")]
+public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+[DllImport("user32.dll")]
+public static extern IntPtr GetSystemMenu(IntPtr window, bool revert);
+[DllImport("user32.dll")]
+public static extern bool DeleteMenu(IntPtr menu, uint item, uint flags);
 '@
 
 # What install.ps1 and uninstall.ps1 exit with, as Windows installers do:
@@ -57,6 +65,13 @@ function Write-LogLine([string]$text) {
     }
 }
 if ($Log) {
+    # Ended between unregistering the old DLL and registering the new one, the
+    # script would leave no input method: no close button (SC_CLOSE), no Ctrl+C.
+    $console = [NgoSen.Native]::GetConsoleWindow()
+    if ($console -ne [IntPtr]::Zero) {
+        [void][NgoSen.Native]::DeleteMenu([NgoSen.Native]::GetSystemMenu($console, $false), 0xF060, 0)
+        [void][NgoSen.Native]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+    }
     # The window of setup.exe shows these lines, not the console.
     function Write-Host {
         param([Parameter(Position = 0)][object]$Object, [ConsoleColor]$ForegroundColor)
@@ -1496,7 +1511,10 @@ function Install-SettingsWindow([string]$from) {
     try {
         foreach ($name in $SettingsFiles) {
             try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
-            catch { if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken (Join-Path $from $name))) { throw } }
+            catch {
+                if ($OptionalFiles -notcontains $name) { throw }
+                if (-not ((Test-FileTaken (Join-Path $from $name)) -or (Test-FileTaken (Join-Path $Dest "$name.new")))) { throw }
+            }
         }
     } catch {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
@@ -1518,6 +1536,12 @@ function Install-SettingsWindow([string]$from) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
                     $err = $_
+                    # Taken since the check above: the old file is still in place.
+                    if ($OptionalFiles -contains $name -and -not (Test-Path "$target.bak") -and (Test-FileTaken "$target.new")) {
+                        $touched = @($touched | Where-Object { $_ -ne $name })
+                        Write-FileTaken $name
+                        continue
+                    }
                     # Defender lets an old file it reports be deleted, but not
                     # replaced, renamed or read. Nothing is lost: the file was
                     # of no use any more. Any other failure stays one, as does
@@ -1536,7 +1560,13 @@ function Install-SettingsWindow([string]$from) {
                     [IO.File]::Move("$target.new", $target)
                 }
             }
-            else { [IO.File]::Move("$target.new", $target) }
+            else {
+                try { [IO.File]::Move("$target.new", $target) }
+                catch {
+                    if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
+                    Write-FileTaken $name
+                }
+            }
         }
     } catch {
         # Put back what was replaced, so the installed window still opens.
@@ -1595,7 +1625,11 @@ function Test-TrayStartsAtSignIn {
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
     # Explorer would open the Documents folder instead.
-    if (-not (Test-Path $exe)) { return }
+    if (-not (Test-Path $exe)) {
+        # An antivirus that stopped it left Windows' switch key off.
+        Restore-TakenHotkey
+        return
+    }
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
     # The argument lets the tray go back to Vietnamese when the last session ended in it.
