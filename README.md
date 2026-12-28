@@ -9,6 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/ngosen/wingosen?label=version&color=1f6e5c)](https://github.com/ngosen/wingosen/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-1f6e5c)](LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20(64--bit)-c9a96e)](#cai-dat)
+[![Stars](https://img.shields.io/github/stars/ngosen/wingosen?style=flat&label=stars&color=c9a96e)](#luot-sao)
 
 [Tính năng](#tinh-nang) · [Cài đặt](#cai-dat) · [Cửa sổ cài đặt](#cua-so-cai-dat) · [Ứng dụng đã thử](#ung-dung-da-thu) · [Gỡ cài đặt](#go-cai-dat) · [English](#english)
 
@@ -46,6 +47,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
   - [Cấu trúc repository](#cau-truc-repository)
 - [📜 Giấy phép](#giay-phep)
 - [English](#english)
+- [⭐ Lượt sao](#luot-sao)
 
 <a id="tinh-nang"></a>
 
@@ -199,3 +201,14 @@ converter. English and Vietnamese are switched by Windows (Win+Space, or a key c
 Windows account that will use the input method, without manually choosing Run as administrator; Windows prompts
 for administrator permission when setup starts. It needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
 The rest of this page is in Vietnamese.
+
+<a id="luot-sao"></a>
+
+## ⭐ Lượt sao
+
+<a href="https://www.star-history.com/#ngosen/wingosen&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ngosen/wingosen&amp;type=Date&amp;theme=dark">
+    <img alt="Biểu đồ lượt sao GitHub của Ngó Sen cho Windows theo thời gian" src="https://api.star-history.com/svg?repos=ngosen/wingosen&amp;type=Date" width="600">
+  </picture>
+</a>
