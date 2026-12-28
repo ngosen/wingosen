@@ -27,8 +27,8 @@ enum Restart {
     None,
     /// Windows' own Vietnamese layout is loaded until then.
     Digits,
-    /// Windows 10 keeps its ENG next to the clock until the next sign-in; typing is right before it.
-    Label,
+    /// Windows 10 shows V / E next to the clock only from the next sign-in; typing is right before it.
+    Icon,
 }
 
 pub struct Welcome {
@@ -72,8 +72,11 @@ pub fn first_focus() -> Act {
 pub fn pick(hwnd: HWND, act: Act) {
     with(|a| {
         if let (Some(w), Some(style)) = (a.welcome.as_mut(), STYLES.get(act.row as usize)) {
-            w.pick = *style;
-            w.step = Step::Asking { failed: false };
+            // A screen reader can hold a choice that is no longer shown.
+            if matches!(w.step, Step::Asking { .. }) {
+                w.pick = *style;
+                w.step = Step::Asking { failed: false };
+            }
         }
     });
     refresh(hwnd);
@@ -90,11 +93,8 @@ pub fn other(hwnd: HWND, act: Act) {
 pub fn pushed(hwnd: HWND, id: Id) {
     match id {
         DONE_BUTTON => done(hwnd),
-        RESTART => {
-            if sys::restart_windows() {
-                leave(hwnd);
-            }
-        }
+        // The window stays until Windows closes it: a restart may be refused.
+        RESTART => sys::restart_windows(),
         _ => leave(hwnd),
     }
 }
@@ -125,11 +125,11 @@ fn done(hwnd: HWND) {
 const FAILED: &str = "Không đổi được. Bấm Xong để thử lại, hoặc chọn Theo Windows.";
 
 fn tell(hwnd: HWND) {
-    let alone = with(|a| a.welcome.as_ref().is_some_and(|w| w.pick == Style::Alone && w.english_only)) == Some(true);
+    let alone = with(|a| a.welcome.as_ref().is_some_and(|w| w.pick == Style::Alone)) == Some(true);
     let restart = if checks::sign_in_pending() {
         Restart::Digits
     } else if alone && sys::windows10() {
-        Restart::Label
+        Restart::Icon
     } else {
         Restart::None
     };
@@ -239,12 +239,15 @@ fn told(p: &mut Pen, pick: Style, restart: Restart) {
     let note = match restart {
         Restart::None => "App đang mở cần mở lại mới gõ được tiếng Việt.",
         Restart::Digits => "Khởi động lại máy một lần rồi hãy gõ: trước đó, hàng phím số có thể ra chữ ă, â, ê.",
-        Restart::Label => {
-            "Gõ được ngay, app đang mở thì cần mở lại. Khởi động lại máy một lần thì chữ ENG cạnh đồng hồ mới đổi thành V / E."
+        Restart::Icon => {
+            "Gõ được ngay, app đang mở thì cần mở lại. Khởi động lại máy một lần thì chữ V / E mới hiện cạnh đồng hồ."
         }
     };
-    let buttons: &[(Id, &'static str)] =
-        if restart == Restart::None { &[(CLOSE, "Đóng")] } else { &[(CLOSE, "Để sau"), (RESTART, "Khởi động lại")] };
+    let buttons: &[(Id, &'static str)] = if restart == Restart::None {
+        &[(CLOSE, "Đóng")]
+    } else {
+        &[(CLOSE, "Để sau"), (RESTART, "Khởi động lại")]
+    };
     p.y += p.say(note, body, k.ink, p.x, p.y, p.w) + p.px(20);
     p.rule(k.hair);
     footer(p, "Đổi cách chuyển trong Cài đặt, trang Gõ chữ.", k.soft, buttons);

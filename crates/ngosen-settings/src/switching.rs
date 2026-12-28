@@ -65,8 +65,8 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
     }
 }
 
-/// Whether, besides Ngó Sen's own entry, the list is one plain keyboard of an English that Ngó Sen
-/// can be listed under. `languages` holds other names among the keyboards.
+/// Whether, besides Ngó Sen's own entry, the list is the US keyboard of an English that Ngó Sen can be
+/// listed under: Ngó Sen types on that layout, and another one would change what the keys type. `languages` holds other names among the keyboards.
 pub fn english_only(languages: &[(String, Vec<String>)]) -> bool {
     let is_tip = |t: &&String| t.as_bytes().get(4) == Some(&b':');
     let others: Vec<&String> = languages
@@ -78,7 +78,7 @@ pub fn english_only(languages: &[(String, Vec<String>)]) -> bool {
     let english = |t: &str| {
         u16::from_str_radix(&t[..4], 16).is_ok_and(|id| wingosen_typing::ENGLISH_PROFILE_LANGUAGES.contains(&id))
     };
-    used == 1 && matches!(others[..], [t] if plain(t) && english(t))
+    used == 1 && matches!(others[..], [t] if t[4..] == *":00000409" && english(t))
 }
 
 impl Key {
@@ -158,8 +158,10 @@ mod tests {
             english_only(&list)
         };
         assert!(with(&[("en-US", &["CachedLanguageName", "0409:00000409"])]));
-        assert!(with(&[("en-GB", &["0809:00000809"])]));
-        // Dvorak and US: one of them would still be the user's to choose.
+        assert!(with(&[("en-AU", &["0C09:00000409"])]));
+        // Other layouts, which the user would lose.
+        assert!(!with(&[("en-GB", &["0809:00000809"])]));
+        assert!(!with(&[("en-US", &["0409:00010409"])]));
         assert!(!with(&[("en-US", &["0409:00000409", "0409:00010409"])]));
         assert!(!with(&[("en-US", &["0409:00000409"]), ("en-GB", &["0809:00000809"])]));
         // No place for Ngó Sen there: en-US would be added beside it.

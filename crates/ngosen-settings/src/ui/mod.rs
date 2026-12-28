@@ -1604,6 +1604,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 0
             }
+            // Held down, the key that answers would go on to close what the window says next.
+            WM_KEYDOWN
+                if lp >> 30 & 1 == 1
+                    && matches!(wp as u16, VK_RETURN | VK_SPACE)
+                    && with(|a| a.welcome.is_some()) == Some(true) =>
+            {
+                0
+            }
             WM_KEYDOWN => {
                 key(hwnd, wp as u16);
                 0
@@ -1738,8 +1746,10 @@ pub enum Open {
 }
 
 pub fn open(what: Open) {
-    let (check, asks) = (what == Open::Check, what == Open::Welcome);
-    if asks && !checks::to_ask() {
+    let check = what == Open::Check;
+    // Also when the user is first to open the settings: setup counts on the question being asked.
+    let asks = !check && checks::to_ask();
+    if what == Open::Welcome && !asks {
         return;
     }
 

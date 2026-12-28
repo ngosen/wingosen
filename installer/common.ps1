@@ -282,6 +282,8 @@ $LearnedFiles = @('learned-diacritics', 'kept-chat-shorthand')
 # stopped halfway decides the same when run again.
 # Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion([bool]$ask) {
+    # Left by an install stopped before it finished.
+    if (-not $ask) { Remove-ItemProperty $SettingsKey 'AskSwitching' -ErrorAction SilentlyContinue }
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
     $names = if ($key) { @($key.GetValueNames() | Where-Object { $_ }) } else { @() }
     if ($names -contains 'SettingsVersion' -and [int]$key.GetValue('SettingsVersion') -ge $SettingsVersion) { return }

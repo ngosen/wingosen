@@ -45,19 +45,25 @@ pub fn sign_in_pending() -> bool {
 
 /// Whether the question is still open. A style chosen in the settings since answers it.
 pub fn to_ask() -> bool {
-    let asked = user_value(NGOSEN, ASKED).and_then(|v| v.as_dword()) == Some(1);
-    if asked && switching().0 != Some(Style::Windows) {
-        set_asked();
+    if user_value(NGOSEN, ASKED).and_then(|v| v.as_dword()) != Some(1) {
         return false;
     }
-    asked
+    match switching().0 {
+        Some(Style::Windows) => true,
+        // Off the list there is nothing to switch yet: asked once it is back.
+        None => false,
+        Some(_) => {
+            set_asked();
+            false
+        }
+    }
 }
 
 pub fn set_asked() {
     let _ = registry::set_user_value(NGOSEN, ASKED, &Value::dword(0));
 }
 
-/// Whether plain English is all the user types besides Ngó Sen, so that Windows shows no language
+/// Whether US English is all the user types besides Ngó Sen, so that Windows shows no language
 /// next to the clock once Ngó Sen is alone.
 pub fn english_only() -> bool {
     let put_away = user_value(&format!(r"{NGOSEN}\WindowsInputMethods"), "Removed").and_then(|v| v.as_list());
