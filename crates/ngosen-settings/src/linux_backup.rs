@@ -5,7 +5,7 @@ use crate::backup::{self, Backup, DAMAGED, NEWER, SPELLED_OUT, covered, is_learn
 use crate::json::Json;
 use crate::keys::{self, CAPITALS, LINE_START, Spec};
 use std::collections::{BTreeMap, BTreeSet};
-use wingosen_typing::dictionary_word;
+use wingosen_typing::{Scope, dictionary_word};
 
 const NAMES: [&str; 14] = [
     "config",
@@ -25,7 +25,8 @@ const NAMES: [&str; 14] = [
 ];
 
 /// When a macro expands there; one without a scope has the first.
-const SCOPES: [&str; 3] = ["Both", "Vietnamese", "English"];
+const SCOPES: [(&str, Scope); 3] =
+    [("Both", Scope::Both), ("Vietnamese", Scope::Vietnamese), ("English", Scope::English)];
 
 /// The setting's name on Linux.
 fn linux_name(name: &str) -> &str {
@@ -116,17 +117,7 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
         read_settings(config, ibus, &mut data);
     }
     if let Some(all) = list(root, "macros")? {
-        // Typing English there is another keyboard here, where no macro expands: left in, such a macro
-        // would expand while typing Vietnamese.
-        let english = |m: &&Json| m.get("Scope").and_then(Json::scalar) == Some("English");
-        // A damaged entry stops the whole file, whichever kind it is.
-        backup::macros(all, "Key", "Value", &mut 0)?;
-        let scope = |m: &Json| m.get("Scope").is_none_or(|s| s.scalar().is_some_and(|s| SCOPES.contains(&s)));
-        if !all.iter().all(scope) {
-            return damaged();
-        }
-        data.english_macros = all.iter().filter(english).count();
-        let usable = backup::macros(all.iter().filter(|m| !english(m)), "Key", "Value", &mut data.skipped)?;
+        let usable = backup::macros(all, ["Key", "Value", "Scope"], &SCOPES, &mut data.skipped)?;
         // Empty there says nothing about the table here.
         data.macros = Some(usable).filter(|m| !m.is_empty());
     }
@@ -137,10 +128,7 @@ pub fn read(root: &Json, abbreviations: &[&str], bundled: &str) -> Result<Option
         take_kept(&kept, abbreviations, &mut data);
     }
     if data.is_empty() {
-        return Err(format!(
-            "Tệp này của Ngó Sen trên Linux, không có gì bản Windows dùng được. Chưa đổi gì.{}",
-            crate::macros::english_only(data.english_macros)
-        ));
+        return Err("Tệp này của Ngó Sen trên Linux, không có gì bản Windows dùng được. Chưa đổi gì.".into());
     }
     Ok(Some(data))
 }
@@ -279,7 +267,7 @@ pub const BUNDLED: &str = concat!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backup::tests::{ABBREVIATIONS, Fake};
+    use crate::backup::tests::{ABBREVIATIONS, Fake, pair};
     use crate::backup::{restore, undo};
     use crate::keys::OLD_LINE_START;
     use wingosen_typing::MAX_DICTIONARY_WORDS;
@@ -563,21 +551,23 @@ mod tests {
     #[test]
     fn a_backups_tab_becomes_a_space() {
         let data = read(r#"{"meta":{"version":1},"macros":[{"Key":"gia","Value":"Áo\t150.000\nQuần\t200.000"}]}"#).unwrap();
-        assert_eq!(data.macros, Some(vec![("gia".into(), "Áo 150.000\nQuần 200.000".into())]));
+        assert_eq!(data.macros, Some(vec![pair("gia", "Áo 150.000\nQuần 200.000", Scope::Both)]));
         assert_eq!(data.skipped, 0);
     }
 
     #[test]
-    fn macros_for_typing_english_are_left_out() {
+    fn macros_keep_their_scope() {
         let text = r#"{"meta":{"version":1},"macros":[{"Key":"who","Value":"World","Scope":"English"},
             {"Key":"ko","Value":"không","Scope":"Vietnamese"},{"Key":"hn","Value":"Hà Nội"}]}"#;
         let data = Backup::read(text.as_bytes(), &ABBREVIATIONS, BUNDLED).unwrap();
-        let keys: Vec<_> = data.macros.as_ref().unwrap().iter().map(|m| m.0.as_str()).collect();
-        assert_eq!((keys, data.english_macros, data.skipped), (vec!["ko", "hn"], 1, 0));
+        let want = vec![
+            pair("who", "World", Scope::English),
+            pair("ko", "không", Scope::Vietnamese),
+            pair("hn", "Hà Nội", Scope::Both),
+        ];
+        assert_eq!((data.macros.unwrap(), data.skipped), (want, 0));
         assert!(read(&text.replace("\"Value\":\"World\",", "")).is_err());
         assert!(read(&text.replace("\"English\"", "\"Englsh\"")).is_err());
         assert!(read(&text.replace("\"English\"", "\"Both\"")).is_ok());
-        let only = r#"{"meta":{"version":1},"macros":[{"Key":"who","Value":"World","Scope":"English"}]}"#;
-        assert!(read(only).unwrap_err().contains("Bỏ qua 1 gõ tắt chỉ dùng khi gõ tiếng Anh"));
     }
 }

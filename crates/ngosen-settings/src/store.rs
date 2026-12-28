@@ -161,12 +161,11 @@ pub fn save_list<S: AsRef<str>>(
     Ok(done)
 }
 
-/// Saves the macro table as one change, in the two parts it is stored in. The part kept apart goes first:
-/// a macro that moves between them is in both for a moment, never in neither.
-pub fn save_macros(reg: &mut dyn Registry, table: &[(String, String)]) -> Result<Vec<Change>> {
-    let (lines, apart) = wingosen_typing::split_table(table);
+/// Saves the macro table as one change, in the parts it is stored in. The lines go last: a macro that
+/// moves out of them is in both for a moment.
+pub fn save_macros(reg: &mut dyn Registry, table: &[macros::Pair]) -> Result<Vec<Change>> {
     let mut done = vec![];
-    let all = [(macros::TEMPLATES, apart), (macros::NAME, lines)].into_iter().try_for_each(|(name, part)| {
+    let all = macros::parts(table).into_iter().try_for_each(|(name, part)| {
         if part.is_empty() && reg.read(Area::Macros, name)?.is_none() {
             return Ok(());
         }
@@ -195,12 +194,17 @@ pub fn join(first: &[Change], later: &[Change]) -> Vec<Change> {
 }
 
 /// The saved macro table; an error when it cannot be read, which is not an empty one.
-pub fn macro_table(reg: &dyn Registry) -> Result<Vec<(String, String)>> {
+pub fn macro_table(reg: &dyn Registry) -> Result<Vec<macros::Pair>> {
     let part = |name: &str| {
         let not_one = || Error::new(ErrorKind::InvalidData, format!("{name} is not a list"));
         reg.read(Area::Macros, name)?.map_or(Ok(vec![]), |v| v.as_list().ok_or_else(not_one))
     };
-    Ok(wingosen_typing::parse_table(&wingosen_typing::join_table(part(macros::NAME)?, &part(macros::TEMPLATES)?)))
+    Ok(wingosen_typing::stored_table(wingosen_typing::StoredTable {
+        lines: part(macros::NAME)?,
+        apart: part(macros::TEMPLATES)?,
+        english: part(macros::ENGLISH)?,
+        vietnamese: part(macros::VIETNAMESE)?,
+    }))
 }
 
 /// A saved list; empty when there is none.
@@ -420,8 +424,8 @@ mod tests {
 
     #[test]
     fn macros_of_several_lines_are_kept_apart_from_the_table() {
-        let all = |list: &[(&str, &str)]| -> Vec<(String, String)> {
-            list.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect()
+        let all = |list: &[(&str, &str)]| -> Vec<macros::Pair> {
+            list.iter().map(|(k, t)| (k.to_string(), t.to_string()).into()).collect()
         };
         let mut reg = marked();
         save_macros(&mut reg, &all(&[("vn", "Việt Nam")])).unwrap();

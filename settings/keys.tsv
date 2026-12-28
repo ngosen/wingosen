@@ -5,6 +5,8 @@
 # The macro table itself is not here: it is a list of lines kept in the
 # subkey Macros (value Table; those of several lines or over 500 characters in
 # value Templates, with their place), which app containers may not read.
+# Macros for typing English only are in value English, with their place, and the abbreviations of those for
+# typing Vietnamese only in value VietnameseOnly, so that versions that know no scopes keep them.
 # DictionaryWords (REG_MULTI_SZ, main key) holds the words EnableDictionary adds:
 # not secret, so app containers read it too.
 # AppRules (REG_MULTI_SZ, main key) holds the settings of single apps, a line each:

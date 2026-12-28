@@ -3,7 +3,7 @@
 
 use crate::macros::{Pair, find, same_key};
 use crate::words::count;
-use wingosen_typing::{MAX_ENTRIES, MAX_TEXT_CHARS, valid_abbreviation, valid_text};
+use wingosen_typing::{MAX_ENTRIES, MAX_TEXT_CHARS, Macro, valid_abbreviation, valid_text};
 
 /// The entry open on the page. What its fields hold is kept with the other fields' texts.
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -73,9 +73,10 @@ impl Draft {
     /// be newer in the table.
     pub fn put(&self, table: &[Pair], key: &str, text: &str) -> (Vec<Pair>, Pair) {
         let mut next = table.to_vec();
-        let mut entry = (key.to_string(), text.to_string());
+        let mut entry = Pair::from((key.to_string(), text.to_string()));
         match (self.place(table), &self.saved) {
             (Some(i), Some(was)) => {
+                entry.2 = next[i].2;
                 if was.0 == entry.0 {
                     entry.0.clone_from(&next[i].0);
                 }
@@ -96,7 +97,7 @@ impl Draft {
         if let Some(i) = find(table, &saved.0) {
             let now = &table[i];
             let show = |typed: &str, was: &str, now: &str| if typed == was { now } else { typed }.to_string();
-            let shown = (show(key, &saved.0, &now.0), show(text, &saved.1, &now.1));
+            let shown = Macro(show(key, &saved.0, &now.0), show(text, &saved.1, &now.1), now.2);
             self.saved = Some(now.clone());
             return (shown.0 != key || shown.1 != text).then_some(shown);
         }
@@ -148,7 +149,7 @@ mod tests {
     use super::*;
 
     fn pair(k: &str, t: &str) -> Pair {
-        (k.into(), t.into())
+        Pair::from((k.to_string(), t.to_string()))
     }
     fn table() -> Vec<Pair> {
         vec![pair("bg", "Báo giá\nnhé"), pair("stk", "123"), pair("vn", "Việt Nam")]

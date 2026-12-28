@@ -361,7 +361,7 @@ impl App {
         knob.at(now)
     }
     fn entry(&self, list: &str, i: usize) -> (String, String) {
-        let (key, text) = self.state.entries(list).get(i).cloned().unwrap_or_default();
+        let wingosen_typing::Macro(key, text, _) = self.state.entries(list).get(i).cloned().unwrap_or_default();
         let macros = matches!(list, "macros" | templates_page::LIST);
         (key, if macros { crate::macros::in_row(&text) } else { text })
     }
