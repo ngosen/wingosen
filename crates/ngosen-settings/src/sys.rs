@@ -158,6 +158,11 @@ pub fn start_tray() {
     let _ = std::process::Command::new(windows_folder().join("explorer.exe")).arg(exe).spawn();
 }
 
+/// Restarts Windows; apps with something unsaved can still hold it.
+pub fn restart_windows() -> bool {
+    std::process::Command::new(windows_folder().join(r"System32\shutdown.exe")).args(["/r", "/t", "0"]).spawn().is_ok()
+}
+
 /// False when another program keeps the clipboard open.
 pub fn set_clipboard_text(hwnd: HWND, text: &str) -> bool {
     let text = wide(text);

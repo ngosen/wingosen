@@ -65,6 +65,22 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
     }
 }
 
+/// Whether, besides Ngó Sen's own entry, the list is one plain keyboard of an English that Ngó Sen
+/// can be listed under. `languages` holds other names among the keyboards.
+pub fn english_only(languages: &[(String, Vec<String>)]) -> bool {
+    let is_tip = |t: &&String| t.as_bytes().get(4) == Some(&b':');
+    let others: Vec<&String> = languages
+        .iter()
+        .flat_map(|l| l.1.iter().filter(is_tip))
+        .filter(|t| our_tip(&[(*t).clone()]).is_none())
+        .collect();
+    let used = languages.iter().filter(|l| our_tip(&l.1).is_none()).count();
+    let english = |t: &str| {
+        u16::from_str_radix(&t[..4], 16).is_ok_and(|id| wingosen_typing::ENGLISH_PROFILE_LANGUAGES.contains(&id))
+    };
+    used == 1 && matches!(others[..], [t] if plain(t) && english(t))
+}
+
 impl Key {
     /// As SwitchTapTaken keeps it: alone, the key is Ngó Sen's from the start, not Windows'.
     pub fn taken(self) -> &'static str {
@@ -131,6 +147,28 @@ pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alone_is_offered_first_only_beside_one_plain_english_keyboard() {
+        let ours = format!("042A{TIP_SUFFIX}");
+        let with = |all: &[(&str, &[&str])]| {
+            let mut list: Vec<(String, Vec<String>)> =
+                all.iter().map(|l| (l.0.to_string(), l.1.iter().map(|t| t.to_string()).collect())).collect();
+            list.push(("vi".into(), vec!["CachedLanguageName".into(), ours.clone()]));
+            english_only(&list)
+        };
+        assert!(with(&[("en-US", &["CachedLanguageName", "0409:00000409"])]));
+        assert!(with(&[("en-GB", &["0809:00000809"])]));
+        // Dvorak and US: one of them would still be the user's to choose.
+        assert!(!with(&[("en-US", &["0409:00000409", "0409:00010409"])]));
+        assert!(!with(&[("en-US", &["0409:00000409"]), ("en-GB", &["0809:00000809"])]));
+        // No place for Ngó Sen there: en-US would be added beside it.
+        assert!(!with(&[("en-IN", &["4009:00004009"])]));
+        let japanese = "0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}";
+        assert!(!with(&[("en-US", &["0409:00000409"]), ("ja", &[japanese])]));
+        assert!(!with(&[("en-US", &["0409:00000409"]), ("fr-FR", &["CachedLanguageName"])]));
+        assert!(!with(&[]));
+    }
 
     #[test]
     fn the_style_follows_the_language_that_holds_the_keyboard() {

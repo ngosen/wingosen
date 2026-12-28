@@ -46,6 +46,11 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match commands::run(&args) {
         Some(done) => std::process::exit(if done { 0 } else { 1 }),
-        None => ui::open(args.first().is_some_and(|a| a == "--check")),
+        None => ui::open(match args.first().map(String::as_str) {
+            Some("--check") => ui::Open::Check,
+            // From the tray program, after a first install.
+            Some("--welcome") => ui::Open::Welcome,
+            _ => ui::Open::Settings,
+        }),
     }
 }

@@ -35,6 +35,37 @@ const NGOSEN: &str = r"Software\NgoSen";
 /// volatile key that goes at sign-out.
 const SIGN_IN: &str = r"Software\NgoSen\SignInPending";
 
+/// 1 from a first install until the user has said how to switch (Update-SettingsVersion in
+/// installer/common.ps1); the tray program opens the question while it is there.
+const ASKED: &str = "AskSwitching";
+
+pub fn sign_in_pending() -> bool {
+    registry::user_key_exists(SIGN_IN)
+}
+
+/// Whether the question is still open. A style chosen in the settings since answers it.
+pub fn to_ask() -> bool {
+    let asked = user_value(NGOSEN, ASKED).and_then(|v| v.as_dword()) == Some(1);
+    if asked && switching().0 != Some(Style::Windows) {
+        set_asked();
+        return false;
+    }
+    asked
+}
+
+pub fn set_asked() {
+    let _ = registry::set_user_value(NGOSEN, ASKED, &Value::dword(0));
+}
+
+/// Whether plain English is all the user types besides Ngó Sen, so that Windows shows no language
+/// next to the clock once Ngó Sen is alone.
+pub fn english_only() -> bool {
+    let put_away = user_value(&format!(r"{NGOSEN}\WindowsInputMethods"), "Removed").and_then(|v| v.as_list());
+    // The installer's own English, for a list of Vietnamese alone.
+    let added = user_value(NGOSEN, "AddedEnglish").is_some();
+    put_away.is_none_or(|l| l.is_empty()) && !added && switching::english_only(&languages())
+}
+
 pub fn all() -> Vec<Check> {
     let registered = registered();
     let listed = in_keyboard_list(registered.ok);
@@ -45,7 +76,7 @@ pub fn all() -> Vec<Check> {
         let at = all.len() - 1;
         all.insert(at, no_other_keyboard(works));
     }
-    if registry::user_key_exists(SIGN_IN) {
+    if sign_in_pending() {
         all.insert(0, Check::sign_in());
     }
     all
@@ -607,6 +638,10 @@ pub fn set_switching(now: Style, to: Option<Style>, key: Key) -> bool {
     if code == Some(REMOVED_VIETNAMESE) {
         // The registry counts from the next sign-in; this is for the running session.
         unsafe { UnloadKeyboardLayout(0x0409_042A as _) };
+    }
+    // The layout may have left with Vietnamese: nothing is left to restart for.
+    if style.own_mode() && matches!(code, Some(0 | REMOVED_VIETNAMESE)) && !stock_layout_loaded() {
+        registry::delete_user_key(SIGN_IN);
     }
     // The running session reads the keys again.
     unsafe { SystemParametersInfoW(SPI_SETLANGTOGGLE, 0, std::ptr::null_mut(), 0) };
