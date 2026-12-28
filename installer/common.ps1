@@ -206,7 +206,7 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    $line = "`"$powershell`" -NoProfile -NonInteractive$(if ($Silent) { ' -WindowStyle Hidden' }) -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
     [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
@@ -1505,11 +1505,23 @@ function Remove-DiacriticsFiles {
     $left
 }
 
+# Puts a staged file where none is; an optional one an antivirus took is skipped.
+function Move-StagedFile([string]$name) {
+    $target = Join-Path $Dest $name
+    try { [IO.File]::Move("$target.new", $target) }
+    catch {
+        if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
+        Write-FileTaken $name
+    }
+}
+
 function Install-SettingsWindow([string]$from) {
     # Every file is copied beside its target first: a copy that fails leaves
     # the installed window whole.
     try {
         foreach ($name in $SettingsFiles) {
+            # Left by a run that was cut short, it would pass for this release's.
+            Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
             try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
             catch {
                 if ($OptionalFiles -notcontains $name) { throw }
@@ -1557,16 +1569,10 @@ function Install-SettingsWindow([string]$from) {
                         Remove-Item $target -Force -ErrorAction SilentlyContinue
                         if (Test-Path $target) { throw $err }
                     }
-                    [IO.File]::Move("$target.new", $target)
+                    Move-StagedFile $name
                 }
             }
-            else {
-                try { [IO.File]::Move("$target.new", $target) }
-                catch {
-                    if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken "$target.new")) { throw }
-                    Write-FileTaken $name
-                }
-            }
+            else { Move-StagedFile $name }
         }
     } catch {
         # Put back what was replaced, so the installed window still opens.
