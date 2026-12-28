@@ -55,8 +55,9 @@ fn write(hwnd: HWND, next: &[Pair], done: &str) -> bool {
 }
 
 pub fn save(hwnd: HWND) {
-    let Some((key, text, editing)) = with(|a| {
-        (a.state.text("macro-key").to_string(), a.state.text("macro-text").to_string(), a.state.editing.clone())
+    let Some((key, text, editing, scope)) = with(|a| {
+        let s = &a.state;
+        (s.text("macro-key").to_string(), s.text("macro-text").to_string(), s.editing.clone(), s.scope)
     }) else {
         return;
     };
@@ -64,7 +65,7 @@ pub fn save(hwnd: HWND) {
     if let Some(i) = macros::template(&all, editing.as_deref(), &key) {
         return templates_page::open_at(hwnd, &all[i].0);
     }
-    let (next, done) = macros::put(&table(), editing.as_deref(), &key, &text);
+    let (next, done) = macros::put(&table(), editing.as_deref(), &key, &text, scope);
     if write(hwnd, &next, &done) {
         stop(hwnd);
     }
@@ -78,7 +79,7 @@ pub fn stop(hwnd: HWND) {
 }
 
 pub fn empty_fields() {
-    with(|a| a.state.editing = None);
+    with(|a| (a.state.editing, a.state.scope) = (None, Default::default()));
     set_field("macro-key", "");
     set_field("macro-text", "");
 }
@@ -90,7 +91,7 @@ pub fn edit(hwnd: HWND, row: u32) {
     if all[i].1.contains('\n') {
         return templates_page::open_at(hwnd, &key);
     }
-    with(|a| a.state.editing = Some(key));
+    with(|a| (a.state.editing, a.state.scope) = (Some(key), all[i].2));
     set_field("macro-key", &all[i].0);
     set_field("macro-text", &all[i].1);
     refresh(hwnd);

@@ -39,6 +39,7 @@ LockWordKey	string	ctrl	ctrl|shift|off
 TrayIcon	string	colour	colour|letters|hidden
 Macros	dword	1	1|0
 CapitalizeMacros	dword	1	1|0
+MacrosInEnglish	dword	0	1|0
 ChatShorthand	dword	0	1|0
 GuessDiacritics	dword	0	1|0
 FixTypos	dword	0	1|0

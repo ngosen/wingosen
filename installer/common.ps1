@@ -302,6 +302,10 @@ function Update-SettingsVersion {
         $kept = $key.GetValueNames() -contains $name -and $key.GetValueKind($name) -eq 'DWord'
         if (-not $kept) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
     }
+    # Macros while typing English: on for new users only, as on Linux. Unset means off.
+    if (-not $had -and $key.GetValueNames() -notcontains 'MacrosInEnglish') {
+        Set-ItemProperty $SettingsKey 'MacrosInEnglish' 1 -Type DWord
+    }
     Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
 }
 
