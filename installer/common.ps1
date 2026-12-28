@@ -511,6 +511,16 @@ function Hide-DummyLayout {
     Set-ItemProperty $HiddenLayoutsKey '0000042a' '00000409' -Type String
 }
 
+# Writing the list also resets the date, time and number formats to those of its
+# first language when the user never picked any: 28/12 became 12/28. Every write
+# goes through here, with that turned off meanwhile.
+function Set-WinUserLanguageList($LanguageList, [switch]$Force) {
+    $optedOut = Get-WinCultureFromLanguageListOptOut
+    if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $true }
+    try { International\Set-WinUserLanguageList $LanguageList -Force:$Force }
+    finally { if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $false } }
+}
+
 function Repair-LoadedLayout {
     $stock = '042A:0000042A'
     $list = Get-WinUserLanguageList

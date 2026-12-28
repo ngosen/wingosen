@@ -186,8 +186,9 @@ pub fn remove_plain_vietnamese() -> bool {
         Set-WinUserLanguageList $l -Force }";
     let Ok(root) = std::env::var("SystemRoot") else { return false };
     let exe = std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    let script = format!("{}{SCRIPT}", wingosen_typing::language_list::KEEP_FORMATS);
     std::process::Command::new(exe)
-        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .is_ok()

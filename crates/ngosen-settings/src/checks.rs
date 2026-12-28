@@ -22,6 +22,7 @@ use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessI
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, UnloadKeyboardLayout};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETLANGTOGGLE, SystemParametersInfoW};
 use wingosen_typing::hotkey::Hotkey;
+use wingosen_typing::language_list::KEEP_FORMATS;
 use wingosen_typing::own_mode;
 
 // Same as $Clsid and $ProfileId in installer/common.ps1.
@@ -349,7 +350,8 @@ fn typing_apps() -> Vec<&'static str> {
 /// a keyboard no longer in the list.
 fn run_script(script: &str) -> Option<i32> {
     let exe = sys::windows_folder().join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let args = ["-NoProfile", "-NonInteractive", "-Command", script];
+    let script = format!("{KEEP_FORMATS}{script}");
+    let args = ["-NoProfile", "-NonInteractive", "-Command", &script];
     std::process::Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW).status().ok()?.code()
 }
 
