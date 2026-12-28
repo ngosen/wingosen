@@ -164,6 +164,16 @@ pub fn stored_table(stored: StoredTable) -> Vec<Macro> {
         .collect()
 }
 
+/// The macros that expand while typing English: those for it only, and with
+/// `both` those for either.
+pub fn english_table(stored: StoredTable, both: bool) -> Vec<(String, String)> {
+    stored_table(stored)
+        .into_iter()
+        .filter(|m| m.2 == Scope::English || (both && m.2 == Scope::Both))
+        .map(|m| (m.0, m.1))
+        .collect()
+}
+
 /// The lines of the whole table from its two stored parts. Of two with one
 /// key, as after an earlier version changed the lines, the one kept apart
 /// stays: its text is the harder one to write again.
@@ -246,9 +256,19 @@ struct Shared {
     symbol_keys: Vec<String>,
     /// The macros whose text is pasted (`pasted`).
     pastes: Option<Macros>,
+    english: Option<English>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None, symbol_keys: Vec::new(), pastes: None });
+/// The macros for typing English, all looked up by the keys typed.
+struct English {
+    table: Vec<(String, String)>,
+    capitalize: bool,
+    macros: Macros,
+    /// Their keys, in lowercase.
+    keys: Vec<String>,
+}
+
+static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None, symbol_keys: Vec::new(), pastes: None, english: None });
 
 /// Counts changes to the shared macros; a word compares it with the one it
 /// last gave its engine.
@@ -273,6 +293,37 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     shared.symbols = (source.on && !symbols.is_empty()).then(|| Macros::new(symbols, source.capitalize));
     shared.source = Some(source);
     GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Takes up the macros for typing English (`english_table`); none when off.
+pub fn set_english_macros(capitalize: bool, table: Vec<(String, String)>) {
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = match &shared.english {
+        Some(now) => now.capitalize == capitalize && now.table == table,
+        None => table.is_empty(),
+    };
+    if same {
+        return;
+    }
+    shared.english = (!table.is_empty()).then(|| English {
+        capitalize,
+        macros: Macros::new(table.iter().map(|(key, text)| (paste_key(key), text.clone())), capitalize),
+        keys: table.iter().map(|(key, _)| key.to_lowercase()).collect(),
+        table,
+    });
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Whether any macro may expand while typing English.
+pub fn english_macros_on() -> bool {
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner).english.is_some()
+}
+
+/// `symbol_key_starts` for the macros for typing English.
+pub fn english_key_starts(start: &str) -> bool {
+    let start = start.to_lowercase();
+    let shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    shared.english.as_ref().is_some_and(|e| e.keys.iter().any(|key| key.starts_with(&start)))
 }
 
 /// Tells every word to give its engine the expansions again.
@@ -336,6 +387,8 @@ thread_local! {
     static LOOKUP: Lookup = const { std::cell::RefCell::new(None) };
     /// The same for the macros whose text is pasted.
     static PASTES: Lookup = const { std::cell::RefCell::new(None) };
+    /// The same for the macros for typing English.
+    static ENGLISH: Lookup = const { std::cell::RefCell::new(None) };
 }
 
 type Lookup = std::cell::RefCell<Option<(u64, crate::TypingSettings, ngosen_bamboo::typing::Typing)>>;
@@ -354,6 +407,11 @@ pub fn symbol_text(key: &str) -> Option<String> {
 /// `symbol_text` gives it. None when it has none, or a text that is typed.
 pub fn paste_text(key: &str) -> Option<String> {
     look_up(&PASTES, |shared| shared.pastes.clone(), &paste_key(key))
+}
+
+/// The text for the keys typed in English, `pasted` or not.
+pub fn english_text(key: &str) -> Option<String> {
+    look_up(&ENGLISH, |shared| shared.english.as_ref().map(|e| e.macros.clone()), &paste_key(key))
 }
 
 fn look_up(
@@ -390,6 +448,18 @@ mod tests {
 
     fn lines(all: &[&str]) -> Vec<String> {
         all.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_english_table_holds_its_own_and_with_the_switch_those_for_both() {
+        let mut all = macros(&[("vn", "Việt Nam"), ("ko", "không"), ("tysm", "Thank you")]);
+        all[1].2 = Scope::Vietnamese;
+        all[2].2 = Scope::English;
+        let keys = |both| english_table(split_table(&all), both).into_iter().map(|m| m.0).collect::<Vec<_>>();
+        assert_eq!(keys(false), ["tysm"]);
+        assert_eq!(keys(true), ["vn", "tysm"]);
+        let typed = split_table(&all);
+        assert_eq!(join_table(typed.lines, &typed.apart), ["vn\tViệt Nam", "ko\tkhông"]);
     }
 
     #[test]
