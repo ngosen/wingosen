@@ -1333,6 +1333,22 @@ $RunValue = 'NgoSen'
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe)
+# Typing works without these: an antivirus that takes one must not stop the install.
+$OptionalFiles = @($TrayExe)
+
+# Whether an antivirus took or blocks a file that was just written.
+function Test-FileTaken([string]$path) {
+    try { [IO.File]::OpenRead($path).Dispose(); return $false }
+    catch {
+        $e = $_.Exception.GetBaseException()
+        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+        return ($e -is [IO.FileNotFoundException]) -or (($e.HResult -band 0xFFFF) -in 225, 226)
+    }
+}
+
+function Write-FileTaken([string]$name) {
+    Write-Host "An antivirus seems to have removed $name. Vietnamese typing works without it, but its icon by the clock is missing." -ForegroundColor Yellow
+}
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
@@ -1372,6 +1388,7 @@ function Stop-SettingsWindow {
 # version working.
 function Test-SettingsWindowReady([string]$from) {
     foreach ($name in $SettingsFiles) {
+        if ($OptionalFiles -contains $name) { continue }
         if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
     }
     # A file queued for deletion at restart would take the new copy with it.
@@ -1478,7 +1495,8 @@ function Install-SettingsWindow([string]$from) {
     # the installed window whole.
     try {
         foreach ($name in $SettingsFiles) {
-            Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force
+            try { Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force -ErrorAction Stop }
+            catch { if ($OptionalFiles -notcontains $name -or -not (Test-FileTaken (Join-Path $from $name))) { throw } }
         }
     } catch {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
@@ -1491,6 +1509,10 @@ function Install-SettingsWindow([string]$from) {
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
+            if ($OptionalFiles -contains $name -and (Test-FileTaken "$target.new")) {
+                Write-FileTaken $name
+                continue
+            }
             $touched += $name
             if (Test-Path $target) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
@@ -1572,6 +1594,8 @@ function Test-TrayStartsAtSignIn {
 # up to date, and Windows goes on skipping it.
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
+    # Explorer would open the Documents folder instead.
+    if (-not (Test-Path $exe)) { return }
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
     # The argument lets the tray go back to Vietnamese when the last session ended in it.
