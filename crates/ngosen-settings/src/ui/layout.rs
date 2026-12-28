@@ -12,24 +12,24 @@ const NAV: i32 = 236;
 const TEXT: i32 = 560;
 
 pub struct Pen<'a> {
-    app: &'a mut App,
-    c: &'a mut Canvas,
-    x: i32,
-    y: i32,
-    w: i32,
+    pub app: &'a mut App,
+    pub c: &'a mut Canvas,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
     /// Where the row of the open app starts.
     app_top: i32,
-    paint: bool,
+    pub paint: bool,
 }
 
 impl Pen<'_> {
-    fn px(&self, v: i32) -> i32 {
+    pub fn px(&self, v: i32) -> i32 {
         (v as f32 * self.app.scale).round() as i32
     }
     fn note(&mut self, node: Node) {
         if self.app.dialog_laying { self.app.dflow.push(node) } else { self.app.flow.push(node) }
     }
-    fn hit(&mut self, r: RECT, act: Act, name: &str, help: &str) {
+    pub fn hit(&mut self, r: RECT, act: Act, name: &str, help: &str) {
         self.app.hits.push(Hit { rect: r, clip: self.c.clip, act, name: name.into(), help: help.into() });
         if act.kind != Kind::Page && list_of(act.id).is_none() {
             self.note(Node::Item(act));
@@ -46,14 +46,14 @@ impl Pen<'_> {
         }
     }
     /// Plain text on the page, which a screen reader can also walk to.
-    fn say(&mut self, s: &str, font: HFONT, color: u32, x: i32, y: i32, w: i32) -> i32 {
+    pub fn say(&mut self, s: &str, font: HFONT, color: u32, x: i32, y: i32, w: i32) -> i32 {
         let h = self.c.text(s, font, color, x, y, w, self.paint);
         self.app.texts.push((RECT { left: x, top: y, right: x + w, bottom: y + h }, s.into(), self.c.clip));
         let n = Node::Text(self.app.texts.len() as u32 - 1);
         self.note(n);
         h
     }
-    fn rule(&mut self, color: u32) {
+    pub fn rule(&mut self, color: u32) {
         let thin = self.px(1).max(1);
         if self.paint {
             self.c.fill(RECT { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + thin }, 0, color);
@@ -65,11 +65,11 @@ impl Pen<'_> {
         self.c.fill(r, c, fill);
         self.c.stroke(r, c, w, edge);
     }
-    fn button_width(&self, label: &str) -> i32 {
+    pub fn button_width(&self, label: &str) -> i32 {
         self.c.width(label, self.app.fonts.body) + self.px(28)
     }
     #[allow(clippy::too_many_arguments)]
-    fn button(&mut self, act: Act, label: &str, name: &str, icon: bool, primary: bool, x: i32, mid: i32) -> i32 {
+    pub fn button(&mut self, act: Act, label: &str, name: &str, icon: bool, primary: bool, x: i32, mid: i32) -> i32 {
         let k = self.app.look;
         let h = self.px(36);
         let w = if icon { h } else { self.button_width(label) };
@@ -240,36 +240,54 @@ impl Pen<'_> {
             }
         }
     }
-    fn keys_width(&self, s: &str) -> i32 {
+    pub fn keys_width(&self, s: &str) -> i32 {
         let (f, small) = (self.app.fonts.key, self.app.fonts.help);
         let plus = self.c.width("+", small) + 2 * self.px(6);
         s.split('+').map(|key| self.c.width(key, f) + 2 * self.px(8) + plus).sum::<i32>() - plus
     }
     /// Keys such as "Ctrl+Shift", each drawn as a key.
-    fn keys(&mut self, s: &str, right: i32, mid: i32) {
-        let (k, f, small) = (self.app.look, self.app.fonts.key, self.app.fonts.help);
-        let (h, pad, gap, thin) = (self.px(26), self.px(8), self.px(6), self.px(1).max(1));
-        let top = mid - h / 2;
-        let left = right - self.keys_width(s);
+    pub fn keys(&mut self, s: &str, right: i32, mid: i32) {
+        let h = self.px(26);
+        let (top, left) = (mid - h / 2, right - self.keys_width(s));
         if self.paint {
-            let mut x = left;
-            for (n, key) in s.split('+').enumerate() {
-                if n > 0 {
-                    let w = self.c.width("+", small);
-                    self.c.line("+", small, k.soft, x + gap, mid, w + gap);
-                    x += w + 2 * gap;
-                }
-                let w = self.c.width(key, f);
-                let r = RECT { left: x, top, right: x + w + 2 * pad, bottom: top + h };
-                let c = self.px(4);
-                self.c.fill(r, c, k.btn);
-                self.c.stroke(r, c, thin, k.btn_edge);
-                self.c.line(key, f, k.ink, x + pad, mid, w + pad);
-                x = r.right;
-            }
+            self.draw_keys(s, right, mid);
         }
         self.app.texts.push((RECT { left, top, right, bottom: top + h }, s.into(), self.c.clip));
         self.note(Node::Text(self.app.texts.len() as u32 - 1));
+    }
+    pub fn draw_keys(&mut self, s: &str, right: i32, mid: i32) {
+        let (k, f, small) = (self.app.look, self.app.fonts.key, self.app.fonts.help);
+        let (h, pad, gap, thin) = (self.px(26), self.px(8), self.px(6), self.px(1).max(1));
+        let top = mid - h / 2;
+        let mut x = right - self.keys_width(s);
+        for (n, key) in s.split('+').enumerate() {
+            if n > 0 {
+                let w = self.c.width("+", small);
+                self.c.line("+", small, k.soft, x + gap, mid, w + gap);
+                x += w + 2 * gap;
+            }
+            let w = self.c.width(key, f);
+            let r = RECT { left: x, top, right: x + w + 2 * pad, bottom: top + h };
+            let c = self.px(4);
+            self.c.fill(r, c, k.btn);
+            self.c.stroke(r, c, thin, k.btn_edge);
+            self.c.line(key, f, k.ink, x + pad, mid, w + pad);
+            x = r.right;
+        }
+    }
+    /// The page's scroll bar, when not all of the page is in sight.
+    fn page_bar(&mut self) {
+        let (view, height) = (self.app.view, self.app.height);
+        if height <= view.bottom {
+            return;
+        }
+        let m = self.px(4);
+        let area = RECT { left: view.right - m - self.px(8), top: m, right: view.right - m, bottom: view.bottom - m };
+        let t = thumb(area, height, self.app.scroll, view.bottom, self.px(32));
+        self.app.bars.insert(0, ScrollBar { of: Bar::Page, thumb: t, area: view, all: height, seen: view.bottom });
+        if self.paint {
+            self.c.fill(t, self.px(4), self.app.look.edge);
+        }
     }
     fn side_width(&self, side: Side) -> i32 {
         match side {
@@ -963,6 +981,13 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
         c.fill(whole, 0, k.paper);
     }
     let mut p = Pen { app, c, x: 0, y: 0, w: 0, app_top: 0, paint };
+    if p.app.welcome.is_some() {
+        p.app.view = whole;
+        p.c.set_clip(whole);
+        welcome::lay(&mut p);
+        p.page_bar();
+        return;
+    }
     let (nav, thin) = (p.px(NAV), p.px(1).max(1));
     let toast_h = p.app.toast.clone().map_or(0, |t| {
         let buttons = if t.undo { p.button_width("Hoàn tác") + p.px(8) } else { 0 }
@@ -997,21 +1022,7 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     p.blocks(blocks);
     let height = p.y + scroll + p.px(32);
     p.app.height = height;
-    let seen = view.bottom;
-    if height > seen {
-        let m = p.px(4);
-        let t = thumb(
-            RECT { left: w - m - p.px(8), top: m, right: w - m, bottom: seen - m },
-            height,
-            scroll,
-            seen,
-            p.px(32),
-        );
-        p.app.bars.insert(0, ScrollBar { of: Bar::Page, thumb: t, area: view, all: height, seen });
-        if paint {
-            p.c.fill(t, p.px(4), k.edge);
-        }
-    }
+    p.page_bar();
     p.c.set_clip(whole);
     if let Some(t) = p.app.toast.clone() {
         let top = h - shown;
