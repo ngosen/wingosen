@@ -3,7 +3,7 @@
 
 use crate::macros::{Pair, find, same_key};
 use crate::words::count;
-use wingosen_typing::{MAX_ENTRIES, MAX_TEXT_CHARS, Macro, valid_abbreviation, valid_text};
+use wingosen_typing::{MAX_ENTRIES, MAX_TEXT_CHARS, Macro, Scope, valid_abbreviation, valid_text};
 
 /// The entry open on the page. What its fields hold is kept with the other fields' texts.
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -14,6 +14,8 @@ pub struct Draft {
     pub saved: Option<Pair>,
     /// The window's Undo is of this entry, since it was opened.
     pub undoable: bool,
+    /// When it expands, as picked on the page.
+    pub scope: Scope,
 }
 
 /// Why the entry is not saved yet.
@@ -28,12 +30,12 @@ pub struct Problem {
 
 impl Draft {
     pub fn of(entry: &Pair) -> Draft {
-        Draft { opened: Some(entry.clone()), saved: Some(entry.clone()), undoable: false }
+        Draft { opened: Some(entry.clone()), saved: Some(entry.clone()), undoable: false, scope: entry.2 }
     }
 
     pub fn changed(&self, key: &str, text: &str) -> bool {
         match &self.saved {
-            Some(p) => p.0 != key || p.1 != text,
+            Some(p) => p.0 != key || p.1 != text || p.2 != self.scope,
             None => !key.is_empty() || !text.is_empty(),
         }
     }
@@ -73,10 +75,12 @@ impl Draft {
     /// be newer in the table.
     pub fn put(&self, table: &[Pair], key: &str, text: &str) -> (Vec<Pair>, Pair) {
         let mut next = table.to_vec();
-        let mut entry = Pair::from((key.to_string(), text.to_string()));
+        let mut entry = Macro(key.to_string(), text.to_string(), self.scope);
         match (self.place(table), &self.saved) {
             (Some(i), Some(was)) => {
-                entry.2 = next[i].2;
+                if was.2 == entry.2 {
+                    entry.2 = next[i].2;
+                }
                 if was.0 == entry.0 {
                     entry.0.clone_from(&next[i].0);
                 }
@@ -98,6 +102,9 @@ impl Draft {
             let now = &table[i];
             let show = |typed: &str, was: &str, now: &str| if typed == was { now } else { typed }.to_string();
             let shown = Macro(show(key, &saved.0, &now.0), show(text, &saved.1, &now.1), now.2);
+            if self.scope == saved.2 {
+                self.scope = now.2;
+            }
             self.saved = Some(now.clone());
             return (shown.0 != key || shown.1 != text).then_some(shown);
         }
@@ -228,5 +235,26 @@ mod tests {
         assert_eq!(pasted("\r\nHà Nội\r\n"), Pasted::Line("Hà Nội".into()));
         assert_eq!(pasted("a\tb\r\n\r\nc\u{b}d\n"), Pasted::Lines("a b\n\nc\nd".into()));
         assert_eq!(clean("a\u{2028}b\u{7}\n"), "a\nb\n");
+    }
+    #[test]
+    fn picking_when_an_entry_expands_changes_it() {
+        let t = [pair("tysm", "Thank you"), pair("tk", "1")];
+        let mut d = Draft::of(&t[0]);
+        d.scope = Scope::English;
+        assert!(d.changed("tysm", "Thank you") && d.problem(&t, "tysm", "Thank you").is_none());
+        let (next, entry) = d.put(&t, "tysm", "Thank you");
+        assert_eq!((next[0].2, next[1].2), (Scope::English, Scope::Both));
+        d.saved = Some(entry);
+        assert!(!d.changed("tysm", "Thank you"));
+        // The text changed here, the scope on the page before.
+        let mut other = next.clone();
+        other[0].2 = Scope::Vietnamese;
+        assert_eq!(d.put(&other, "tysm", "Thanks").1, Macro("tysm".into(), "Thanks".into(), Scope::Vietnamese));
+        d.follow(&other, "tysm", "Thank you");
+        assert_eq!(d.scope, Scope::Vietnamese);
+        // A new entry is one only once something is typed.
+        let new = Draft { scope: Scope::English, ..Draft::default() };
+        assert!(!new.changed("", ""));
+        assert_eq!(new.put(&t, "omw", "On my way").0[2].2, Scope::English);
     }
 }

@@ -607,11 +607,18 @@ impl Pen<'_> {
         self.field("macro-key", RECT { left: x, top: y, right: x + kw, bottom: y + h }, false);
         let end = right - add - stop - gap;
         self.field("macro-text", RECT { left: x + kw + gap, top: y, right: end, bottom: y + h }, false);
+        // Under the fields, but before the button for the Tab key.
+        let (name, small, soft) = ("Dùng khi", self.app.fonts.help, self.app.look.soft);
+        let (below, nw) = (y + h + gap + h / 2, self.c.width(name, small));
+        if self.paint {
+            self.c.line(name, small, soft, x, below, nw + 1);
+        }
+        self.choice(pages::MACRO_SCOPE, name, "", x + nw + gap, self.px(180), below);
         self.button(push("macro-add"), label, label, false, true, end + gap, y + h / 2);
         if cancel {
             self.button(push("macro-cancel"), "Huỷ", "Huỷ", false, false, end + 2 * gap + add, y + h / 2);
         }
-        self.y += h + gap;
+        self.y += 2 * (h + gap);
     }
     fn macro_find(&mut self) {
         let (import, export) = ("Nhập từ tệp…", "Lưu ra tệp…");
@@ -703,6 +710,7 @@ impl Pen<'_> {
                 break;
             }
             let wingosen_typing::Macro(key, text, _) = self.app.state.entries(id)[shown[n]].clone();
+            let note = self.app.entry_note(id, shown[n]);
             let act = Act { kind: Kind::Push, id: "template-open", row: n as u32 };
             // Room inside for the ring of the keyboard's focus.
             let m = self.px(5);
@@ -718,12 +726,13 @@ impl Pen<'_> {
                 }
                 let lines = macros::line_count(&text);
                 let count = if lines > 1 { format!("{lines} dòng") } else { String::new() };
+                let count = [count.as_str(), note].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
                 let (left, cw) = (r.left + self.px(12), self.c.width(&count, small));
                 self.c.line(&key, label, k.ink, left, top + self.px(17), right - cw - self.px(8) - left);
                 self.c.line(&count, small, k.soft, right - cw, top + self.px(17), cw + 1);
                 self.c.line(macros::first_line(&text), small, k.soft, left, top + self.px(36), right - left);
             }
-            self.hit(cell, act, &button_name(act.id, &key, false), "");
+            self.hit(cell, act, &button_name(act.id, &key, false), note);
         }
         self.list_bar(id, r, all, scroll, view);
         self.c.set_clip(old);
@@ -734,9 +743,14 @@ impl Pen<'_> {
         let (h, gap, w) = (self.px(36), self.px(8), r.right - r.left);
         let problem = self.app.state.template_problem();
         let mut y = r.top;
-        y += self.say(field_name("template-key").0, small, k.soft, r.left, y, w) + self.px(4);
-        let kw = w.min(self.px(240));
+        let half = (w - self.px(12)) / 2;
+        let (kw, sw) = (half.min(self.px(240)), half.min(self.px(180)));
+        let beside = r.left + kw + self.px(12);
+        // The box says its own name, so this one is only drawn.
+        self.c.text("Dùng khi", small, k.soft, beside, y, sw, self.paint);
+        y += self.say(field_name("template-key").0, small, k.soft, r.left, y, kw) + self.px(4);
         self.field("template-key", RECT { left: r.left, top: y, right: r.left + kw, bottom: y + h }, false);
+        self.choice(pages::TEMPLATE_SCOPE, "Dùng khi", "", beside, sw, y + h / 2);
         y += h + self.px(12);
         let long = self.app.state.text("template-text").chars().count();
         let most = wingosen_typing::MAX_TEXT_CHARS;
@@ -746,9 +760,10 @@ impl Pen<'_> {
         self.say(&count, small, if long > most { k.bad } else { k.soft }, r.right - cw, y, cw);
         y += th + self.px(4);
         let hint = "Tự lưu khi bạn chuyển sang chỗ khác. Mẫu nhiều dòng không bung trong cửa sổ dòng lệnh.";
+        let off = self.app.state.scope_problem(self.app.state.template.scope);
         let (hint, color) = match &problem {
             Some(p) => (p.text.as_str(), if p.unfinished { k.soft } else { k.bad }),
-            None => (hint, k.soft),
+            None => (if off.is_empty() { hint } else { off }, k.soft),
         };
         // Room for the longest line, so that the field keeps its size while typing.
         let room = 3 * self.c.text("Ậg", small, 0, 0, 0, w, false);
@@ -796,7 +811,7 @@ impl Pen<'_> {
         let k = self.app.look;
         let shown = self.app.state.shown(id).to_vec();
         let two = matches!(id, "macros" | "chat");
-        let (body, tx) = (self.app.fonts.body, self.px(12));
+        let (body, small, tx) = (self.app.fonts.body, self.app.fonts.help, self.px(12));
         let kw = if two { self.px(150).min(self.w / 3) } else { 0 };
         let btns = row_buttons(id)
             .iter()
@@ -808,7 +823,11 @@ impl Pen<'_> {
         if self.app.measured.get(id).is_none_or(|m| m.0 != key) {
             let mut tops = vec![0];
             for &i in &shown {
-                let h = if two { self.c.text(&self.app.entry(id, i).1, body, 0, 0, 0, tw, false) } else { 0 };
+                let mut h = if two { self.c.text(&self.app.entry(id, i).1, body, 0, 0, 0, tw, false) } else { 0 };
+                let note = self.app.entry_note(id, i);
+                if !note.is_empty() {
+                    h += self.c.text(note, small, 0, 0, 0, tw, false);
+                }
                 let least = self.px(44);
                 tops.push(tops[tops.len() - 1] + (h + self.px(18)).max(least));
             }
@@ -841,8 +860,14 @@ impl Pen<'_> {
                     if two { kw - tx } else { tw },
                 );
                 if two {
+                    let note = self.app.entry_note(id, shown[n]);
                     let th = self.c.text(&b, body, 0, 0, 0, tw, false);
-                    self.c.text(&b, body, k.ink, r.left + tx + kw, mid - th / 2, tw, true);
+                    let nh = if note.is_empty() { 0 } else { self.c.text(note, small, 0, 0, 0, tw, false) };
+                    let (left, at) = (r.left + tx + kw, mid - (th + nh) / 2);
+                    self.c.text(&b, body, k.ink, left, at, tw, true);
+                    if nh > 0 {
+                        self.c.text(note, small, k.soft, left, at + th, tw, true);
+                    }
                 }
                 if n + 1 < shown.len() {
                     self.c.fill(RECT { left: r.left, top: bottom - 1, right: r.right, bottom }, 0, k.hair);

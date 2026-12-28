@@ -115,7 +115,8 @@ fn name(a: &App, n: Node) -> String {
         Node::List(id) => list_name(id).into(),
         Node::Row(id, r) => {
             let (k, v) = row_name(a, id, r);
-            if v.is_empty() { k } else { format!("{k}, {v}") }
+            let note = a.state.shown(id).get(r as usize).map_or("", |&i| a.entry_note(id, i));
+            [k.as_str(), &v, note].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
         }
         Node::Item(x) if x.kind == Kind::Option => {
             a.state.choices(x.id).into_iter().nth(x.row as usize).unwrap_or_default()

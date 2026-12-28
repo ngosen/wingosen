@@ -3,7 +3,7 @@
 use super::*;
 use crate::macros::{Pair, find};
 use crate::templates::{Draft, Pasted, clean, pasted, without};
-use wingosen_typing::Macro;
+use wingosen_typing::{Macro, Scope};
 
 pub const LIST: Id = "templates";
 const KEY: Id = "template-key";
@@ -119,6 +119,14 @@ pub fn commit(hwnd: HWND, say: bool) -> bool {
     true
 }
 
+/// The box for when it expands: saved at once, as leaving a field is.
+pub fn pick_scope(hwnd: HWND, scope: Scope) {
+    with(|a| a.state.template.scope = scope);
+    // Why it cannot be saved yet is already told under the text.
+    commit(hwnd, false);
+    refresh(hwnd);
+}
+
 /// Before another entry is opened: saves this one, or stays on it.
 fn leave(hwnd: HWND) -> bool {
     if commit(hwnd, true) {
@@ -215,8 +223,9 @@ pub fn delete(hwnd: HWND) {
 
 /// Puts the fields back to what is saved.
 pub fn drop_changes(hwnd: HWND) {
-    let Some((draft, ..)) = state() else { return };
-    let Macro(key, text, _) = draft.saved.clone().unwrap_or_default();
+    let Some((mut draft, ..)) = state() else { return };
+    let Macro(key, text, scope) = draft.saved.clone().unwrap_or_default();
+    draft.scope = scope;
     show(hwnd, draft, &key, &text);
     to_field(hwnd, KEY);
 }
@@ -253,9 +262,9 @@ pub fn paste_outside(hwnd: HWND, field: HWND) -> bool {
     }
     let (mut from, mut to) = (0u32, 0u32);
     unsafe { SendMessageW(field, EM_GETSEL, &mut from as *mut _ as _, &mut to as *mut _ as _) };
-    let Some((key, was, editing)) = with(|a| {
+    let Some((key, was, editing, scope)) = with(|a| {
         let key = a.state.text("macro-key").trim().to_string();
-        (key, a.field_text("macro-text"), a.state.editing.clone())
+        (key, a.field_text("macro-text"), a.state.editing.clone(), a.state.scope)
     }) else {
         return true;
     };
@@ -270,7 +279,8 @@ pub fn paste_outside(hwnd: HWND, field: HWND) -> bool {
         editing.as_deref().and_then(|e| find(all, e)).map(|i| all[i].clone()).filter(|p| !p.1.contains('\n'))
     })
     .flatten();
-    show(hwnd, entry.as_ref().map_or_else(Draft::default, Draft::of), &key, &text);
+    let draft = Draft { scope, ..entry.as_ref().map_or_else(Draft::default, Draft::of) };
+    show(hwnd, draft, &key, &text);
     to_field(hwnd, if key.is_empty() { KEY } else { TEXT });
     // The caret behind what was pasted, as after any paste.
     if let Some(h) = with(|a| a.field(TEXT)).flatten() {

@@ -137,7 +137,7 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
 
 /// The table with the edited line, and what to say of it. A changed key renames its line; one that
 /// matches another line takes its place.
-pub fn put(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> (Vec<Pair>, String) {
+pub fn put(table: &[Pair], editing: Option<&str>, key: &str, text: &str, scope: Scope) -> (Vec<Pair>, String) {
     let mut next = table.to_vec();
     let done = match editing {
         Some(_) => format!("Đã lưu gõ tắt “{key}”."),
@@ -146,9 +146,8 @@ pub fn put(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> (Vec
     };
     let place = editing.unwrap_or(key);
     next.retain(|p| !same_key(&p.0, key) || same_key(&p.0, place));
-    let at = find(&next, place);
-    let line = Macro(key.to_string(), text.to_string(), at.map(|i| next[i].2).unwrap_or_default());
-    match at {
+    let line = Macro(key.to_string(), text.to_string(), scope);
+    match find(&next, place) {
         Some(i) => next[i] = line,
         None => next.push(line),
     }
@@ -441,11 +440,12 @@ mod tests {
         for saved in [unikey_file(&file.found), tabs_file(&file.found)] {
             assert_eq!(parse(&saved), file.found);
         }
-        // The user's scope stays with the file's text; a changed or renamed line keeps its own.
+        // The user's scope stays with the file's text; a line changed by hand takes the one picked.
         let mut own = file.found.clone();
         own[0].2 = Scope::Both;
         assert_eq!(scopes(&take_from_file(&own, &file.found))[0], Scope::Both);
-        assert_eq!(scopes(&put(&file.found, Some("usa"), "us", "x").0), want);
+        assert_eq!(scopes(&put(&file.found, Some("usa"), "us", "x", file.found[0].2).0), want);
+        assert_eq!(put(&file.found, None, "usa", "x", Scope::Vietnamese).0[0].2, Scope::Vietnamese);
         let many: Vec<Pair> =
             (0..500).map(|i| Macro(format!("k{}", letters(i)), "x".into(), Scope::English)).collect();
         assert!(unikey_file(&many).lines().all(|l| l.len() + 2 <= UNIKEY_MAX_LINE));
@@ -624,10 +624,10 @@ mod tests {
         let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".to_string()).into()).collect();
         assert!(!edit(&full, None, "vn", "x").usable && edit(&full, None, "ka", "y").usable);
 
-        assert_eq!(pairs(&put(&own, None, "VN", "x").0), "VN=x|hn=Hà Nội");
-        assert_eq!(pairs(&put(&own, Some("vn"), "sg", "x").0), "sg=x|hn=Hà Nội");
-        assert_eq!(pairs(&put(&own, Some("vn"), "HN", "x").0), "HN=x");
-        assert_eq!(put(&own, None, "VN", "x").1, "Đã thay gõ tắt “VN”.");
+        assert_eq!(pairs(&put(&own, None, "VN", "x", Scope::Both).0), "VN=x|hn=Hà Nội");
+        assert_eq!(pairs(&put(&own, Some("vn"), "sg", "x", Scope::Both).0), "sg=x|hn=Hà Nội");
+        assert_eq!(pairs(&put(&own, Some("vn"), "HN", "x", Scope::Both).0), "HN=x");
+        assert_eq!(put(&own, None, "VN", "x", Scope::Both).1, "Đã thay gõ tắt “VN”.");
     }
 
     #[test]

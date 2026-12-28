@@ -18,7 +18,7 @@ mod welcome;
 use crate::backup;
 use crate::motion::{FADE, Knob, MOVE, eased};
 use crate::pages::{
-    ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, SWITCH_KEY, SWITCH_STYLE, State,
+    ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, MACRO_SCOPE, SCOPES, STARTUP, SWITCH_KEY, SWITCH_STYLE, State, TEMPLATE_SCOPE,
     VIETNAMESE,
 };
 use crate::registry::User;
@@ -364,6 +364,10 @@ impl App {
         let wingosen_typing::Macro(key, text, _) = self.state.entries(list).get(i).cloned().unwrap_or_default();
         let macros = matches!(list, "macros" | templates_page::LIST);
         (key, if macros { crate::macros::in_row(&text) } else { text })
+    }
+    /// What a list says of an entry that does not always expand; empty for the others.
+    fn entry_note(&self, list: &str, i: usize) -> &'static str {
+        self.state.entries(list).get(i).map_or("", |e| crate::pages::scope_note(e.2))
     }
     fn can_undo(&self) -> bool {
         self.undo.is_some() || self.restored.is_some()
@@ -924,6 +928,11 @@ fn act(hwnd: HWND, act: Act) {
                 apps_page::pick(hwnd, act.id, act.row as usize);
             } else if matches!(act.id, SWITCH_KEY | SWITCH_STYLE) {
                 typing::pick_switching(hwnd, act.id, act.row as usize);
+            } else if act.id == MACRO_SCOPE {
+                with(|a| a.state.scope = SCOPES[act.row as usize]);
+                refresh(hwnd);
+            } else if act.id == TEMPLATE_SCOPE {
+                templates_page::pick_scope(hwnd, SCOPES[act.row as usize]);
             } else if let Some(value) = value {
                 change(hwnd, act.id, value);
             }

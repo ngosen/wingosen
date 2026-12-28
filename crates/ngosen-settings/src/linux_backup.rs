@@ -33,6 +33,7 @@ fn linux_name(name: &str) -> &str {
     match name {
         "Macros" => "EnableMacro",
         "CapitalizeMacros" => "CapitalizeMacro",
+        "MacrosInEnglish" => "EnableMacroInOffMode",
         "LockWordKey" => "LockWordModifier",
         "TrayIcon" => "TrayIconKind",
         "ConvertHotkey" => "ConvertKey",
@@ -344,7 +345,7 @@ mod tests {
             (Some(3), Some(2), Some(1))
         );
         assert_eq!((there.dword(CAPITALS), there.dword(OLD_LINE_START)), (Some(1), None));
-        assert_eq!(data.summary(), "27 cài đặt, 4 gõ tắt, thêm 2 chữ của tôi");
+        assert_eq!(data.summary(), "28 cài đặt, 4 gõ tắt, thêm 2 chữ của tôi");
         assert_eq!(undo(&mut there, &mut steps).unwrap(), 0);
         assert!(there.same(&was));
     }
@@ -355,7 +356,7 @@ mod tests {
         assert!(data.words.is_none() && data.macros.is_none() && data.learned.is_none() && data.skipped == 0);
         let set: Vec<_> = data.settings.as_ref().unwrap().iter().filter(|s| s.1.is_some()).map(|s| *s.0).collect();
         assert_eq!(set, ["AutoCapitalizeAfterPunctuation", "CapitalizeLineStart", "ChatShorthand", "FixTypos"]);
-        assert_eq!(data.summary(), "24 cài đặt");
+        assert_eq!(data.summary(), "25 cài đặt");
         let mut there = mine();
         restore(&mut there, &mut data, &ABBREVIATIONS).unwrap();
         assert_eq!((there.lines("DictionaryWords").len(), there.lines("Table").len()), (2, 1));
