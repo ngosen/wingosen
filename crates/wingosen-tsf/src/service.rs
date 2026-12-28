@@ -1804,12 +1804,7 @@ impl TextService_Impl {
             }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
-            // A Unicode control that scrolls: a code page may not hold the
-            // text, and one that cannot grow may refuse it.
-            if !feed.is_edit_control()
-                || feed.has_selection()
-                || !imm::edit_takes_back(hwnd)
-            {
+            if !self.window_takes_symbol(hwnd, &feed, end) {
                 return None;
             }
             let before = feed.before();
@@ -2425,18 +2420,37 @@ impl TextService_Impl {
         done.get()
     }
 
-    /// `symbol_write` for a plain Edit control: false leaves the Space to it.
+    /// Whether a macro key can be replaced through the window. An Edit control
+    /// must be Unicode and scroll: a code page may not hold the text, and one
+    /// that cannot grow may refuse it. Scintilla (Notepad++) takes the macros
+    /// of English, at the keys whole words expand by there in Vietnamese.
+    fn window_takes_symbol(&self, hwnd: HWND, feed: &imm::Feed, end: Option<char>) -> bool {
+        if feed.is_edit_control() {
+            return !feed.has_selection() && imm::edit_takes_back(hwnd);
+        }
+        let inner = self.inner.borrow();
+        inner.english && end.is_some() && imm_end_safe(&inner, feed, hwnd)
+    }
+
+    /// `symbol_write` through the app's window: false leaves the key to it.
     fn window_symbol(&self, planned: usize) -> bool {
         let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
-        if !feed.is_edit_control()
-            || feed.has_selection()
-            || !imm::edit_takes_back(hwnd)
-            || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
-        {
+        if !self.window_takes_symbol(hwnd, &feed, edit.end) || !wingosen_typing::at_word_start(&feed.before(), &edit.run) {
             return false;
+        }
+        if !feed.is_edit_control() {
+            let chars = edit.key.chars().count();
+            let Some(end) = edit.end.filter(|_| imm::scintilla_changeable(hwnd, chars)) else { return false };
+            // The key that ended it as typed: it may close a bracket or complete.
+            imm::scintilla_undo_group(hwnd, true);
+            imm::scintilla_replace_before(hwnd, chars, &edit.text);
+            imm::send_chars(hwnd, end.encode_utf8(&mut [0; 4]));
+            imm::scintilla_undo_group(hwnd, false);
+            self.symbol_written(edit.end);
+            return true;
         }
         let units = edit.key.encode_utf16().count();
         let to = edit.written();
