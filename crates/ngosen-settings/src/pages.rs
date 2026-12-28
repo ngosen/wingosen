@@ -41,7 +41,7 @@ pub struct State {
     /// What is typed in the fields.
     pub texts: BTreeMap<Id, String>,
     /// The entries of the lists, and which of them the search shows.
-    pub entries: BTreeMap<Id, Vec<(String, String)>>,
+    pub entries: BTreeMap<Id, Vec<macros::Pair>>,
     pub shown: BTreeMap<Id, Vec<usize>>,
     /// Why the learned words are not there; empty while they are being read.
     pub learned_problem: Option<&'static str>,
@@ -199,7 +199,7 @@ impl State {
     pub fn text(&self, id: &str) -> &str {
         self.texts.get(id).map_or("", String::as_str)
     }
-    pub fn entries(&self, list: &str) -> &[(String, String)] {
+    pub fn entries(&self, list: &str) -> &[macros::Pair] {
         // One table on two pages.
         let list = if list == "templates" { "macros" } else { list };
         self.entries.get(list).map_or(&[], Vec::as_slice)
@@ -234,7 +234,8 @@ impl State {
         mine::candidate(self.text("mine-word"), &self.mine())
     }
     /// Gives a list its entries.
-    pub fn fill(&mut self, list: Id, entries: Vec<(String, String)>) {
+    pub fn fill(&mut self, list: Id, entries: Vec<impl Into<macros::Pair>>) {
+        let entries: Vec<macros::Pair> = entries.into_iter().map(Into::into).collect();
         let (was, now) = (self.entries(list).len(), entries.len());
         self.entries.insert(list, entries);
         self.search(list);
@@ -1310,7 +1311,7 @@ mod tests {
         s.learned_problem = Some("Chưa đọc được.");
         assert!(texts(&page_(&s)).contains("Chưa đọc được."));
         s.learned_problem = None;
-        s.fill("learned", vec![]);
+        s.fill("learned", words(&[]));
         assert_eq!(stops(&s, &page_(&s)), ["forget", "group-how"]);
         s.fill("learned", words(&["Đắk", "tuỷ", "roé"]));
         assert_eq!(stops(&s, &page_(&s)), ["find-word", "learned", "forget", "group-how"]);
@@ -1333,9 +1334,9 @@ mod tests {
         let first =
             ["Macros", "macro-key", "macro-text", "templates", "macro-find", "import", "chat-view", "ChatShorthand"];
         assert_eq!(stops(&s, &page_(&s))[..8], first);
-        s.fill("macros", vec![("vn".into(), "Việt Nam".into())]);
+        s.fill("macros", vec![("vn".to_string(), "Việt Nam".to_string())]);
         s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
-        s.offer = vec![("vn".into(), "Viet Nam".into())];
+        s.offer = vec![("vn".to_string(), "Viet Nam".to_string()).into()];
         s.editing = Some("vn".into());
         assert_eq!(stops(&s, &page_(&s))[1..6], ["macro-key", "macro-text", "macro-add", "macro-cancel", "templates"]);
         assert_eq!(stops(&s, &page_(&s))[6..10], ["macro-find", "import", "export", "take-file"]);
@@ -1359,7 +1360,7 @@ mod tests {
 
     #[test]
     fn the_page_for_several_lines_keeps_its_rows_while_an_entry_changes() {
-        let pair = |k: &str, t: &str| (k.to_string(), t.to_string());
+        let pair = |k: &str, t: &str| macros::Pair::from((k.to_string(), t.to_string()));
         let mut s = defaults();
         s.fill("macros", vec![pair("bg", "Báo giá"), pair("stk", "123"), pair("gia", "9k")]);
         assert_eq!(stops(&s, &page(&s, 1, Some("templates")))[..2], ["template-find", "template-add"]);

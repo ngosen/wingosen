@@ -181,7 +181,7 @@ pub fn import(hwnd: HWND) {
     // The table may have changed while the file was being picked.
     read();
     let merged = macros::merge(&table(), &file.found);
-    let said = macros::imported(&name, &merged, &file.skipped, file.english);
+    let said = macros::imported(&name, &merged, &file.skipped);
     if merged.added == 0 {
         tell(hwnd, &said);
     } else if !write(hwnd, &merged.table, &said) {

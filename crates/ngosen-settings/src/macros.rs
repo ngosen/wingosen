@@ -5,13 +5,23 @@
 
 use std::collections::HashMap;
 use wingosen_typing::{
-    MAX_ENTRIES, MAX_TEXT_CHARS, MAX_WORD_CHARS, parse_table, symbol_key, valid_abbreviation, valid_text,
+    MAX_ENTRIES, MAX_TEXT_CHARS, MAX_WORD_CHARS, Macro, Scope, parse_table, split_table, symbol_key, valid_abbreviation,
+    valid_text,
 };
 
 pub const NAME: &str = "Table";
 /// The macros of several lines or a long one, see `split_table`.
 pub const TEMPLATES: &str = "Templates";
-pub type Pair = (String, String);
+/// The macros for typing English only, and the abbreviations of those for typing Vietnamese only.
+pub const ENGLISH: &str = "English";
+pub const VIETNAMESE: &str = "VietnameseOnly";
+pub type Pair = Macro;
+
+/// The table as the values it is stored in, in the order to write them.
+pub fn parts(table: &[Pair]) -> [(&'static str, Vec<String>); 4] {
+    let s = split_table(table);
+    [(TEMPLATES, s.apart), (ENGLISH, s.english), (VIETNAMESE, s.vietnamese), (NAME, s.lines)]
+}
 
 // Unikey reads the version from this line; 1 means UTF-8 text.
 const HEADER: &str = ";DO NOT DELETE THIS LINE*** version=1 ***";
@@ -31,7 +41,7 @@ pub fn find(table: &[Pair], key: &str) -> Option<usize> {
 }
 /// The usable lines, as the input method reads them.
 pub fn from_lines(lines: &[String]) -> Vec<Pair> {
-    parse_table(lines)
+    parse_table(lines).into_iter().map(Pair::from).collect()
 }
 
 /// Files hold a macro on one line: a line break in a text is written as EVKey does.
@@ -136,8 +146,9 @@ pub fn put(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> (Vec
     };
     let place = editing.unwrap_or(key);
     next.retain(|p| !same_key(&p.0, key) || same_key(&p.0, place));
-    let line = (key.to_string(), text.to_string());
-    match find(&next, place) {
+    let at = find(&next, place);
+    let line = Macro(key.to_string(), text.to_string(), at.map(|i| next[i].2).unwrap_or_default());
+    match at {
         Some(i) => next[i] = line,
         None => next.push(line),
     }
@@ -178,20 +189,18 @@ pub struct Parsed {
     pub found: Vec<Pair>,
     /// The numbers of the lines that hold none. Blank lines, comments and headers are not counted.
     pub skipped: Vec<usize>,
-    /// Macros left out because they are for typing English, where Windows uses another keyboard.
-    pub english: usize,
     /// EVKey's own file, whose lines hold `||` and not a colon.
     pub evkey: bool,
 }
 
-/// The keys a scope line of Ngó Sen on Linux names, and whether they are for English only.
-fn scope_line(line: &str) -> Option<(bool, impl Iterator<Item = &str>)> {
+/// The keys a scope line names, and their scope.
+fn scope_line(line: &str) -> Option<(Scope, impl Iterator<Item = &str>)> {
     // With a colon in it, it is no scope line there either.
     let mut words =
         line.strip_prefix(SCOPE_LINE).filter(|_| !line.contains(':'))?.strip_prefix(' ')?.split_whitespace();
     match words.next()? {
-        "english" => Some((true, words)),
-        "vietnamese" => Some((false, words)),
+        "english" => Some((Scope::English, words)),
+        "vietnamese" => Some((Scope::Vietnamese, words)),
         _ => None,
     }
 }
@@ -199,7 +208,7 @@ fn scope_line(line: &str) -> Option<(bool, impl Iterator<Item = &str>)> {
 pub fn parse_file(text: &str) -> Parsed {
     let (mut found, mut skipped) = (Vec::<Pair>::new(), vec![]);
     let mut at = HashMap::new();
-    let mut english = HashMap::new();
+    let mut scopes = HashMap::new();
     let evkey = text.trim_start_matches('\u{feff}').starts_with(EVKEY_HEADER);
     // ibus-bamboo's file, unlike Unikey's, has comments: its template lists macros turned off with `#`.
     let has_comments = text.trim_start_matches('\u{feff}').starts_with("# DO NOT DELETE THIS LINE");
@@ -212,8 +221,8 @@ pub fn parse_file(text: &str) -> Parsed {
         if i == 0 && evkey {
             continue;
         }
-        if let Some((only, keys)) = scope_line(trimmed) {
-            english.extend(keys.map(|k| (k.to_lowercase(), only)));
+        if let Some((scope, keys)) = scope_line(trimmed) {
+            scopes.extend(keys.map(|k| (k.to_lowercase(), scope)));
             continue;
         }
         if trimmed.is_empty() || (has_comments && trimmed.starts_with([';', '#'])) {
@@ -237,7 +246,7 @@ pub fn parse_file(text: &str) -> Parsed {
             }
             continue;
         }
-        let pair = (key.to_string(), value);
+        let pair = Pair::from((key.to_string(), value));
         match at.get(&key.to_lowercase()) {
             Some(&n) => found[n] = pair,
             None => {
@@ -246,9 +255,10 @@ pub fn parse_file(text: &str) -> Parsed {
             }
         }
     }
-    let all = found.len();
-    found.retain(|p| english.get(&p.0.to_lowercase()) != Some(&true));
-    Parsed { english: all - found.len(), found, skipped, evkey }
+    for p in &mut found {
+        p.2 = scopes.get(&p.0.to_lowercase()).copied().unwrap_or_default();
+    }
+    Parsed { found, skipped, evkey }
 }
 
 /// What adding a file's macros to the user's gives.
@@ -285,34 +295,21 @@ pub fn merge(own: &[Pair], found: &[Pair]) -> Merged {
 /// The user's macros with the file's text for the keys that differed.
 pub fn take_from_file(own: &[Pair], differing: &[Pair]) -> Vec<Pair> {
     let text = |p: &Pair| find(differing, &p.0).map_or(&p.1, |i| &differing[i].1).clone();
-    own.iter().map(|p| (p.0.clone(), text(p))).collect()
-}
-
-/// What to say of macros left out because they are for typing English.
-pub fn english_only(count: usize) -> String {
-    match count {
-        0 => String::new(),
-        n => format!(" Bỏ qua {n} gõ tắt chỉ dùng khi gõ tiếng Anh: trên Windows, gõ tắt chỉ bung khi gõ tiếng Việt."),
-    }
+    own.iter().map(|p| Macro(p.0.clone(), text(p), p.2)).collect()
 }
 
 /// What to say of a file that holds nothing to add.
 pub fn nothing_in(name: &str, file: &Parsed) -> String {
-    if file.english == 0 && (!file.evkey || file.skipped.is_empty()) {
+    if !file.evkey || file.skipped.is_empty() {
         return format!(
             "Không thấy gõ tắt nào trong “{name}”. Mỗi dòng cần chữ tắt, dấu hai chấm rồi chữ thay, ví dụ hn:Hà Nội."
         );
     }
-    let mut said = format!("Không thêm gõ tắt nào từ “{name}”.");
-    if !file.skipped.is_empty() {
-        said += &format!(" Bỏ qua dòng không dùng được: {}.", some(&file.skipped));
-    }
-    said + &english_only(file.english)
+    format!("Không thêm gõ tắt nào từ “{name}”. Bỏ qua dòng không dùng được: {}.", some(&file.skipped))
 }
 
-/// What to say of a file that was read: its name, what came of it, the lines it had nothing on and how
-/// many macros in it are for typing English.
-pub fn imported(name: &str, m: &Merged, skipped: &[usize], english: usize) -> String {
+/// What to say of a file that was read: its name, what came of it and the lines it had nothing on.
+pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
     let mut said = if m.added > 0 {
         format!("Đã thêm {} gõ tắt từ “{name}”.", m.added)
     } else if m.differing.is_empty() && m.no_room == 0 {
@@ -329,7 +326,7 @@ pub fn imported(name: &str, m: &Merged, skipped: &[usize], english: usize) -> St
     if !skipped.is_empty() {
         said += &format!(" Bỏ qua dòng không dùng được: {}.", some(skipped));
     }
-    said + &english_only(english)
+    said
 }
 
 pub fn keys(pairs: &[Pair]) -> Vec<&str> {
@@ -370,15 +367,39 @@ pub fn unikey_rows(table: &[Pair]) -> Vec<&Pair> {
     kept
 }
 
+/// The lines that tell when macros expand, for those that do not always. Without a colon, they are nothing
+/// to Unikey. One is kept shorter than the longest line it reads.
+fn scope_lines<'a>(table: impl Iterator<Item = &'a Pair> + Clone) -> String {
+    let mut out = String::new();
+    for (scope, word) in [(Scope::Vietnamese, "vietnamese"), (Scope::English, "english")] {
+        let mut line = String::new();
+        for p in table.clone().filter(|p| p.2 == scope) {
+            if line.len() + 1 + p.0.len() + 2 > UNIKEY_MAX_LINE {
+                out += &format!("{}\r\n", std::mem::take(&mut line));
+            }
+            if line.is_empty() {
+                line = format!("{SCOPE_LINE} {word}");
+            }
+            line += &format!(" {}", p.0);
+        }
+        if !line.is_empty() {
+            out += &format!("{line}\r\n");
+        }
+    }
+    out
+}
+
 /// The file Unikey reads, in UTF-8 as the header says.
 pub fn unikey_file(table: &[Pair]) -> String {
-    let rows: String = unikey_rows(table).iter().map(|(k, t)| format!("{k}:{}\r\n", to_file(t))).collect();
-    format!("{HEADER}\r\n{rows}")
+    let kept = unikey_rows(table);
+    let rows: String = kept.iter().map(|p| format!("{}:{}\r\n", p.0, to_file(&p.1))).collect();
+    format!("{HEADER}\r\n{}{rows}", scope_lines(kept.iter().copied()))
 }
 
 /// A copy that keeps every row.
 pub fn tabs_file(table: &[Pair]) -> String {
-    table.iter().map(|(k, t)| format!("{k}\t{}\r\n", to_file(t))).collect()
+    let rows: String = table.iter().map(|p| format!("{}\t{}\r\n", p.0, to_file(&p.1))).collect();
+    scope_lines(table.iter()) + &rows
 }
 
 #[cfg(test)]
@@ -408,13 +429,27 @@ mod tests {
     }
 
     #[test]
-    fn macros_for_typing_english_are_left_out() {
+    fn the_scopes_of_a_file_are_read_and_written() {
         let file = parse_file(&unikey(
             ";ngosen vietnamese ko\n;ngosen english\tUSA >=\n;ngosen other hn\nusa:United States\nko:không\n>=:≥\nhn:Hà Nội\n",
         ));
-        assert_eq!((pairs(&file.found).as_str(), file.english, file.skipped.len()), ("ko=không|hn=Hà Nội", 2, 0));
-        let said = imported("a.txt", &merge(&[], &file.found), &file.skipped, file.english);
-        assert!(said.starts_with("Đã thêm 2 gõ tắt từ “a.txt”. Bỏ qua 2 gõ tắt chỉ dùng khi gõ tiếng Anh"), "{said}");
+        assert_eq!((pairs(&file.found).as_str(), file.skipped.len()), ("usa=United States|ko=không|>==≥|hn=Hà Nội", 0));
+        let scopes = |t: &[Pair]| t.iter().map(|p| p.2).collect::<Vec<_>>();
+        let want = [Scope::English, Scope::Vietnamese, Scope::English, Scope::Both];
+        assert_eq!(scopes(&file.found), want);
+        assert!(unikey_file(&file.found).contains("\r\n;ngosen vietnamese ko\r\n;ngosen english usa >=\r\nusa:"));
+        for saved in [unikey_file(&file.found), tabs_file(&file.found)] {
+            assert_eq!(parse(&saved), file.found);
+        }
+        // The user's scope stays with the file's text; a changed or renamed line keeps its own.
+        let mut own = file.found.clone();
+        own[0].2 = Scope::Both;
+        assert_eq!(scopes(&take_from_file(&own, &file.found))[0], Scope::Both);
+        assert_eq!(scopes(&put(&file.found, Some("usa"), "us", "x").0), want);
+        let many: Vec<Pair> =
+            (0..500).map(|i| Macro(format!("k{}", letters(i)), "x".into(), Scope::English)).collect();
+        assert!(unikey_file(&many).lines().all(|l| l.len() + 2 <= UNIKEY_MAX_LINE));
+        assert_eq!(parse(&unikey_file(&many)), many);
     }
 
     #[test]
@@ -423,7 +458,7 @@ mod tests {
         let key = |n: usize| -> String {
             (0..MAX_WORD_CHARS as u32).map(|i| letters[n / 10usize.pow(i.min(3)) % 10]).collect()
         };
-        let table: Vec<Pair> = (0..MAX_ENTRIES).map(|n| (key(n), "😀".repeat(MAX_TEXT_CHARS))).collect();
+        let table: Vec<Pair> = (0..MAX_ENTRIES).map(|n| (key(n), "😀".repeat(MAX_TEXT_CHARS)).into()).collect();
         let file = tabs_file(&table);
         assert!(file.len() > 4 * 1024 * 1024 && file.len() as u64 <= MAX_IMPORT_BYTES);
         assert_eq!(parse(&file), table);
@@ -433,7 +468,7 @@ mod tests {
         list.iter().map(|p| format!("{}={}", p.0, p.1)).collect::<Vec<_>>().join("|")
     }
     fn table(list: &[(&str, &str)]) -> Vec<Pair> {
-        list.iter().map(|p| (p.0.to_string(), p.1.to_string())).collect()
+        list.iter().map(|p| (p.0.to_string(), p.1.to_string()).into()).collect()
     }
     fn letters(mut n: usize) -> String {
         let mut s = String::new();
@@ -521,12 +556,12 @@ mod tests {
         assert_eq!(pairs(&m.differing), "VN=Viet Nam");
         assert_eq!(pairs(&take_from_file(&m.table, &m.differing)), "vn=Viet Nam|hn=Hà Nội|sg=Sài Gòn");
         assert_eq!(
-            imported("a.txt", &m, &[3, 4, 5, 6, 7, 8], 0),
+            imported("a.txt", &m, &[3, 4, 5, 6, 7, 8]),
             "Đã thêm 1 gõ tắt từ “a.txt”. Giữ chữ của bạn ở chỗ tệp ghi khác: VN. Bỏ qua dòng không dùng được: 3, 4, 5, 6, 7 và 1 chỗ nữa."
         );
-        assert!(imported("a.txt", &merge(&own, &own), &[], 0).contains("bạn đã có mọi gõ tắt"));
+        assert!(imported("a.txt", &merge(&own, &own), &[]).contains("bạn đã có mọi gõ tắt"));
 
-        let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
+        let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".to_string()).into()).collect();
         let over = merge(&full, &parse("vn:a\nhn:b\nka:y\n"));
         assert_eq!((over.added, over.no_room, over.differing.len()), (0, 2, 1));
         let many: String = (0..40000).map(|i| format!("k{}:x\n", letters(i))).collect();
@@ -552,7 +587,7 @@ mod tests {
         assert_eq!(pairs(&parse(&tabs_file(&all))), pairs(&all));
         assert!(unikey_file(&all).starts_with(&unikey("vn:Việt Nam\r\n")));
         assert_eq!(pairs(&parse(&unikey_file(&all))), pairs(&all[..9]), "the emoji row is left out");
-        let heavy: Vec<Pair> = (0..300).map(|i| (format!("k{}", letters(i)), "a".repeat(500))).collect();
+        let heavy: Vec<Pair> = (0..300).map(|i| (format!("k{}", letters(i)), "a".repeat(500)).into()).collect();
         assert_eq!(unikey_rows(&heavy).len(), 259);
         // Left out, a long key cannot shadow the short one it starts with, nor a long row become two.
         let long = table(&[
@@ -586,7 +621,7 @@ mod tests {
         assert!(e(None, "a", &long).hint.contains("2001"));
         assert!(e(None, ">=", "≥").hint.contains("rồi gõ dấu cách hoặc Enter."));
         assert!(e(None, "h2o", "x").hint.contains("rồi gõ dấu cách, dấu câu hoặc Enter."));
-        let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
+        let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".to_string()).into()).collect();
         assert!(!edit(&full, None, "vn", "x").usable && edit(&full, None, "ka", "y").usable);
 
         assert_eq!(pairs(&put(&own, None, "VN", "x").0), "VN=x|hn=Hà Nội");

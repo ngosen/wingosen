@@ -164,7 +164,7 @@ fn alone(words: Vec<String>) -> Vec<(String, String)> {
 }
 
 /// Gives a list its words. The row that has the focus stays on its word, or on the one now in its place.
-pub fn fill(a: &mut App, list: Id, entries: Vec<(String, String)>) {
+pub fn fill(a: &mut App, list: Id, entries: Vec<impl Into<crate::macros::Pair>>) {
     let on = a.focus.filter(|f| list_of(f.id) == Some(list)).map(|f| (f, a.row_key(list, f.row)));
     a.state.fill(list, entries);
     a.measured.remove(list);

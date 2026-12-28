@@ -3,6 +3,7 @@
 use super::*;
 use crate::macros::{Pair, find};
 use crate::templates::{Draft, Pasted, clean, pasted, without};
+use wingosen_typing::Macro;
 
 pub const LIST: Id = "templates";
 const KEY: Id = "template-key";
@@ -63,7 +64,7 @@ pub fn follow() {
     let moved = with(|a| {
         let (key, text) = a.state.typed_template();
         let table = a.state.entries(LIST).to_vec();
-        let (key, text) = a.state.template.follow(&table, &key, &text)?;
+        let Macro(key, text, _) = a.state.template.follow(&table, &key, &text)?;
         a.state.texts.extend([(KEY, key), (TEXT, text)]);
         Some(())
     });
@@ -215,7 +216,7 @@ pub fn delete(hwnd: HWND) {
 /// Puts the fields back to what is saved.
 pub fn drop_changes(hwnd: HWND) {
     let Some((draft, ..)) = state() else { return };
-    let (key, text) = draft.saved.clone().unwrap_or_default();
+    let Macro(key, text, _) = draft.saved.clone().unwrap_or_default();
     show(hwnd, draft, &key, &text);
     to_field(hwnd, KEY);
 }

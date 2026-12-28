@@ -684,7 +684,7 @@ impl Pen<'_> {
             if top >= r.bottom {
                 break;
             }
-            let (key, text) = self.app.state.entries(id)[shown[n]].clone();
+            let wingosen_typing::Macro(key, text, _) = self.app.state.entries(id)[shown[n]].clone();
             let act = Act { kind: Kind::Push, id: "template-open", row: n as u32 };
             // Room inside for the ring of the keyboard's focus.
             let m = self.px(5);
