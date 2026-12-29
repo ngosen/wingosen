@@ -156,16 +156,28 @@ pub fn lost_between_sessions(listed: Option<bool>, last: Option<u32>, sign_in: b
     (sign_in && listed == Some(false)).then_some(home)
 }
 
+/// Some machines have a program that writes the list anew shortly after signing in.
+pub const SIGN_IN_TIME: Duration = Duration::from_secs(5 * 60);
+
+/// The same while the session starts: `was` is the language Ngo Sen was listed under when last read,
+/// `signed_in` how long ago the user signed in, None for a start by hand. Windows' settings seen in
+/// front may have been the user's way to take it off.
+pub fn lost_after_sign_in(listed: Option<bool>, was: Option<u16>, signed_in: Option<Duration>, settings_seen: bool) -> Option<u16> {
+    let early = signed_in.is_some_and(|t| t < SIGN_IN_TIME);
+    was.filter(|_| listed == Some(false) && early && !settings_seen)
+}
+
 /// The languages Ngo Sen can be listed under, with their names in Windows' list.
 pub const HOMES: [(u16, &str); 4] = [(LANG_VI, "vi"), (0x0409, "en-US"), (0x0809, "en-GB"), (0x0C09, "en-AU")];
 
 /// Something wrote over the language list, not the user taking Ngo Sen off. Put
-/// back once per run, and only after a wait: Windows takes a keyboard off in
-/// several steps.
+/// back a few times per run, not for ever against a program that keeps writing,
+/// and only after a wait: Windows takes a keyboard off in several steps.
 #[derive(Default)]
 pub struct Overwritten {
     since: Option<Duration>,
     asked: Option<Duration>,
+    tries: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,26 +190,32 @@ pub enum PutBack {
 pub const OVERWRITTEN_WAIT: Duration = Duration::from_secs(10);
 /// PowerShell can take long just after signing in.
 pub const PUT_BACK_TIME: Duration = Duration::from_secs(60);
+pub const PUT_BACK_TRIES: u8 = 3;
 
 impl Overwritten {
     /// `now` counts from any fixed moment.
     pub fn seen(&mut self, overwritten: bool, now: Duration) -> PutBack {
         if !overwritten {
             self.since = None;
+            self.asked = None;
             return PutBack::No;
         }
         if let Some(asked) = self.asked {
             // Until then the repair may still be running.
-            return match PUT_BACK_TIME.checked_sub(now.saturating_sub(asked)) {
-                Some(left) if !left.is_zero() => PutBack::LookAgain(left),
-                _ => PutBack::No,
-            };
+            let left = PUT_BACK_TIME.saturating_sub(now.saturating_sub(asked));
+            if !left.is_zero() {
+                return PutBack::LookAgain(left);
+            }
+        }
+        if self.tries == PUT_BACK_TRIES {
+            return PutBack::No;
         }
         let waited = now.saturating_sub(*self.since.get_or_insert(now));
         if waited < OVERWRITTEN_WAIT {
             return PutBack::LookAgain(OVERWRITTEN_WAIT - waited);
         }
         self.asked = Some(now);
+        self.tries += 1;
         PutBack::Now
     }
 }
@@ -262,6 +280,16 @@ impl Lock {
     pub fn signed_in(&mut self) {
         self.owed = true;
         self.early = false;
+    }
+
+    /// Windows went off Ngo Sen by itself: whether to go back now, or once unlocked.
+    pub fn owe(&mut self) -> bool {
+        if self.locked {
+            self.was_on = true;
+        } else {
+            self.signed_in();
+        }
+        !self.locked
     }
 
     /// What the user had last, `on` being the state now: a locked screen has
@@ -567,7 +595,31 @@ mod tests {
     }
 
     #[test]
-    fn an_overwritten_list_is_put_right_once_after_a_wait() {
+    fn ngo_sen_owed_while_locked_comes_with_the_unlock() {
+        let mut l = Lock::default();
+        assert!(l.owe());
+        assert!(l.owed());
+        l.lock(false);
+        assert!(!l.owe());
+        assert!(!l.owed());
+        assert!(l.unlock());
+    }
+
+    #[test]
+    fn a_loss_just_after_signing_in_is_not_the_users() {
+        let (vi, early) = (Some(LANG_VI), Some(Duration::from_secs(100)));
+        assert_eq!(lost_after_sign_in(Some(false), vi, early, false), vi);
+        assert_eq!(lost_after_sign_in(Some(false), Some(0x0409), early, false), Some(0x0409));
+        assert_eq!(lost_after_sign_in(Some(false), vi, early, true), None, "Windows' settings were open");
+        assert_eq!(lost_after_sign_in(Some(false), vi, Some(SIGN_IN_TIME), false), None, "later");
+        assert_eq!(lost_after_sign_in(Some(false), vi, None, false), None, "started by hand");
+        assert_eq!(lost_after_sign_in(Some(false), None, early, false), None, "off already");
+        assert_eq!(lost_after_sign_in(Some(true), vi, early, false), None);
+        assert_eq!(lost_after_sign_in(None, vi, early, false), None);
+    }
+
+    #[test]
+    fn an_overwritten_list_is_put_right_a_few_times_after_a_wait() {
         let at = Duration::from_secs;
         let mut o = Overwritten::default();
         assert_eq!(o.seen(true, at(5)), PutBack::LookAgain(OVERWRITTEN_WAIT));
@@ -578,10 +630,16 @@ mod tests {
         assert_eq!(o.seen(true, at(30)), PutBack::Now);
         // The list changes while the repair runs: no word of it yet.
         assert_eq!(o.seen(true, at(33)), PutBack::LookAgain(at(57)));
-        // Not put back, or overwritten again: left until the next sign-in.
-        assert_eq!(o.seen(true, at(90)), PutBack::No);
+        // Not put back: tried again.
+        assert_eq!(o.seen(true, at(90)), PutBack::Now);
+        // Back, then overwritten again: after a new wait.
         assert_eq!(o.seen(false, at(95)), PutBack::No);
-        assert_eq!(o.seen(true, at(120)), PutBack::No);
+        assert_eq!(o.seen(true, at(100)), PutBack::LookAgain(OVERWRITTEN_WAIT));
+        assert_eq!(o.seen(true, at(110)), PutBack::Now);
+        // That was the last one: left until the next sign-in.
+        assert_eq!(o.seen(true, at(170)), PutBack::No);
+        assert_eq!(o.seen(false, at(175)), PutBack::No);
+        assert_eq!(o.seen(true, at(200)), PutBack::No);
     }
 
     #[test]
