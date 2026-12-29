@@ -556,12 +556,35 @@ function Hide-DummyLayout {
 # Writing the list also resets the date, time and number formats to those of its
 # first language when the user never picked any: 28/12 became 12/28. Every write
 # goes through here, with that turned off meanwhile.
+# Right after Ngo Sen is registered again, Windows 11 can refuse a list that
+# holds it, and leaves the languages without keyboards; it can also take the
+# list and drop Ngo Sen. Read back and written again after a moment.
 function Set-WinUserLanguageList($LanguageList, [switch]$Force) {
     $optedOut = Get-WinCultureFromLanguageListOptOut
     if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $true }
-    try { International\Set-WinUserLanguageList $LanguageList -Force:$Force }
+    try {
+        $was = Get-WinUserLanguageList
+        $ours = @($LanguageList | ForEach-Object { $_.InputMethodTips } | Where-Object { Test-OurTip $_ })
+        foreach ($try in 1..$ListTries) {
+            $refused = $null
+            try {
+                International\Set-WinUserLanguageList $LanguageList -Force:$Force -ErrorAction Stop
+                $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
+                if (@($ours | Where-Object { $now -inotcontains $_ }).Count -eq 0) { return }
+            } catch { $refused = $_ }
+            $why = if ($refused) { "refused: $refused" } else { "not kept" }
+            Write-Host "The language list was $why (try $try of $ListTries)."
+            if ($try -lt $ListTries) { Start-Sleep -Seconds 1 }
+        }
+        # A refused list leaves the user with no keyboard at all.
+        try { International\Set-WinUserLanguageList $was -Force -ErrorAction Stop }
+        catch { Write-Host "The earlier language list was not put back: $_" }
+        if ($refused) { throw $refused }
+        throw 'Windows did not keep Ngo Sen in the language list.'
+    }
     finally { if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $false } }
 }
+$ListTries = 6
 
 function Repair-LoadedLayout {
     $stock = '042A:0000042A'
