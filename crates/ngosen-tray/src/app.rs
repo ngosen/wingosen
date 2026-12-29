@@ -123,6 +123,8 @@ const TIMER_LIST: usize = 10;
 /// Windows writes the list in several steps, and an install or this program's
 /// own clean-up takes it apart and puts it together again.
 const LIST_SETTLE_MS: u32 = 3000;
+/// Ngo Sen off this shortly before the list lost it: Windows' doing, not a switch.
+const WENT_OFF_WITH_LIST: Duration = Duration::from_secs(1);
 /// 1 once the user was told that Ngo Sen is off the list, until it is back.
 const REMOVAL_TOLD: PCWSTR = w!("KeyboardRemovalTold");
 /// The language Ngo Sen was listed under as the session ended, 0 for none.
@@ -265,6 +267,8 @@ struct App {
     settings_seen: bool,
     /// Whether Ngo Sen was on as it went off the list: Windows goes to another keyboard with it.
     on_before_loss: Option<bool>,
+    /// When it last went off: an app can tell so before Windows tells of the list.
+    went_off: Option<Instant>,
     /// The last repair of the list, which may still run.
     repair: Option<std::process::Child>,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
@@ -466,6 +470,7 @@ pub fn main() {
             signed_in_at: (std::env::args().nth(1).as_deref() == Some(SIGN_IN)).then(Instant::now),
             settings_seen: false,
             on_before_loss: None,
+            went_off: None,
             repair: None,
             home,
             english: false,
@@ -886,7 +891,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         MSG_LANGUAGES => {
             with(|app| {
                 if app.on_before_loss.is_none() && sys::ngosen_listed() == Some(false) {
-                    app.on_before_loss = Some(app.on || app.lock.owed());
+                    app.on_before_loss = Some(app.on || app.lock.owed() || app.went_off.is_some_and(|t| t.elapsed() < WENT_OFF_WITH_LIST));
                 }
             });
             // Each change starts the wait again.
@@ -1308,6 +1313,9 @@ impl App {
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
+        if self.on && !on {
+            self.went_off = Some(Instant::now());
+        }
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
             // What comes after is another switch.
@@ -1725,7 +1733,8 @@ impl App {
     /// Reads Windows' keyboard list again.
     fn list_changed(&mut self) {
         let told = sys::dword(REMOVAL_TOLD) == Some(1);
-        let news = state::list_news(sys::ngosen_listed(), told);
+        let under = sys::ngosen_language();
+        let news = state::list_news(under.map(|l| l.is_some()), told);
         // Off the list there is no language to read: the last one stays, and
         // with it the old style's icon, to tell of the removal.
         let home = if matches!(news, Some(ListNews::Listed)) { home_language() } else { self.home };
@@ -1744,7 +1753,7 @@ impl App {
         let returned = listed && self.lost.is_some();
         if listed {
             self.lost = None;
-            self.listed_under = sys::ngosen_language().flatten();
+            self.listed_under = under.flatten();
         } else {
             self.settings_seen |= windows_settings(typing_process(unsafe { GetForegroundWindow() }));
             let since = self.signed_in_at.map(|t| t.elapsed());
@@ -1756,12 +1765,11 @@ impl App {
         }
         let overwritten = sys::ngosen_overwritten();
         let still_typed = overwritten.is_some();
+        let mut put_back = self.overwritten.seen(still_typed || self.lost.is_some(), Duration::from_millis(unsafe { GetTickCount64() }));
         // Two at once would write the whole list from different readings.
-        if !listed && self.repair.as_mut().is_some_and(|r| matches!(r.try_wait(), Ok(None))) {
-            unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, LIST_SETTLE_MS, None) };
-            return;
+        if put_back == PutBack::Now && self.repair.as_mut().is_some_and(|r| matches!(r.try_wait(), Ok(None))) {
+            put_back = PutBack::No;
         }
-        let put_back = self.overwritten.seen(still_typed || self.lost.is_some(), Duration::from_millis(unsafe { GetTickCount64() }));
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
         if removed != self.removed {
