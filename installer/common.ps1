@@ -621,7 +621,7 @@ function Restore-LanguageList($Was) {
             Set-WinUserLanguageList $Was -Force
             $now = Get-ListedKeyboards
             $lost = @($Was | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -and $now -inotcontains $_ })
-            if ($now.Count -gt 0 -and ($lost.Count -eq 0 -or $step -ne 'as it was')) {
+            if ($now.Count -gt 0 -and @($lost | Where-Object { Test-OurTip $_ }).Count -eq 0) {
                 Write-Host "The earlier language list was put back $step."
                 return
             }
