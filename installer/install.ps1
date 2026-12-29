@@ -76,6 +76,8 @@ function Install-MachinePart {
     Copy-Item $src.FullName $dll -Force
     Write-Step 'registering for 64-bit apps'
     Invoke-Regsvr32 $dll
+    # Typing works without it: not worth failing the install.
+    try { Set-SignInLayout } catch { Write-Host "Sign-in screen layout not set: $_" -ForegroundColor Yellow }
     Write-Step 'removing old files'
     Remove-OldFiles
     [void](Remove-OldInstall)

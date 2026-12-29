@@ -497,6 +497,48 @@ public static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
     $false
 }
 
+# The sign-in and lock screens do not load Ngo Sen: Windows 10 types with its own
+# Vietnamese layout when "Ngo Sen" is picked there, and digits in the password
+# become Vietnamese letters. Naming the US layout here, as Windows does for the
+# user, keeps them digits from the next time the screen is locked.
+$SignInLayoutKey = 'Registry::HKEY_USERS\.DEFAULT\Keyboard Layout'
+# Not under $MachineKey, which every install empties.
+$SignInRecordKey = 'Registry::HKEY_USERS\.DEFAULT\Software\NgoSen'
+function Set-SignInLayout {
+    $substitutes = Get-Item "$SignInLayoutKey\Substitutes" -ErrorAction SilentlyContinue
+    if ($substitutes -and $null -ne $substitutes.GetValue('0000042a')) { return }
+    # Someone who put the Vietnamese layout on the sign-in screen may have a
+    # password typed with it.
+    $preload = Get-Item "$SignInLayoutKey\Preload" -ErrorAction SilentlyContinue
+    if ($preload) {
+        $listed = @($preload.GetValueNames() | ForEach-Object { $preload.GetValue($_) })
+        if ($substitutes) { $listed += @($substitutes.GetValueNames() | ForEach-Object { $substitutes.GetValue($_) }) }
+        if ($listed -icontains '0000042a') { return }
+    }
+    # No -Force: it empties a key that is there.
+    if (-not $substitutes) { New-Item "$SignInLayoutKey\Substitutes" | Out-Null }
+    Set-ItemProperty "$SignInLayoutKey\Substitutes" '0000042a' '00000409' -Type String
+    # Recorded last: a record without our value would claim someone else's.
+    if (-not (Test-Path $SignInRecordKey)) { New-Item $SignInRecordKey | Out-Null }
+    Set-ItemProperty $SignInRecordKey 'SignInLayout' '00000409' -Type String
+}
+
+# Only what an install put there, and only while it is unchanged.
+function Restore-SignInLayout {
+    $record = Get-Item $SignInRecordKey -ErrorAction SilentlyContinue
+    if (-not $record) { return }
+    $ours = $record.GetValue('SignInLayout')
+    if (-not $ours) { return }
+    $substitutes = Get-Item "$SignInLayoutKey\Substitutes" -ErrorAction SilentlyContinue
+    if ($substitutes -and $substitutes.GetValue('0000042a') -eq $ours) {
+        Remove-ItemProperty "$SignInLayoutKey\Substitutes" '0000042a'
+    }
+    # The key is also the settings of the SYSTEM account.
+    Remove-ItemProperty $SignInRecordKey 'SignInLayout'
+    $record = Get-Item $SignInRecordKey
+    if ($record.ValueCount -eq 0 -and $record.SubKeyCount -eq 0) { Remove-Item $SignInRecordKey }
+}
+
 # In the style of UniKey, with a Vietnamese keyboard of the user's own.
 function Hide-DummyLayout {
     $tips = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -match '^vi(-|$)' } | ForEach-Object { $_.InputMethodTips })
