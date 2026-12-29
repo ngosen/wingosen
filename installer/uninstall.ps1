@@ -67,6 +67,7 @@ function Uninstall-MachinePart {
     $settingsLeft += Remove-DiacriticsFiles
     Write-Step 'unregistering the input method'
     Unregister-All
+    try { Restore-SignInLayout } catch { Write-Host "Sign-in screen layout not restored: $_" -ForegroundColor Yellow }
     Write-Step 'removing files'
     $left = @{ $Dest = $settingsLeft; $Dest32 = 0 }
     foreach ($dir in $Dest, $Dest32) {
