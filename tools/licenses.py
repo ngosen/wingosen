@@ -19,8 +19,8 @@ import os
 import shutil
 import sys
 
-ROOTS = ('wingosen-tsf', 'ngosen-tray', 'ngosen-update', 'ngosen-settings')
-OURS = ('wingosen-tsf', 'ngosen-tray', 'ngosen-update', 'ngosen-settings', 'wingosen-typing')
+ROOTS = ('wingosen-tsf', 'ngosen-tray', 'ngosen-settings')
+OURS = ('wingosen-tsf', 'ngosen-tray', 'ngosen-settings', 'wingosen-typing')
 LICENSE_PREFIXES = ('licen', 'copying', 'notice', 'unlicense')
 # Folders, from the root of the crate's git checkout, holding data the crate
 # builds into the binary; their notices are *.license and LICENSE.* files.

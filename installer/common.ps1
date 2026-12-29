@@ -206,7 +206,7 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive$(if ($Silent) { ' -WindowStyle Hidden' }) -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
     [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
@@ -495,6 +495,48 @@ public static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
         if (($layouts[$i].ToInt64() -band 0xFFFFFFFFL) -eq $StockVietnamese) { return $true }
     }
     $false
+}
+
+# The sign-in and lock screens do not load Ngo Sen: Windows 10 types with its own
+# Vietnamese layout when "Ngo Sen" is picked there, and digits in the password
+# become Vietnamese letters. Naming the US layout here, as Windows does for the
+# user, keeps them digits from the next time the screen is locked.
+$SignInLayoutKey = 'Registry::HKEY_USERS\.DEFAULT\Keyboard Layout'
+# Not under $MachineKey, which every install empties.
+$SignInRecordKey = 'Registry::HKEY_USERS\.DEFAULT\Software\NgoSen'
+function Set-SignInLayout {
+    $substitutes = Get-Item "$SignInLayoutKey\Substitutes" -ErrorAction SilentlyContinue
+    if ($substitutes -and $null -ne $substitutes.GetValue('0000042a')) { return }
+    # Someone who put the Vietnamese layout on the sign-in screen may have a
+    # password typed with it.
+    $preload = Get-Item "$SignInLayoutKey\Preload" -ErrorAction SilentlyContinue
+    if ($preload) {
+        $listed = @($preload.GetValueNames() | ForEach-Object { $preload.GetValue($_) })
+        if ($substitutes) { $listed += @($substitutes.GetValueNames() | ForEach-Object { $substitutes.GetValue($_) }) }
+        if ($listed -icontains '0000042a') { return }
+    }
+    # No -Force: it empties a key that is there.
+    if (-not $substitutes) { New-Item "$SignInLayoutKey\Substitutes" | Out-Null }
+    Set-ItemProperty "$SignInLayoutKey\Substitutes" '0000042a' '00000409' -Type String
+    # Recorded last: a record without our value would claim someone else's.
+    if (-not (Test-Path $SignInRecordKey)) { New-Item $SignInRecordKey | Out-Null }
+    Set-ItemProperty $SignInRecordKey 'SignInLayout' '00000409' -Type String
+}
+
+# Only what an install put there, and only while it is unchanged.
+function Restore-SignInLayout {
+    $record = Get-Item $SignInRecordKey -ErrorAction SilentlyContinue
+    if (-not $record) { return }
+    $ours = $record.GetValue('SignInLayout')
+    if (-not $ours) { return }
+    $substitutes = Get-Item "$SignInLayoutKey\Substitutes" -ErrorAction SilentlyContinue
+    if ($substitutes -and $substitutes.GetValue('0000042a') -eq $ours) {
+        Remove-ItemProperty "$SignInLayoutKey\Substitutes" '0000042a'
+    }
+    # The key is also the settings of the SYSTEM account.
+    Remove-ItemProperty $SignInRecordKey 'SignInLayout'
+    $record = Get-Item $SignInRecordKey
+    if ($record.ValueCount -eq 0 -and $record.SubKeyCount -eq 0) { Remove-Item $SignInRecordKey }
 }
 
 # In the style of UniKey, with a Vietnamese keyboard of the user's own.
@@ -1352,14 +1394,12 @@ $SettingsExe = 'NgoSen.Settings.exe'
 # fix-up when Win+Space stops on Vietnamese without Ngo Sen, and the warning
 # when another Vietnamese typing program starts. Started at sign-in.
 $TrayExe = 'ngosen-tray.exe'
-# Asks GitHub for a new release and ends; the tray starts it.
-$UpdateExe = 'ngosen-update.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
 # Windows' record of the Run entries the user switched, from Task Manager or
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
-$SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
+$SettingsFiles = @($SettingsExe, $TrayExe)
 
 # Whether an error means that an antivirus took or blocks a file that was just written.
 function Test-TakenError($record) {
@@ -1398,9 +1438,11 @@ $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
     # A window started from the folder of a build before the rename counts too.
-    # The tray program shares the folder and is replaced with it.
-    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $UpdateExe))
-    $names = @($SettingsExe, $TrayExe, $UpdateExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    # The tray program shares the folder and is replaced with it. 1.9.0 and 1.9.1
+    # had a program of its own for the update check.
+    $update = 'ngosen-update.exe'
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $update))
+    $names = @($SettingsExe, $TrayExe, $update) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
     $running = @(Get-Process $names -ErrorAction SilentlyContinue |
         Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }
@@ -1445,8 +1487,8 @@ function Test-SettingsWindowReady([string]$from) {
 # reading the lists, so lists and table always come from one release.
 $DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
 # Shipped by earlier releases and no longer: removed on install and uninstall.
-# All but the first belonged to the settings window when it was a .NET program.
-$DroppedFiles = @('diacritics.sayings', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
+# All but the first two belonged to the settings window when it was a .NET program.
+$DroppedFiles = @('diacritics.sayings', 'ngosen-update.exe', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
     'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
     'System.Runtime.CompilerServices.Unsafe.dll',
     'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')
