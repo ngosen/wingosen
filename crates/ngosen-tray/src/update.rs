@@ -1,27 +1,9 @@
 //! Whether a newer Ngo Sen is out. GitHub answers a request for the latest
 //! release with a redirect to its tag page; the version is read from that
 //! address and from nothing else.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::fmt;
-
-/// The tray program beside this one looks for it by this name.
-pub const PROGRAM: &str = "ngosen-update.exe";
-/// The tray program's hidden window.
-pub const TRAY_CLASS: &str = "NgoSenTray";
-/// To that window (WM_APP + 3), packed by `to_message`.
-pub const MSG_UPDATE: u32 = 0x8000 + 3;
-
-/// A version: major << 16 | minor, then patch + 1. A failure: its code, then 0.
-pub fn to_message(found: Result<Version, u32>) -> (usize, isize) {
-    match found {
-        Ok(v) => (((v.0 as usize) << 16) | v.1 as usize, v.2 as isize + 1),
-        Err(code) => (code as usize, 0),
-    }
-}
-
-pub fn from_message(w: usize, l: isize) -> Result<Version, u32> {
-    if l == 0 { Err(w as u32) } else { Ok(Version((w >> 16) as u16, w as u16, (l - 1) as u16)) }
-}
 
 /// The latest published release; drafts and pre-releases are never it.
 pub const HOST: &str = "github.com";
@@ -102,14 +84,6 @@ mod tests {
         assert_eq!(Version::parse("1.10.0"), Some(Version(1, 10, 0)));
         for bad in ["", "1", "1.0", "1.0.1.2", "1.0.", ".1.0", "1.0.1-rc1", "v1.0.1", " 1.0.1", "1.0.+1", "1.0.99999", "1.0.123456"] {
             assert_eq!(Version::parse(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn answers_survive_the_message() {
-        for answer in [Ok(Version(0, 0, 0)), Ok(Version(1, 8, 4)), Ok(Version(65535, 65535, 65535)), Err(0), Err(404), Err(12007)] {
-            let (w, l) = to_message(answer);
-            assert_eq!(from_message(w, l), answer);
         }
     }
 
