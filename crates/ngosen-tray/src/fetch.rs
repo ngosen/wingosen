@@ -152,5 +152,6 @@ pub fn latest() -> Result<update::Version, String> {
     )?;
     let chars = (len as usize / 2).min(buf.len());
     let location = String::from_utf16_lossy(&buf[..chars]);
-    update::from_location(&location).ok_or_else(|| format!("unexpected location {location:?}"))
+    // Not the address: a proxy may redirect to its own sign-in page, with a token in it.
+    update::from_location(&location).ok_or_else(|| "unexpected location".into())
 }

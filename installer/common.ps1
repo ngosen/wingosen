@@ -1396,9 +1396,11 @@ $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
     # A window started from the folder of a build before the rename counts too.
-    # The tray program shares the folder and is replaced with it.
-    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe))
-    $names = @($SettingsExe, $TrayExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    # The tray program shares the folder and is replaced with it. 1.9.0 and 1.9.1
+    # had a program of its own for the update check.
+    $update = 'ngosen-update.exe'
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $update))
+    $names = @($SettingsExe, $TrayExe, $update) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
     $running = @(Get-Process $names -ErrorAction SilentlyContinue |
         Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }
