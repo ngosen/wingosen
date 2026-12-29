@@ -897,11 +897,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.end_notice();
                 app.remove_icon();
                 let _ = unsafe { RemovePropW(hwnd, ICON_SHOWN) };
-                if app.win10 {
-                    // The V / E left empty beside the icon shows again.
-                    let told = mode::look_again();
-                    sys::log(&format!("tray: icon gone, told {told:?}"));
-                }
+                app.tell_icon("gone");
             });
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
@@ -1411,7 +1407,17 @@ impl App {
             self.shown = Some((on, charset));
             if unsafe { GetPropW(self.hwnd, ICON_SHOWN) }.0.is_null() {
                 let _ = unsafe { SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _))) };
+                self.tell_icon("there");
             }
+        }
+    }
+
+    /// On Windows 10 the input method's own V / E is empty while the icon is there: the app in
+    /// front would otherwise only see to it at its next focus change.
+    fn tell_icon(&self, what: &str) {
+        if self.win10 {
+            let told = mode::look_again();
+            sys::log(&format!("tray: icon {what}, told {told:?}"));
         }
     }
 
