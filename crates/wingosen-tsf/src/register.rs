@@ -28,7 +28,7 @@ const DESCRIPTION: &str = "Ngó Sen";
 /// US English keyboard layout (KLID 00000409).
 const US_LAYOUT: HKL = HKL(0x0409_0409 as *mut core::ffi::c_void);
 
-const CATEGORIES: [GUID; 5] = [
+const CATEGORIES: [GUID; 4] = [
     GUID_TFCAT_TIP_KEYBOARD,
     // Lets apps ask for the look of the word being typed (no underline).
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
@@ -38,8 +38,11 @@ const CATEGORIES: [GUID; 5] = [
     // the one English keyboard a password could not be typed (#306). It only passes keys there,
     // see `secure`.
     GUID_TFCAT_TIPCAP_SECUREMODE,
-    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 ];
+
+/// Lets Windows 11 show the V button. Windows 10 shows it without, and with it
+/// keeps a place next to ENG that holds an X when there is no button (#338).
+const TASKBAR: GUID = GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT;
 
 fn clsid_key() -> String {
     format!("CLSID\\{{{:?}}}", CLSID_WINGOSEN)
@@ -150,6 +153,12 @@ pub fn register() -> Result<()> {
         for cat in &CATEGORIES {
             categories.RegisterCategory(&CLSID_WINGOSEN, cat, &CLSID_WINGOSEN)?;
         }
+        if crate::config::windows_10() {
+            // An earlier version registered it.
+            let _ = categories.UnregisterCategory(&CLSID_WINGOSEN, &TASKBAR, &CLSID_WINGOSEN);
+        } else {
+            categories.RegisterCategory(&CLSID_WINGOSEN, &TASKBAR, &CLSID_WINGOSEN)?;
+        }
     }
     Ok(())
 }
@@ -163,7 +172,7 @@ pub fn unregister() -> Result<()> {
                 None,
                 CLSCTX_INPROC_SERVER,
             ) {
-                for cat in &CATEGORIES {
+                for cat in CATEGORIES.iter().chain([&TASKBAR]) {
                     let _ = categories.UnregisterCategory(&CLSID_WINGOSEN, cat, &CLSID_WINGOSEN);
                 }
             }
