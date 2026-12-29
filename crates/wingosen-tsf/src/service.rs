@@ -7844,8 +7844,8 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
-    /// Listed under English it stays there too: V/E is switched without
-    /// leaving Ngó Sen, and the profile's own V would stand there in English.
+    /// Listed under English it stays there, drawn empty while the icon shows
+    /// V/E: without it Windows puts a V there that never turns to E.
     /// Never there when the user hid the icon.
     fn fit_button(&self) {
         let english = crate::tray::under_english();
@@ -7856,14 +7856,16 @@ impl TextService_Impl {
             config::tray_icon_placed(),
             crate::tray::icon_shown(),
         );
-        let (shown, tm) = {
+        let blank = wingosen_typing::mode_button_blank(config::windows_10(), english, crate::tray::icon_shown());
+        let (button, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };
-            (inner.button.is_some(), inner.thread_mgr.clone())
+            (inner.button.clone(), inner.thread_mgr.clone())
         };
-        match tm {
-            Some(tm) if wanted && !shown => self.add_button(&tm),
-            _ if !wanted && shown => self.remove_button(false),
+        match (button, tm) {
+            (Some(button), _) if wanted => button.set_blank(blank),
+            (Some(_), _) => self.remove_button(false),
+            (None, Some(tm)) if wanted => self.add_button(&tm, blank),
             _ => {}
         }
     }
@@ -7876,9 +7878,9 @@ impl TextService_Impl {
     }
 
     /// Puts the V button in the taskbar's input indicator.
-    fn add_button(&self, tm: &ITfThreadMgr) {
+    fn add_button(&self, tm: &ITfThreadMgr, blank: bool) {
         let tm2 = tm.clone();
-        let button = windows_core::ComObject::new(ModeButton::new(Box::new(move || focused_window(&tm2))));
+        let button = windows_core::ComObject::new(ModeButton::new(Box::new(move || focused_window(&tm2)), blank));
         let item: ITfLangBarItemButton = button.to_interface();
         match tm.cast::<ITfLangBarItemMgr>().and_then(|mgr| unsafe { mgr.AddItem(&item) }) {
             Ok(()) => {

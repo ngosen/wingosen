@@ -155,7 +155,7 @@ fn tray_icon_values_mean_what_the_window_says() {
 
 #[test]
 fn the_taskbar_shows_one_v() {
-    use wingosen_typing::mode_button_wanted as button;
+    use wingosen_typing::{mode_button_blank as blank, mode_button_wanted as button};
     // Windows 11: the icon on the taskbar, or the button in its place.
     for english in [false, true] {
         assert!(!button(false, english, false, true, true));
@@ -167,7 +167,10 @@ fn the_taskbar_shows_one_v() {
     assert!(button(true, false, false, false, false), "the program is not running");
     // Under English, Windows would put a V there that never turns to E.
     assert!(button(true, true, false, false, true));
+    assert!(blank(true, true, true), "the icon shows V and E");
     assert!(button(true, true, false, false, false));
+    assert!(!blank(true, true, false), "the program is not running");
+    assert!(!blank(false, true, true) && !blank(true, false, true));
     // Hidden: VIE alone.
     for windows_10 in [false, true] {
         assert!(!button(windows_10, false, true, true, true));
