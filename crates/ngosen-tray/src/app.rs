@@ -253,7 +253,7 @@ struct App {
     removed: bool,
     overwritten: state::Overwritten,
     /// Off the list since before this sign-in, and not by the user.
-    lost: bool,
+    lost: Option<u16>,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -408,12 +408,14 @@ pub fn main() {
         // user's (Windows 10, 2026-12-24). 0x3FF is the first an app may ask.
         let _ = windows::Win32::System::Threading::SetProcessShutdownParameters(0x3FF, 0);
     }
-    let home = home_language();
     let lost = state::lost_between_sessions(
         sys::ngosen_listed(),
         sys::dword(LAST_LISTED),
         std::env::args().nth(1).as_deref() == Some(SIGN_IN),
     );
+    let overwritten = sys::ngosen_overwritten();
+    // Off the list, but about to be put back there.
+    let home = overwritten.or(lost).unwrap_or_else(home_language);
     if sys::dword(LAST_LISTED).is_some_and(|l| l != 0) {
         sys::set_dword(LAST_LISTED, 0);
     }
@@ -426,7 +428,7 @@ pub fn main() {
             icons: None,
             hidden: icon_hidden(home),
             shown: None,
-            removed: sys::ngosen_listed() == Some(false) && !sys::ngosen_overwritten(),
+            removed: sys::ngosen_listed() == Some(false) && overwritten.is_none(),
             overwritten: state::Overwritten::default(),
             lost,
             home,
@@ -1141,9 +1143,10 @@ impl App {
         let taken = sys::string(TAKEN);
         let key = own_mode::users_key(&windows, taken.as_deref());
         let Some(key) = key.filter(|_| self.home != state::LANG_VI && !self.removed) else {
-            // The settings window just moved it under English and saved the key as taken: `list_changed`
-            // follows.
-            if !self.removed && home_language() != self.home {
+            // The settings window just moved it under English, or put it back there, and saved the key as
+            // taken: `list_changed` follows.
+            let moved = if self.removed { sys::ngosen_listed() == Some(true) } else { home_language() != self.home };
+            if moved {
                 return;
             }
             self.give_key_back();
@@ -1611,7 +1614,7 @@ impl App {
             }
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
             // Still lost: tried again at the next sign-in.
-            let listed = if self.lost { state::LANG_VI } else { sys::ngosen_language().flatten().unwrap_or(0) };
+            let listed = self.lost.or_else(|| sys::ngosen_language().flatten()).unwrap_or(0);
             sys::set_dword(LAST_LISTED, listed as u32);
             sys::log(&format!("tray: session ends, Ngo Sen on {on}, listed under {listed:04x}"));
         }
@@ -1674,9 +1677,12 @@ impl App {
         }
         let Some(news) = news else { return };
         let listed = news == ListNews::Listed;
-        self.lost &= !listed;
-        let still_typed = !listed && sys::ngosen_overwritten();
-        let put_back = self.overwritten.seen(still_typed || (!listed && self.lost), Duration::from_millis(unsafe { GetTickCount64() }));
+        if listed {
+            self.lost = None;
+        }
+        let overwritten = sys::ngosen_overwritten();
+        let still_typed = overwritten.is_some();
+        let put_back = self.overwritten.seen(still_typed || self.lost.is_some(), Duration::from_millis(unsafe { GetTickCount64() }));
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
         if removed != self.removed {
@@ -1684,7 +1690,8 @@ impl App {
             self.removed = removed;
             self.shown = None;
             self.tried = false;
-            self.follow_switch_key();
+            // Back on the list: the mode was not read while it was off.
+            self.enter_style(false);
             self.show(true);
         }
         match put_back {
@@ -1694,7 +1701,10 @@ impl App {
                 return;
             }
             PutBack::Now => {
-                sys::log(&format!("tray: the keyboard list was written over, Ngo Sen put back: {}", start_settings(&["--put-keyboard-back"]).is_ok()));
+                let home = overwritten.or(self.lost).unwrap_or(state::LANG_VI);
+                let place = if home == state::LANG_VI { "vi" } else { "en" };
+                let started = start_settings(&["--put-keyboard-back", place]).is_ok();
+                sys::log(&format!("tray: the keyboard list was written over, Ngo Sen put back under {home:04x}: {started}"));
                 // The list's own change comes first when it worked.
                 unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, state::PUT_BACK_TIME.as_millis() as u32 + 1, None) };
                 return;

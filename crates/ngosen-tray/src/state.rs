@@ -149,11 +149,15 @@ pub fn list_news(listed: Option<bool>, told: bool) -> Option<ListNews> {
 }
 
 /// Whether Ngo Sen went off the list between the last session and this sign-in,
-/// when no user was there to take it off. `last` is written as a session ends.
-/// Only from under Vietnamese, where the repair puts it.
-pub fn lost_between_sessions(listed: Option<bool>, last: Option<u32>, sign_in: bool) -> bool {
-    sign_in && listed == Some(false) && last == Some(LANG_VI as u32)
+/// when no user was there to take it off: the language it was under. `last` is
+/// written as a session ends.
+pub fn lost_between_sessions(listed: Option<bool>, last: Option<u32>, sign_in: bool) -> Option<u16> {
+    let home = HOMES.into_iter().map(|(id, _)| id).find(|id| last == Some(*id as u32))?;
+    (sign_in && listed == Some(false)).then_some(home)
 }
+
+/// The languages Ngo Sen can be listed under, with their names in Windows' list.
+pub const HOMES: [(u16, &str); 4] = [(LANG_VI, "vi"), (0x0409, "en-US"), (0x0809, "en-GB"), (0x0C09, "en-AU")];
 
 /// Something wrote over the language list, not the user taking Ngo Sen off. Put
 /// back once per run, and only after a wait: Windows takes a keyboard off in
@@ -545,14 +549,21 @@ mod tests {
     #[test]
     fn only_a_loss_between_sessions_is_not_the_users() {
         let vi = Some(LANG_VI as u32);
-        assert!(lost_between_sessions(Some(false), vi, true));
-        // Started by hand, off already as the session ended, this program not running then, or under English.
-        assert!(!lost_between_sessions(Some(false), vi, false));
-        assert!(!lost_between_sessions(Some(false), Some(0), true));
-        assert!(!lost_between_sessions(Some(false), None, true));
-        assert!(!lost_between_sessions(Some(false), Some(0x0409), true));
-        assert!(!lost_between_sessions(Some(true), vi, true));
-        assert!(!lost_between_sessions(None, vi, true));
+        assert_eq!(lost_between_sessions(Some(false), vi, true), Some(LANG_VI));
+        assert_eq!(lost_between_sessions(Some(false), Some(0x0409), true), Some(0x0409));
+        // Started by hand, off already as the session ended, or this program not running then.
+        assert_eq!(lost_between_sessions(Some(false), vi, false), None);
+        assert_eq!(lost_between_sessions(Some(false), Some(0), true), None);
+        assert_eq!(lost_between_sessions(Some(false), None, true), None);
+        assert_eq!(lost_between_sessions(Some(true), vi, true), None);
+        assert_eq!(lost_between_sessions(None, vi, true), None);
+    }
+
+    #[test]
+    fn every_language_of_the_profile_can_be_put_back() {
+        let ids: Vec<u16> = HOMES.iter().map(|h| h.0).collect();
+        assert_eq!(ids[0], wingosen_typing::VIETNAMESE_PROFILE_LANGUAGE);
+        assert_eq!(ids[1..], wingosen_typing::ENGLISH_PROFILE_LANGUAGES);
     }
 
     #[test]

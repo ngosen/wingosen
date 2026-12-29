@@ -30,6 +30,10 @@
 !define ASK_LINE "Choose how to switch between English and Vietnamese in the window that opens."
 ; 1 when the tray program asks a first user how to switch.
 Var Asks
+; $BlockedLine in common.ps1, its length, and the file named after it.
+!define BLOCKED_LINE "Blocked file: "
+!define BLOCKED_LENGTH 14
+Var Blocked
 
 ; How long the script may say nothing before the window says so, and before
 ; the wait is given up. The script is not stopped: it may be replacing files.
@@ -167,6 +171,11 @@ Function ReadLog
     ; Lines with "#" are facts for the log only.
     ${If} $R2 == "${ASK_LINE}"
       StrCpy $Asks 1
+    ${EndIf}
+    StrCpy $R3 $R2 ${BLOCKED_LENGTH}
+    ${If} $R3 == "${BLOCKED_LINE}"
+      StrCpy $Blocked $R2 "" ${BLOCKED_LENGTH}
+      ${Continue}
     ${EndIf}
     StrCpy $R3 $R2 1
     ${If} $R3 != "#"

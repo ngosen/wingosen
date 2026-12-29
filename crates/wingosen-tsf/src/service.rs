@@ -1737,16 +1737,17 @@ impl TextService_Impl {
                 return None;
             }
         }
-        // `plan` read the password scope for this key; the private one may be from the word's start.
+        // `plan` read the password scope for this key. Incognito fields
+        // take ordinary text: macros expand there as after a word.
         if self.inner.borrow().password == Some((ctx_id(ctx), true)) {
             return None;
         }
         if self.console_on() {
             return self.plan_console_symbol(ctx, key, &run);
         }
-        // In English the word followed does not tell when to read the field
-        // again, and a field that does not answer gets no text.
-        let private = if english { self.private_field(ctx) != Some(false) } else { self.private_here(ctx) };
+        // While typing English they leave Incognito alone, and a field that
+        // does not answer.
+        let private = english && self.private_field(ctx) != Some(false);
         if read_only(ctx) || private || imm::writes_abbreviation() {
             return None;
         }
@@ -1810,7 +1811,7 @@ impl TextService_Impl {
             }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
-            if !self.window_takes_symbol(hwnd, &feed, end) {
+            if !self.window_takes_symbol(hwnd, &feed) {
                 return None;
             }
             let before = feed.before();
@@ -2154,8 +2155,8 @@ impl TextService_Impl {
         }
         if is_imm_emulated(ctx) {
             return self.wants_window(ctx)
-                && imm::focus().and_then(imm::document_feed).is_some_and(|feed| {
-                    feed.is_edit_control()
+                && imm::focus().and_then(|hwnd| Some((hwnd, imm::document_feed(hwnd)?))).is_some_and(|(hwnd, feed)| {
+                    (feed.is_edit_control() || imm_end_safe(&self.inner.borrow(), &feed, hwnd))
                         && feed.before().chars().next_back().is_none_or(wingosen_typing::breaks_word)
                 });
         }
@@ -2177,8 +2178,8 @@ impl TextService_Impl {
     /// false over a selection, which the key replaces; None when the field
     /// cannot be read now.
     fn closer_after_caret(&self, ctx: &ITfContext, c: char) -> Option<bool> {
-        // Plain Edit controls, the only windows replaced through, pair
-        // nothing: the key is typed.
+        // Plain Edit controls pair nothing and Scintilla gets the key as
+        // typed (`window_symbol`), to step over or not.
         if is_imm_emulated(ctx) {
             return Some(false);
         }
@@ -2428,14 +2429,13 @@ impl TextService_Impl {
 
     /// Whether a macro key can be replaced through the window. An Edit control
     /// must be Unicode and scroll: a code page may not hold the text, and one
-    /// that cannot grow may refuse it. Scintilla (Notepad++) takes the macros
-    /// of English, at the keys whole words expand by there in Vietnamese.
-    fn window_takes_symbol(&self, hwnd: HWND, feed: &imm::Feed, end: Option<char>) -> bool {
+    /// that cannot grow may refuse it. Scintilla (Notepad++) takes them where
+    /// whole words are written.
+    fn window_takes_symbol(&self, hwnd: HWND, feed: &imm::Feed) -> bool {
         if feed.is_edit_control() {
             return !feed.has_selection() && imm::edit_takes_back(hwnd);
         }
-        let inner = self.inner.borrow();
-        inner.english && end.is_some() && imm_end_safe(&inner, feed, hwnd)
+        imm_end_safe(&self.inner.borrow(), feed, hwnd)
     }
 
     /// `symbol_write` through the app's window: false leaves the key to it.
@@ -2444,16 +2444,21 @@ impl TextService_Impl {
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
-        if !self.window_takes_symbol(hwnd, &feed, edit.end) || !wingosen_typing::at_word_start(&feed.before(), &edit.run) {
+        if !self.window_takes_symbol(hwnd, &feed) || !wingosen_typing::at_word_start(&feed.before(), &edit.run) {
             return false;
         }
         if !feed.is_edit_control() {
             let chars = edit.key.chars().count();
-            let Some(end) = edit.end.filter(|_| imm::scintilla_changeable(hwnd, chars)) else { return false };
-            // The key that ended it as typed: it may close a bracket or complete.
+            if !imm::scintilla_changeable(hwnd, chars) {
+                return false;
+            }
             imm::scintilla_undo_group(hwnd, true);
             imm::scintilla_replace_before(hwnd, chars, &edit.text);
-            imm::send_chars(hwnd, end.encode_utf8(&mut [0; 4]));
+            // The key that ended it as typed: it may close a bracket or
+            // complete. Enter goes to the app behind this.
+            if let Some(end) = edit.end {
+                imm::send_chars(hwnd, end.encode_utf8(&mut [0; 4]));
+            }
             imm::scintilla_undo_group(hwnd, false);
             self.symbol_written(edit.end);
             return true;
@@ -5168,6 +5173,9 @@ impl TextService_Impl {
             if letter_for(vk).is_none() {
                 let sep = is_printable(vk) && typed_char(vk).is_some_and(|c| !is_word_char(c)) && !modifier_down();
                 inner.expect = sep.then(String::new);
+                // An app may show it only after the next letter came (Teams
+                // after a paste): that letter must not join the word before.
+                inner.after_commit = sep;
             }
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {

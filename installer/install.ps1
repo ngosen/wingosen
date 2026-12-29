@@ -116,6 +116,7 @@ function Install-UserPart {
     Write-Step 'Start menu and tray icon'
     New-SettingsShortcut
     Start-Tray
+    foreach ($name in $SettingsFiles) { Assert-FileNotTaken (Join-Path $Dest $name) $name }
     Write-Host "$AppName installed for $env:USERNAME."
     if (-not (Test-SignInPending)) {
         Write-Host "$keys switches between English and Vietnamese. Apps that were already open may need a restart."
@@ -134,8 +135,13 @@ function Install-UserPart {
 # user's.
 function Restart-Tray {
     if ((Test-Elevated) -and (Test-OtherAccount)) { return }
+    # An antivirus that took the tray left Windows' switch key off.
+    if (-not (Test-Path (Join-Path $Dest $TrayExe))) {
+        try { Restore-TakenHotkey } catch { }
+        return
+    }
     if (-not (Get-ItemProperty $RunKey -ErrorAction SilentlyContinue).$RunValue) { return }
-    if ((Test-Path (Join-Path $Dest $TrayExe)) -and -not (Get-Process ngosen-tray -ErrorAction SilentlyContinue)) {
+    if (-not (Get-Process ngosen-tray -ErrorAction SilentlyContinue)) {
         try { Start-Tray } catch { }
     }
 }
