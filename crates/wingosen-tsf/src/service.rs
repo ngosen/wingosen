@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -17,6 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::{
     GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_DIGITS, IS_EMAIL_SMTPEMAILADDRESS,
     IS_EMAIL_USERNAME, IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
@@ -31,7 +33,7 @@ use windows::Win32::UI::TextServices::{
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END, TF_ANCHOR_START,
     TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_E_SYNCHRONOUS, TF_ES_ASYNC, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
-    TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
+    TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TF_TMAE_SECUREMODE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, HeldKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
@@ -989,6 +991,32 @@ static NO_RETYPE_SCOPES: [InputScope; 12] = [
 /// deleted. Email fields take any text and keep symbol macros (`@gm`).
 static NUMBER_SCOPES: [InputScope; 5] =
     [IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_DIGITS, IS_TELEPHONE_FULLTELEPHONENUMBER, IS_NUMERIC_PIN];
+
+/// Whether this is the lock screen, the sign-in screen or an administrator prompt. Nothing is
+/// started there: no key is seen, changed, learned or logged. The desktop is asked too, as
+/// Windows does not document which of these screens set the flag.
+fn secure(flags: u32) -> bool {
+    flags & TF_TMAE_SECUREMODE != 0 || on_secure_desktop()
+}
+
+/// Whether this thread is on Windows' own desktop for those screens.
+fn on_secure_desktop() -> bool {
+    let mut name = [0u16; 64];
+    let mut len = 0;
+    let read = unsafe {
+        GetThreadDesktop(GetCurrentThreadId()).and_then(|desktop| {
+            GetUserObjectInformationW(
+                HANDLE(desktop.0),
+                UOI_NAME,
+                Some(name.as_mut_ptr().cast()),
+                std::mem::size_of_val(&name) as u32,
+                Some(&mut len),
+            )
+        })
+    };
+    let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    read.is_ok() && String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("Winlogon")
+}
 
 /// Whether the field set the keyboard-disabled compartment, as browsers do
 /// for password fields, or the user turned Vietnamese off in this app.
@@ -6915,6 +6943,10 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
+            // Never started, see `secure`.
+            if self.inner.borrow().thread_mgr.is_none() {
+                return Ok(());
+            }
             // A thread that ends with Ngo Sen still chosen (a window closing,
             // also one behind) is no switch: taken for one, the program moved
             // the whole session to English.
@@ -6986,6 +7018,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 impl ITfTextInputProcessorEx_Impl for TextService_Impl {
     fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, flags: u32) -> Result<()> {
         guard("ActivateEx", || {
+            if secure(flags) {
+                return Ok(());
+            }
             let tm = ptim.ok()?.clone();
             // Before the settings are read: a save in between still rings.
             self.watch_settings(&tm);
