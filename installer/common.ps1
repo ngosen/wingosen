@@ -588,24 +588,37 @@ function Set-WinUserLanguageList($LanguageList, [switch]$Force, $Was = (Get-WinU
 $ListTries = 6
 
 # A refused list leaves the user with no keyboard at all. The earlier one can
-# hold Ngo Sen too and be refused as well: then the other keyboards of it go
-# back, or US English when there were none.
+# hold Ngo Sen too and be refused as well, or be empty from such a failure:
+# then it goes back without Ngo Sen, and last with the US keyboard. Its
+# languages stay: without Vietnamese, the next install would drop the saved
+# keyboards.
 function Restore-LanguageList($Was) {
-    $others = @($Was | ForEach-Object { $_.InputMethodTips } | Where-Object { -not (Test-OurTip $_) })
-    foreach ($without in $false, $true) {
-        if ($without) {
-            foreach ($lang in @($Was)) {
-                $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
-                foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m) }
-                if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0) { [void]$Was.Remove($lang) }
+    foreach ($step in 'as it was', "without $AppName", 'with the US keyboard') {
+        if ($step -ne 'as it was') {
+            foreach ($lang in $Was) {
+                foreach ($m in @($lang.InputMethodTips | Where-Object { $step -like 'with the*' -or (Test-OurTip $_) })) {
+                    [void]$lang.InputMethodTips.Remove($m)
+                }
             }
-            if ($others.Count -eq 0) { $Was = New-WinUserLanguageList 'en-US' }
+        }
+        if ($step -like 'with the*') {
+            $en = $Was | Where-Object { $_.LanguageTag -eq 'en-US' } | Select-Object -First 1
+            if (-not $en) {
+                $Was.Add('en-US')
+                $en = $Was | Where-Object { $_.LanguageTag -eq 'en-US' } | Select-Object -First 1
+                $en.InputMethodTips.Clear()
+            }
+            $en.InputMethodTips.Add('0409:00000409')
         }
         try {
             International\Set-WinUserLanguageList $Was -Force -ErrorAction Stop
-            $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
-            if (@($Was | ForEach-Object { $_.InputMethodTips } | Where-Object { $now -inotcontains $_ }).Count -eq 0) { return }
-            Write-Host 'The earlier language list was not kept as it was.'
+            # The cmdlet hands over the whole list at once: no keyboards at all comes as one null.
+            $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ })
+            $lost = @($Was | ForEach-Object { $_.InputMethodTips } | Where-Object { $now -inotcontains $_ })
+            if ($now.Count -gt 0 -and ($lost.Count -eq 0 -or $step -ne 'as it was')) {
+                Write-Host "The earlier language list was put back $step."
+                return
+            }
         } catch { Write-Host "The earlier language list was refused: $_" }
     }
 }
