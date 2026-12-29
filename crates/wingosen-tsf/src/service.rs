@@ -223,6 +223,10 @@ enum Left {
 /// report the word as it was.
 const KEYS_SHOWN: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// How long WPS may take over a word changed by `mark_queued`: a composition
+/// started before then gets ahead of it.
+const MARK_SETTLES: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// The click watch's starts and presses, see `Clicks`.
 fn clicks_now() -> Clicks {
     if clickwatch::start() { (clickwatch::starts(), clickwatch::client_presses()) } else { CLICKS_UNKNOWN }
@@ -390,6 +394,9 @@ struct Inner {
     recall: Option<Recall>,
     /// Backspaces and keys to send for a `Plan::Recall`.
     replay: Option<(usize, String)>,
+    /// When `mark_queued` last changed a word, and how many of its Backspaces
+    /// have not come back through here.
+    marked: Option<(std::time::Instant, usize)>,
     /// The start of the word left of an open composition, outside it: the
     /// word was there before the composition began. Composing over it
     /// instead makes Zalo and Discord keep the old text next to the new.
@@ -651,6 +658,7 @@ impl TextService {
                 comp_keys: None,
                 recall: None,
                 replay: None,
+                marked: None,
                 prefix: String::new(),
                 seed_next: None,
                 after_commit: false,
@@ -3195,6 +3203,23 @@ impl TextService_Impl {
                 config::detail("recall: word forgotten after a click");
             }
         }
+        if let Some((at, left)) = inner.marked.as_mut()
+            && at.elapsed() < MARK_SETTLES
+        {
+            // Ours, not the user's: the word is still there. WPS hands the
+            // text back without the mark `is_ours` looks for.
+            let ours = match vk {
+                0x08 if *left > 0 => {
+                    *left -= 1;
+                    true
+                }
+                0xE7 => true,
+                _ => false,
+            };
+            if ours {
+                return Some(Plan::Pass);
+            }
+        }
         let r = inner.recall.as_mut()?;
         if r.ctx != id {
             let same_window = r.hwnd != 0 && imm::focus().is_some_and(|h| h.0 as usize == r.hwnd);
@@ -3338,6 +3363,9 @@ impl TextService_Impl {
         let Some((chars, keys)) = self.inner.borrow_mut().replay.take() else { return false };
         let Some(hwnd) = imm::focus() else { return false };
         if !imm::answers_feed(hwnd) {
+            if self.mark_queued(ctx, hwnd, &keys, ch) {
+                return true;
+            }
             // WPS drops Backspaces sent while it handles a key. Post them
             // instead and queue the letter behind them: it comes back as a
             // key and starts the composition from the word's keys.
@@ -3355,6 +3383,36 @@ impl TextService_Impl {
         let eaten = self.type_in_composition(ctx, ch);
         config::detail(&format!("recall: word of {chars} chars composed again: {}", yes_no(eaten)));
         eaten
+    }
+
+    /// `retype_word` for a key that only marks the word, in WPS: the letters
+    /// it changes are queued behind the Backspaces, with no composition. WPS
+    /// puts Backspaces off that closely follow the user's own, and drops
+    /// them when a composition starts: `toan` became `toantoán`.
+    fn mark_queued(&self, ctx: &ITfContext, hwnd: HWND, keys: &str, ch: char) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        type_keys(&mut inner, keys);
+        let old = inner.word.shown().to_owned();
+        let keys = format!("{keys}{ch}");
+        type_keys(&mut inner, &keys);
+        let new = inner.word.shown().to_owned();
+        let chars = new.chars().count();
+        let settling = inner.marked.is_some_and(|(at, _)| at.elapsed() < MARK_SETTLES);
+        if old == new || (old.chars().count() != chars && !settling) {
+            // Typed again in a composition: the word may still grow.
+            inner.word.reset();
+            return false;
+        }
+        let (delete, insert) = suffix_edit(&old, &new);
+        inner.recall = Some(Recall { ctx: ctx_id(ctx), keys, chars, after: 0, retype: true, hwnd: hwnd.0 as usize, left: 0 });
+        inner.marked = Some((std::time::Instant::now(), delete));
+        drop(inner);
+        imm::post_backspaces(hwnd, delete);
+        for c in insert.chars() {
+            imm::send_typed(c);
+        }
+        config::detail(&format!("recall: word of {chars} chars marked with {delete} queued Backspaces"));
+        true
     }
 
     /// Ends a carried word, with one more letter, in the text box a table

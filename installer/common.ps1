@@ -206,7 +206,7 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive$(if ($Silent) { ' -WindowStyle Hidden' }) -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
     [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
@@ -1352,14 +1352,12 @@ $SettingsExe = 'NgoSen.Settings.exe'
 # fix-up when Win+Space stops on Vietnamese without Ngo Sen, and the warning
 # when another Vietnamese typing program starts. Started at sign-in.
 $TrayExe = 'ngosen-tray.exe'
-# Asks GitHub for a new release and ends; the tray starts it.
-$UpdateExe = 'ngosen-update.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
 # Windows' record of the Run entries the user switched, from Task Manager or
 # the settings window: an odd first byte means off.
 $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
-$SettingsFiles = @($SettingsExe, $TrayExe, $UpdateExe)
+$SettingsFiles = @($SettingsExe, $TrayExe)
 
 # Whether an error means that an antivirus took or blocks a file that was just written.
 function Test-TakenError($record) {
@@ -1398,9 +1396,11 @@ $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
     # A window started from the folder of a build before the rename counts too.
-    # The tray program shares the folder and is replaced with it.
-    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $UpdateExe))
-    $names = @($SettingsExe, $TrayExe, $UpdateExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    # The tray program shares the folder and is replaced with it. 1.9.0 and 1.9.1
+    # had a program of its own for the update check.
+    $update = 'ngosen-update.exe'
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe), (Join-Path $Dest $update))
+    $names = @($SettingsExe, $TrayExe, $update) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
     $running = @(Get-Process $names -ErrorAction SilentlyContinue |
         Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }
@@ -1445,8 +1445,8 @@ function Test-SettingsWindowReady([string]$from) {
 # reading the lists, so lists and table always come from one release.
 $DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
 # Shipped by earlier releases and no longer: removed on install and uninstall.
-# All but the first belonged to the settings window when it was a .NET program.
-$DroppedFiles = @('diacritics.sayings', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
+# All but the first two belonged to the settings window when it was a .NET program.
+$DroppedFiles = @('diacritics.sayings', 'ngosen-update.exe', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
     'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
     'System.Runtime.CompilerServices.Unsafe.dll',
     'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')
