@@ -225,6 +225,10 @@ fn told(p: &mut Pen, pick: Style, restart: bool) {
     let text = p.c.text(how, body, k.ink, 0, 0, p.x + p.w - left, false);
     p.say(how, body, k.ink, left, mid - text / 2, p.x + p.w - left);
     p.y += tall + p.px(12);
+    if pick == Style::Alone && sys::windows10() {
+        let place = "Biểu tượng V / E nằm trong mũi tên ^ cạnh đồng hồ. Kéo nó ra ngoài thì lúc nào cũng thấy.";
+        p.y += p.say(place, body, k.ink, p.x, p.y, p.w) + p.px(12);
+    }
     let note = if restart {
         "Khởi động lại máy một lần rồi hãy gõ: trước đó, hàng phím số có thể ra chữ ă, â, ê."
     } else {
