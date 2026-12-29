@@ -515,11 +515,12 @@ function Set-SignInLayout {
         if ($substitutes) { $listed += @($substitutes.GetValueNames() | ForEach-Object { $substitutes.GetValue($_) }) }
         if ($listed -icontains '0000042a') { return }
     }
-    # Recorded first: a value without its record would never be removed.
-    if (-not (Test-Path $SignInRecordKey)) { New-Item $SignInRecordKey -Force | Out-Null }
-    Set-ItemProperty $SignInRecordKey 'SignInLayout' '00000409' -Type String
-    if (-not $substitutes) { New-Item "$SignInLayoutKey\Substitutes" -Force | Out-Null }
+    # No -Force: it empties a key that is there.
+    if (-not $substitutes) { New-Item "$SignInLayoutKey\Substitutes" | Out-Null }
     Set-ItemProperty "$SignInLayoutKey\Substitutes" '0000042a' '00000409' -Type String
+    # Recorded last: a record without our value would claim someone else's.
+    if (-not (Test-Path $SignInRecordKey)) { New-Item $SignInRecordKey | Out-Null }
+    Set-ItemProperty $SignInRecordKey 'SignInLayout' '00000409' -Type String
 }
 
 # Only what an install put there, and only while it is unchanged.
@@ -527,11 +528,15 @@ function Restore-SignInLayout {
     $record = Get-Item $SignInRecordKey -ErrorAction SilentlyContinue
     if (-not $record) { return }
     $ours = $record.GetValue('SignInLayout')
+    if (-not $ours) { return }
     $substitutes = Get-Item "$SignInLayoutKey\Substitutes" -ErrorAction SilentlyContinue
-    if ($ours -and $substitutes -and $substitutes.GetValue('0000042a') -eq $ours) {
+    if ($substitutes -and $substitutes.GetValue('0000042a') -eq $ours) {
         Remove-ItemProperty "$SignInLayoutKey\Substitutes" '0000042a'
     }
-    Remove-Item $SignInRecordKey -Recurse -Force
+    # The key is also the settings of the SYSTEM account.
+    Remove-ItemProperty $SignInRecordKey 'SignInLayout'
+    $record = Get-Item $SignInRecordKey
+    if ($record.ValueCount -eq 0 -and $record.SubKeyCount -eq 0) { Remove-Item $SignInRecordKey }
 }
 
 # In the style of UniKey, with a Vietnamese keyboard of the user's own.
