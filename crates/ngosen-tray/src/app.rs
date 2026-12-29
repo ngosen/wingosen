@@ -896,6 +896,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.leave_style(true);
                 app.end_notice();
                 app.remove_icon();
+                let _ = unsafe { RemovePropW(hwnd, ICON_SHOWN) };
+                if app.win10 {
+                    // The V / E left empty beside the icon shows again.
+                    let told = mode::look_again();
+                    sys::log(&format!("tray: icon gone, told {told:?}"));
+                }
             });
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
