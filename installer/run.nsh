@@ -220,7 +220,7 @@ Function WaitScript
       ${Break}
     ${EndIf}
     ; cmd.exe holds console.txt open for writing while PowerShell runs. Free for
-    ; two seconds, or not there for ten, with no "ended" file: the window was closed.
+    ; two seconds, or not there for ten, with no "ended" file: both were ended from outside.
     ${IfNot} ${FileExists} "$Stage\console.txt"
       IntOp $Free $Free + 1
     ${Else}
@@ -234,7 +234,7 @@ Function WaitScript
       ${EndIf}
     ${EndIf}
     ${If} $Free >= 50
-      !insertmacro Note "the PowerShell window was closed"
+      !insertmacro Note "PowerShell was ended from outside"
       StrCpy $Code "ended"
       ${Break}
     ${EndIf}
@@ -290,9 +290,8 @@ FunctionEnd
 ; details view and the log. Started through cmd.exe, which keeps what
 ; PowerShell itself prints and leaves a file when PowerShell has ended: a
 ; script that ends without its last line is then not waited for. Its
-; window is shown, as antivirus programs distrust a hidden PowerShell, and says
-; what it is; WaitScript notices when it is closed. Hidden with /S, which
-; promises no window. The profiler variables
+; window is hidden: this program's own window shows the lines. WaitScript
+; notices when it is ended from outside. The profiler variables
 ; would make PowerShell load a DLL named in the user's environment.
 !macro RunScript SCRIPT OPTIONS
   Delete "$Stage\ended"
@@ -308,13 +307,9 @@ FunctionEnd
   StrCpy $Last "starting Windows PowerShell"
   ClearErrors
   SetDetailsPrint none
-  StrCpy $R4 '/d /c "title Ngó Sen&"$SYSDIR\mode.com" con cols=68 lines=4&echo Ngó Sen đang chạy. Cửa sổ này tự đóng khi xong, xin đừng tắt.&set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""'
+  StrCpy $R4 '/d /c "set COR_ENABLE_PROFILING=&set COR_PROFILER=&set COR_PROFILER_PATH=&"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Quiet${OPTIONS} -Log "$Log" > "$Stage\console.txt" 2>&1 & echo.> "$Stage\ended""'
   ClearErrors
-  ${If} ${Silent}
-    ExecShell "open" "$SYSDIR\cmd.exe" $R4 SW_HIDE
-  ${Else}
-    ExecShell "open" "$SYSDIR\cmd.exe" $R4 SW_SHOWNORMAL
-  ${EndIf}
+  ExecShell "open" "$SYSDIR\cmd.exe" $R4 SW_HIDE
   SetDetailsPrint both
   ${If} ${Errors}
     StrCpy $Code "ended"
