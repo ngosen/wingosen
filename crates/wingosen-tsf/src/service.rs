@@ -7723,6 +7723,8 @@ impl TextService_Impl {
         if let Some(button) = button {
             button.redraw_icon();
         }
+        // The background program may have ended without a word.
+        self.fit_button();
         config::log(if english { "mode: English" } else { "mode: Vietnamese" });
         if !english && let Some(ctx) = self.focused_context() {
             self.retype_kept(&ctx, kept);
