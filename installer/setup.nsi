@@ -102,13 +102,12 @@ Section
   !insertmacro Note "unpacking to $Stage"
   SetDetailsPrint none
   SetOutPath "$Stage"
-  File /r /x ngosen-tray.exe /x ngosen-update.exe "${PACKAGE}\*.*"
-  ; An antivirus often refuses these two. Skipped here without NSIS's own retry
-  ; box: install.ps1 finds them missing and stops with the reason.
+  File /r /x ngosen-tray.exe "${PACKAGE}\*.*"
+  ; An antivirus often refuses this one. Skipped here without NSIS's own retry
+  ; box: install.ps1 finds it missing and stops with the reason.
   SetOutPath "$Stage\settings"
   SetOverwrite try
   File "${PACKAGE}\settings\ngosen-tray.exe"
-  File "${PACKAGE}\settings\ngosen-update.exe"
   SetOverwrite on
   SetOutPath "$Stage"
   ClearErrors

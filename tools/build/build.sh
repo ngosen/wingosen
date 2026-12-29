@@ -28,7 +28,6 @@ for t in "${targets[@]}"; do
       # set -e skips a failure on the left of &&: steps are separate commands.
       # The tray program and the settings window run on 64-bit Windows only, like the installer.
       if [ $t = x86_64-pc-windows-gnullvm ]; then cargo build --release -p ngosen-tray --target $t; cp /build/$t/release/ngosen-tray.exe /src/dist/
-        cargo build --release -p ngosen-update --target $t; cp /build/$t/release/ngosen-update.exe /src/dist/
         cargo build --release -p ngosen-settings --target $t; cp /build/$t/release/ngosen-settings.exe /src/dist/; fi"
 done
 ls -l "$root/dist"

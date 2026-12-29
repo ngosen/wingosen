@@ -455,21 +455,6 @@ pub fn fill<const N: usize>(field: &mut [u16; N], s: &str) {
     field[i] = 0;
 }
 
-/// Per-monitor DPI awareness, looked up at run time: the call arrived in
-/// Windows 10 1703, and a direct import would stop the program from starting
-/// on 1607. Older systems keep the system DPI.
-pub fn dpi_aware() {
-    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-    use windows_core::s;
-    type SetContext = unsafe extern "system" fn(DPI_AWARENESS_CONTEXT) -> windows_core::BOOL;
-    let Ok(user32) = (unsafe { GetModuleHandleW(w!("user32.dll")) }) else { return };
-    if let Some(f) = unsafe { GetProcAddress(user32, s!("SetProcessDpiAwarenessContext")) } {
-        let f: SetContext = unsafe { std::mem::transmute(f) };
-        let _ = unsafe { f(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    }
-}
-
 /// The file name of a process's program; None when it may not be asked.
 pub fn process_name(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
