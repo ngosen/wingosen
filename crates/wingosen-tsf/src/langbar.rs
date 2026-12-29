@@ -14,7 +14,7 @@ use windows::Win32::UI::TextServices::{
     TF_LBMENUF_CHECKED, TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TF_LBMENUF_SUBMENU, TfLBIClick,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuRadioItem, CreateIconFromResourceEx, GA_PARENT, GetAncestor, GetDesktopWindow, GetWindowThreadProcessId, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON,
+    AppendMenuW, CheckMenuRadioItem, CreateIcon, CreateIconFromResourceEx, GA_PARENT, GetAncestor, GetDesktopWindow, GetWindowThreadProcessId, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON,
     KillTimer, LR_DEFAULTCOLOR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     MessageBoxW, PostMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
@@ -101,12 +101,20 @@ struct State {
     /// when the text service stops so the two do not keep each other alive.
     window: Option<Box<dyn Fn() -> Option<HWND>>>,
     detached: bool,
+    /// Drawn empty: the tray icon shows V / E.
+    blank: bool,
 }
 
 impl ModeButton {
-    pub fn new(window: Box<dyn Fn() -> Option<HWND>>) -> Self {
-        let state = State { sink: None, window: Some(window), detached: false };
+    pub fn new(window: Box<dyn Fn() -> Option<HWND>>, blank: bool) -> Self {
+        let state = State { sink: None, window: Some(window), detached: false, blank };
         Self { state: Sta::new(state) }
+    }
+
+    pub fn set_blank(&self, blank: bool) {
+        if std::mem::replace(&mut self.state.borrow_mut().blank, blank) != blank {
+            self.redraw_icon();
+        }
     }
 
     /// Asks the taskbar for the icon again, after TrayIcon changed.
@@ -290,6 +298,13 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 }
 
+/// An icon with nothing in it. The caller owns and destroys it.
+fn empty_icon() -> Result<HICON> {
+    // One bit a pixel: a set mask bit over a zero colour bit leaves the taskbar as it is.
+    let (mask, colour) = ([0xFFu8; 32], [0u8; 32]);
+    unsafe { CreateIcon(None, 16, 16, 1, 1, mask.as_ptr(), colour.as_ptr()) }
+}
+
 impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _area: *const RECT) -> Result<()> {
         guard("OnClick", || {
@@ -376,6 +391,9 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
+            if self.state.borrow().blank {
+                return empty_icon();
+            }
             // The app's own charset, else the saved one, as the tray shows it, even in a console.
             let own = config::own_rule().and_then(|r| r.charset);
             let legacy = own.unwrap_or_else(config::output_charset) != "Unicode";

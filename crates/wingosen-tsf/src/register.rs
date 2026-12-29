@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIP_KEYBOARD,
-    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ITfCategoryMgr,
+    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SECUREMODE, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ITfCategoryMgr,
     ITfInputProcessorProfileMgr, ITfInputProcessorProfiles,
 };
 use windows_core::{GUID, HSTRING, PCWSTR, Result};
@@ -28,12 +28,16 @@ const DESCRIPTION: &str = "Ngó Sen";
 /// US English keyboard layout (KLID 00000409).
 const US_LAYOUT: HKL = HKL(0x0409_0409 as *mut core::ffi::c_void);
 
-const CATEGORIES: [GUID; 4] = [
+const CATEGORIES: [GUID; 5] = [
     GUID_TFCAT_TIP_KEYBOARD,
     // Lets apps ask for the look of the word being typed (no underline).
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
-    // Store apps, the Start menu search box and the lock screen.
+    // Store apps and the Start menu search box.
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+    // The lock screen: Windows 11 lets no other input method be picked there, and with Ngo Sen as
+    // the one English keyboard a password could not be typed (#306). It only passes keys there,
+    // see `secure`.
+    GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 ];
 
