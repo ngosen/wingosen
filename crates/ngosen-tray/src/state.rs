@@ -282,6 +282,16 @@ impl Lock {
         self.early = false;
     }
 
+    /// Windows went off Ngo Sen by itself: whether to go back now, or once unlocked.
+    pub fn owe(&mut self) -> bool {
+        if self.locked {
+            self.was_on = true;
+        } else {
+            self.signed_in();
+        }
+        !self.locked
+    }
+
     /// What the user had last, `on` being the state now: a locked screen has
     /// a keyboard of its own.
     pub fn left_on(&self, on: bool) -> bool {
@@ -582,6 +592,17 @@ mod tests {
         let ids: Vec<u16> = HOMES.iter().map(|h| h.0).collect();
         assert_eq!(ids[0], wingosen_typing::VIETNAMESE_PROFILE_LANGUAGE);
         assert_eq!(ids[1..], wingosen_typing::ENGLISH_PROFILE_LANGUAGES);
+    }
+
+    #[test]
+    fn ngo_sen_owed_while_locked_comes_with_the_unlock() {
+        let mut l = Lock::default();
+        assert!(l.owe());
+        assert!(l.owed());
+        l.lock(false);
+        assert!(!l.owe());
+        assert!(!l.owed());
+        assert!(l.unlock());
     }
 
     #[test]

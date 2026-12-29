@@ -263,8 +263,10 @@ struct App {
     signed_in_at: Option<Instant>,
     /// Windows' settings were in front since then.
     settings_seen: bool,
-    /// Whether Ngo Sen was on as the list began to change: Windows goes to another keyboard with it.
-    on_before_change: Option<bool>,
+    /// Whether Ngo Sen was on as it went off the list: Windows goes to another keyboard with it.
+    on_before_loss: Option<bool>,
+    /// The last repair of the list, which may still run.
+    repair: Option<std::process::Child>,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -436,8 +438,9 @@ pub fn main() {
         // user's (Windows 10, 2026-12-24). 0x3FF is the first an app may ask.
         let _ = windows::Win32::System::Threading::SetProcessShutdownParameters(0x3FF, 0);
     }
+    let under = sys::ngosen_language();
     let lost = state::lost_between_sessions(
-        sys::ngosen_listed(),
+        under.map(|l| l.is_some()),
         sys::dword(LAST_LISTED),
         std::env::args().nth(1).as_deref() == Some(SIGN_IN),
     );
@@ -459,10 +462,11 @@ pub fn main() {
             removed: sys::ngosen_listed() == Some(false) && overwritten.is_none(),
             overwritten: state::Overwritten::default(),
             lost,
-            listed_under: sys::ngosen_language().flatten(),
+            listed_under: under.flatten(),
             signed_in_at: (std::env::args().nth(1).as_deref() == Some(SIGN_IN)).then(Instant::now),
             settings_seen: false,
-            on_before_change: None,
+            on_before_loss: None,
+            repair: None,
             home,
             english: false,
             ours: false,
@@ -881,8 +885,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         MSG_LANGUAGES => {
             with(|app| {
-                let on = app.on || app.lock.owed();
-                app.on_before_change.get_or_insert(on);
+                if app.on_before_loss.is_none() && sys::ngosen_listed() == Some(false) {
+                    app.on_before_loss = Some(app.on || app.lock.owed());
+                }
             });
             // Each change starts the wait again.
             unsafe { SetTimer(Some(hwnd), TIMER_LIST, LIST_SETTLE_MS, None) };
@@ -1654,7 +1659,9 @@ impl App {
 
     /// Windows went to another keyboard by itself: back to Ngo Sen.
     fn owe_ngosen(&mut self) {
-        self.lock.signed_in();
+        if !self.lock.owe() {
+            return;
+        }
         self.sign_in = state::SignIn::start();
         self.unlocked_at = Instant::now();
         unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
@@ -1749,6 +1756,11 @@ impl App {
         }
         let overwritten = sys::ngosen_overwritten();
         let still_typed = overwritten.is_some();
+        // Two at once would write the whole list from different readings.
+        if !listed && self.repair.as_mut().is_some_and(|r| matches!(r.try_wait(), Ok(None))) {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, LIST_SETTLE_MS, None) };
+            return;
+        }
         let put_back = self.overwritten.seen(still_typed || self.lost.is_some(), Duration::from_millis(unsafe { GetTickCount64() }));
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
@@ -1761,7 +1773,7 @@ impl App {
             self.enter_style(false);
             self.show(true);
         }
-        if self.lost.is_none() && self.on_before_change.take() == Some(true) && returned {
+        if self.lost.is_none() && self.on_before_loss.take() == Some(true) && returned {
             self.owe_ngosen();
         }
         match put_back {
@@ -1773,7 +1785,8 @@ impl App {
             PutBack::Now => {
                 let home = overwritten.or(self.lost).unwrap_or(state::LANG_VI);
                 let place = if home == state::LANG_VI { "vi" } else { "en" };
-                let started = start_settings(&["--put-keyboard-back", place]).is_ok();
+                self.repair = start_settings(&["--put-keyboard-back", place]).ok();
+                let started = self.repair.is_some();
                 sys::log(&format!("tray: the keyboard list was written over, Ngo Sen put back under {home:04x}: {started}"));
                 // The list's own change comes first when it worked.
                 unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, state::PUT_BACK_TIME.as_millis() as u32 + 1, None) };
