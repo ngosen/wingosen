@@ -255,8 +255,16 @@ struct App {
     /// Ngo Sen is off Windows' keyboard list: no switch can reach it.
     removed: bool,
     overwritten: state::Overwritten,
-    /// Off the list since before this sign-in, and not by the user.
+    /// Off the list since before this sign-in or just after it, and not by the user.
     lost: Option<u16>,
+    /// The language Ngo Sen was under when the list was last read, None for none.
+    listed_under: Option<u16>,
+    /// When this program was started by the sign-in.
+    signed_in_at: Option<Instant>,
+    /// Windows' settings were in front since then.
+    settings_seen: bool,
+    /// Whether Ngo Sen was on as the list began to change: Windows goes to another keyboard with it.
+    on_before_change: Option<bool>,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -451,6 +459,10 @@ pub fn main() {
             removed: sys::ngosen_listed() == Some(false) && overwritten.is_none(),
             overwritten: state::Overwritten::default(),
             lost,
+            listed_under: sys::ngosen_language().flatten(),
+            signed_in_at: (std::env::args().nth(1).as_deref() == Some(SIGN_IN)).then(Instant::now),
+            settings_seen: false,
+            on_before_change: None,
             home,
             english: false,
             ours: false,
@@ -868,6 +880,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         MSG_LANGUAGES => {
+            with(|app| {
+                let on = app.on || app.lock.owed();
+                app.on_before_change.get_or_insert(on);
+            });
             // Each change starts the wait again.
             unsafe { SetTimer(Some(hwnd), TIMER_LIST, LIST_SETTLE_MS, None) };
             LRESULT(0)
@@ -1446,6 +1462,7 @@ impl App {
         if pid == std::process::id() || self.lock.locked() || lock_app(pid) {
             return;
         }
+        self.settings_seen |= windows_settings(pid);
         if hwnd != self.last_app {
             self.front_since = Instant::now();
         }
@@ -1631,11 +1648,16 @@ impl App {
         let back = !self.removed && state::back_after_sign_in(left, started);
         sys::log(&format!("tray: Ngo Sen on when the last session ended {left:?}, started at sign-in {started}, back to it {back}"));
         if back {
-            self.lock.signed_in();
-            self.sign_in = state::SignIn::start();
-            self.unlocked_at = Instant::now();
-            unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
+            self.owe_ngosen();
         }
+    }
+
+    /// Windows went to another keyboard by itself: back to Ngo Sen.
+    fn owe_ngosen(&mut self) {
+        self.lock.signed_in();
+        self.sign_in = state::SignIn::start();
+        self.unlocked_at = Instant::now();
+        unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
     }
 
     fn session_ends(&mut self, ends: bool) {
@@ -1712,8 +1734,18 @@ impl App {
         }
         let Some(news) = news else { return };
         let listed = news == ListNews::Listed;
+        let returned = listed && self.lost.is_some();
         if listed {
             self.lost = None;
+            self.listed_under = sys::ngosen_language().flatten();
+        } else {
+            self.settings_seen |= windows_settings(typing_process(unsafe { GetForegroundWindow() }));
+            let since = self.signed_in_at.map(|t| t.elapsed());
+            let lost = state::lost_after_sign_in(Some(false), self.listed_under.take(), since, self.settings_seen);
+            if lost.is_some() {
+                sys::log(&format!("tray: off the list {since:?} after the start, not by the user"));
+                self.lost = lost;
+            }
         }
         let overwritten = sys::ngosen_overwritten();
         let still_typed = overwritten.is_some();
@@ -1728,6 +1760,9 @@ impl App {
             // Back on the list: the mode was not read while it was off.
             self.enter_style(false);
             self.show(true);
+        }
+        if self.lost.is_none() && self.on_before_change.take() == Some(true) && returned {
+            self.owe_ngosen();
         }
         match put_back {
             PutBack::No => {}
@@ -1970,6 +2005,11 @@ fn typing_process(hwnd: HWND) -> u32 {
 /// The lock screen comes to the front before the lock is told.
 fn lock_app(pid: u32) -> bool {
     sys::process_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("LockApp.exe"))
+}
+
+/// Windows' own settings, where the user takes a keyboard off.
+fn windows_settings(pid: u32) -> bool {
+    sys::process_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("SystemSettings.exe"))
 }
 
 fn process_of_thread(tid: u32) -> u32 {
