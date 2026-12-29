@@ -206,7 +206,7 @@ function Invoke-UserPart([string]$script) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
     Set-Acl -LiteralPath $report $acl
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $line = "`"$powershell`" -NoProfile -NonInteractive$(if ($Silent) { ' -WindowStyle Hidden' }) -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
+    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet$(if ($Silent) { ' -Silent' }) -Log `"$report`""
     [IO.File]::WriteAllText($cmd, "@echo off`r`ntitle Ngo Sen`r`n$line`r`n", [Text.Encoding]::ASCII)
     Write-Step 'the part of the user signed in'
     Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
