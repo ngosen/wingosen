@@ -558,26 +558,29 @@ function Hide-DummyLayout {
 # goes through here, with that turned off meanwhile.
 # Right after Ngo Sen is registered again, Windows 11 can refuse a list that
 # holds it, and leaves the languages without keyboards; it can also take the
-# list and drop Ngo Sen. Read back and written again after a moment.
-function Set-WinUserLanguageList($LanguageList, [switch]$Force) {
+# list and drop a keyboard. Read back and written again after a moment.
+# $Was: what to go back to when Windows never takes it.
+function Set-WinUserLanguageList($LanguageList, [switch]$Force, $Was = (Get-WinUserLanguageList)) {
     $optedOut = Get-WinCultureFromLanguageListOptOut
     if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $true }
     try {
-        $was = Get-WinUserLanguageList
-        $ours = @($LanguageList | ForEach-Object { $_.InputMethodTips } | Where-Object { Test-OurTip $_ })
+        $wanted = @($LanguageList | ForEach-Object { $_.InputMethodTips })
         foreach ($try in 1..$ListTries) {
             $refused = $null
             try {
                 International\Set-WinUserLanguageList $LanguageList -Force:$Force -ErrorAction Stop
                 $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
-                if (@($ours | Where-Object { $now -inotcontains $_ }).Count -eq 0) { return }
+                $lost = @($wanted | Where-Object { $now -inotcontains $_ })
+                if ($lost.Count -eq 0) { return }
             } catch { $refused = $_ }
-            $why = if ($refused) { "refused: $refused" } else { "not kept" }
+            $why = if ($refused) { "refused: $refused" } else { "kept without $($lost -join ', ')" }
             Write-Host "The language list was $why (try $try of $ListTries)."
             if ($try -lt $ListTries) { Start-Sleep -Seconds 1 }
         }
+        # Another keyboard alone, such as one Windows no longer has, does not stop this.
+        if (-not $refused -and @($lost | Where-Object { Test-OurTip $_ }).Count -eq 0) { return }
         # A refused list leaves the user with no keyboard at all.
-        try { International\Set-WinUserLanguageList $was -Force -ErrorAction Stop }
+        try { International\Set-WinUserLanguageList $Was -Force -ErrorAction Stop }
         catch { Write-Host "The earlier language list was not put back: $_" }
         if ($refused) { throw $refused }
         throw 'Windows did not keep Ngo Sen in the language list.'
@@ -592,11 +595,13 @@ function Repair-LoadedLayout {
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     # One the user keeps in the list stays loaded.
     if (-not $vi -or ($vi.InputMethodTips -icontains $stock) -or -not (Test-StockLayoutLoaded)) { return }
+    # Not the list with the stock layout, which would then stay.
+    $was = Get-WinUserLanguageList
     $vi.InputMethodTips.Add($stock)
-    try { Set-WinUserLanguageList $list -Force }
+    try { Set-WinUserLanguageList $list -Force -Was $was }
     finally {
         [void]$vi.InputMethodTips.Remove($stock)
-        Set-WinUserLanguageList $list -Force
+        Set-WinUserLanguageList $list -Force -Was $was
     }
 }
 
@@ -761,12 +766,9 @@ function Remove-TipFromUser {
     $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ })
     $lost = @()
     if ($changed) {
-        foreach ($try in 1..3) {
-            Set-WinUserLanguageList $list -Force
-            $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
-            $lost = @($wanted | Where-Object { $now -inotcontains $_ })
-            if ($lost.Count -eq 0) { break }
-        }
+        Set-WinUserLanguageList $list -Force
+        $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
+        $lost = @($wanted | Where-Object { $now -inotcontains $_ })
     }
     if ($lost.Count -gt 0) {
         Write-Warning "Windows did not take these keyboards back: $($lost -join ', '). Add them in Settings, Time & language."
