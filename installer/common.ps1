@@ -579,9 +579,7 @@ function Set-WinUserLanguageList($LanguageList, [switch]$Force, $Was = (Get-WinU
         }
         # Another keyboard alone, such as one Windows no longer has, does not stop this.
         if (-not $refused -and @($lost | Where-Object { Test-OurTip $_ }).Count -eq 0) { return }
-        # A refused list leaves the user with no keyboard at all.
-        try { International\Set-WinUserLanguageList $Was -Force -ErrorAction Stop }
-        catch { Write-Host "The earlier language list was not put back: $_" }
+        Restore-LanguageList $Was
         if ($refused) { throw $refused }
         throw 'Windows did not keep Ngo Sen in the language list.'
     }
@@ -589,20 +587,42 @@ function Set-WinUserLanguageList($LanguageList, [switch]$Force, $Was = (Get-WinU
 }
 $ListTries = 6
 
+# A refused list leaves the user with no keyboard at all. The earlier one can
+# hold Ngo Sen too and be refused as well: then the other keyboards of it go
+# back, or US English when there were none.
+function Restore-LanguageList($Was) {
+    $others = @($Was | ForEach-Object { $_.InputMethodTips } | Where-Object { -not (Test-OurTip $_) })
+    foreach ($without in $false, $true) {
+        if ($without) {
+            foreach ($lang in @($Was)) {
+                $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
+                foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m) }
+                if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0) { [void]$Was.Remove($lang) }
+            }
+            if ($others.Count -eq 0) { $Was = New-WinUserLanguageList 'en-US' }
+        }
+        try {
+            International\Set-WinUserLanguageList $Was -Force -ErrorAction Stop
+            $now = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
+            if (@($Was | ForEach-Object { $_.InputMethodTips } | Where-Object { $now -inotcontains $_ }).Count -eq 0) { return }
+            Write-Host 'The earlier language list was not kept as it was.'
+        } catch { Write-Host "The earlier language list was refused: $_" }
+    }
+}
+
 function Repair-LoadedLayout {
     $stock = '042A:0000042A'
     $list = Get-WinUserLanguageList
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     # One the user keeps in the list stays loaded.
     if (-not $vi -or ($vi.InputMethodTips -icontains $stock) -or -not (Test-StockLayoutLoaded)) { return }
-    # Not the list with the stock layout, which would then stay.
     $was = Get-WinUserLanguageList
     $vi.InputMethodTips.Add($stock)
     try { Set-WinUserLanguageList $list -Force -Was $was }
-    finally {
-        [void]$vi.InputMethodTips.Remove($stock)
-        Set-WinUserLanguageList $list -Force -Was $was
-    }
+    catch { Write-Host "The number row may need a restart: $_" }
+    # What counts is the list without it, and it is not to come back with $was.
+    [void]$vi.InputMethodTips.Remove($stock)
+    Set-WinUserLanguageList $list -Force -Was $was
 }
 
 # Ngo Sen under any language: Vietnamese, or the English one the settings
