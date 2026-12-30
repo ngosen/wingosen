@@ -2611,7 +2611,12 @@ fn select(id: usize) {
         MENU_SETTINGS => { run_settings(&[]); }
         MENU_SAVE_LOG => save_log_soon(),
         MENU_CONVERT => {
-            if let Some(hwnd) = with(|app| app.hwnd) {
+            if let Some((hwnd, last)) = with(|app| (app.hwnd, app.last_app)) {
+                // The menu took the focus: the next key is the paste.
+                let front = unsafe { GetForegroundWindow() };
+                if front == hwnd || front.0.is_null() || shell_window(front) {
+                    give_focus(last);
+                }
                 clipboard::start(hwnd, MSG_CONVERTED);
             }
         }
