@@ -152,6 +152,7 @@ const TIMER_ICON: usize = 13;
 /// goes to Ngo Sen alone. Not at once: Windows is still bringing the desktop up.
 const TIMER_MERGE: usize = 14;
 const MERGE_MS: u32 = 10_000;
+const MERGE_AGAIN_MS: u32 = 60_000;
 const MERGE_TOLD: Duration = Duration::from_secs(60);
 /// 1 once the settings program did it or left the list as it was on purpose: a user who puts the
 /// US keyboard back keeps it. 2 while the move is under way or not told yet, 0 after a failure: both
@@ -823,6 +824,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
                             sys::log(&format!("tray: notice for {v} shown"));
                         }
+                        Some(Balloon::Moved) => {
+                            sys::set_dword(ONE_STYLE, 1);
+                            sys::log("tray: notice of the move shown");
+                        }
                         Some(Balloon::Removed) => {
                             sys::set_dword(REMOVAL_TOLD, 1);
                             sys::log("tray: notice of the removal shown");
@@ -1120,7 +1125,7 @@ impl App {
     }
 
     fn merge_styles_later(&self) {
-        if self.beside_windows() && sys::dword(ONE_STYLE) != Some(1) {
+        if sys::dword(ONE_STYLE) != Some(1) {
             unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_MS, None) };
         }
     }
@@ -1131,13 +1136,47 @@ impl App {
         // The settings window writes the list too, when the user picks a style: the next start tries.
         let open = !self.settings.0.is_null() && unsafe { IsWindow(Some(self.settings)) }.as_bool();
         let tries = sys::dword(ONE_STYLE_TRIES).unwrap_or(0);
-        if busy || open || !self.beside_windows() || sys::dword(ONE_STYLE) == Some(1) || tries >= ONE_STYLE_MOST {
+        let done = sys::dword(ONE_STYLE);
+        if done == Some(1) || tries >= ONE_STYLE_MOST {
+            return;
+        }
+        if busy || open {
+            // Once they are through.
+            unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_AGAIN_MS, None) };
+            return;
+        }
+        if !self.beside_windows() {
+            if done == Some(2) && self.alone {
+                // Moved in a session that ended before it was told.
+                self.tell_moved();
+            } else if self.home == state::LANG_VI || profiles::alone(self.home) == Some(true) {
+                // Nothing to move: a US keyboard put beside Ngo Sen later is the user's own choice.
+                sys::set_dword(ONE_STYLE, 1);
+            }
             return;
         }
         sys::set_dword(ONE_STYLE_TRIES, tries + 1);
         self.repair = start_settings(&["--one-style"]).ok();
         self.merging = self.repair.is_some().then(Instant::now);
         sys::log(&format!("tray: moving to Ngo Sen alone, started {}", self.merging.is_some()));
+    }
+
+    /// ONE_STYLE stays 2 until Windows shows the notice: quiet time may hold it back.
+    fn tell_moved(&mut self) {
+        // From an icon of its own: the tray icon goes once an app shows the button, and a notice
+        // goes with its icon.
+        self.follow_hidden();
+        let hidden = std::mem::replace(&mut self.hidden, true);
+        let shown = self.notify(
+            "Ngó Sen: còn một chữ V / E cạnh đồng hồ",
+            "“Kiểu UniKey” nay là “Chỉ Ngó Sen”: bàn phím tiếng Anh của Windows đã được cất đi. Đổi lại ở Cài đặt › Gõ chữ.",
+            NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+        );
+        self.hidden = hidden;
+        if shown {
+            self.balloon = Balloon::Moved;
+        }
+        sys::log(&format!("tray: told of the move to Ngo Sen alone: {shown}"));
     }
 
     fn watch_icon(&mut self) {
@@ -1984,21 +2023,7 @@ impl App {
         }
         // Left as it was beside another layout: a later move is the user's own.
         if self.alone && sys::dword(ONE_STYLE) == Some(2) && self.merging.take().is_some_and(|at| at.elapsed() < MERGE_TOLD) {
-            sys::set_dword(ONE_STYLE, 1);
-            // From an icon of its own: the tray icon goes once an app shows the button, and a notice
-            // goes with its icon.
-            self.follow_hidden();
-            let hidden = std::mem::replace(&mut self.hidden, true);
-            let shown = self.notify(
-                "Ngó Sen: còn một chữ V / E cạnh đồng hồ",
-                "“Kiểu UniKey” nay là “Chỉ Ngó Sen”: bàn phím tiếng Anh của Windows đã được cất đi. Đổi lại ở Cài đặt › Gõ chữ.",
-                NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
-            );
-            self.hidden = hidden;
-            if shown {
-                self.balloon = Balloon::Moved;
-            }
-            sys::log(&format!("tray: told of the move to Ngo Sen alone: {shown}"));
+            self.tell_moved();
         }
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
