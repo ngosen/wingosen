@@ -296,13 +296,6 @@ pub fn starts_at_sign_in() -> bool {
     crate::state::starts_at_sign_in(string_at(HKEY_CURRENT_USER, RUN, w!("NgoSen")).is_some(), first, barred)
 }
 
-/// Whether HKCU\Software\NgoSen has a value of that name, of any kind, with something in it.
-pub fn has(name: PCWSTR) -> bool {
-    use windows::Win32::System::Registry::RRF_RT_ANY;
-    let mut buf = [0u8; 4096];
-    read(HKEY_CURRENT_USER, OURS, name, RRF_RT_ANY, &mut buf).is_some_and(|n| n > 2)
-}
-
 /// A string from HKCU\Software\NgoSen.
 pub fn string(name: PCWSTR) -> Option<String> {
     string_at(HKEY_CURRENT_USER, OURS, name)
