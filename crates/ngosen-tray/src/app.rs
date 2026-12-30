@@ -1400,7 +1400,9 @@ impl App {
         if self.home != state::LANG_VI && report.is_none() {
             // One keyboard for all windows: a field's own past says nothing.
             let one = sys::one_keyboard_for_all();
-            let given = !one && self.given_to == Some(tid);
+            // Alone, the language's keyboard is Ngo Sen whoever has it: also right after a sign-in,
+            // with no app to ask yet.
+            let given = (!one && self.given_to == Some(tid)) || self.alone;
             return !self.removed && state::unreported_on(hkl, self.home, given, one && self.ours);
         }
         types_ngosen(report, hkl, !self.removed, self.home)
