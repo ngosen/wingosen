@@ -7,7 +7,7 @@ use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, WPARAM};
 use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_IDEFAULTANSICODEPAGE, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
     OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
@@ -18,6 +18,7 @@ use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_
 const CF_TEXT: u32 = 1;
 const CF_UNICODETEXT: u32 = 13;
 const CF_LOCALE: u32 = 16;
+const ENGLISH_US: u32 = 0x409;
 /// What one click may allocate: refused above it, never cut short.
 const MAX_UNITS: usize = 8 << 20;
 
@@ -101,13 +102,26 @@ fn codepage(open: &Open) -> Option<u32> {
     String::from_utf16_lossy(digits.get(..(n as usize).checked_sub(1)?)?).parse().ok()
 }
 
+/// Whether the bytes come first: Windows lists what an app gave before what it made of it.
+fn bytes_first(_open: &Open) -> bool {
+    let mut format = 0;
+    loop {
+        format = unsafe { EnumClipboardFormats(format) };
+        match format {
+            CF_TEXT => return true,
+            CF_UNICODETEXT | 0 => return false,
+            _ => {}
+        }
+    }
+}
+
 /// `None` when it is too long. Whoever put it there may have left out the closing zero.
 fn read(open: &Open, from: &str) -> Option<String> {
     let all = bytes(open, CF_UNICODETEXT, MAX_UNITS * 2)?;
     let units: Vec<u16> =
         all.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect();
     let text = String::from_utf16_lossy(&units);
-    if from.starts_with("Unicode") {
+    if from.starts_with("Unicode") || !bytes_first(open) {
         return Some(text);
     }
     // An old app gives bytes only, and Windows makes Unicode of them by the clipboard's language: under
@@ -151,8 +165,13 @@ fn block(bytes: &[u8]) -> Option<HGLOBAL> {
 }
 
 /// Leaves `text` as all the clipboard holds: another format would still be the old text.
-fn write(open: &Open, text: &str) -> bool {
+fn write(open: &Open, text: &str, to: &str) -> bool {
     let mut all = wishes(open);
+    if !to.starts_with("Unicode") {
+        // An old app asks for bytes, which Windows makes by this language: under Vietnamese some TCVN3
+        // letters would be lost.
+        all.push((CF_LOCALE, ENGLISH_US.to_ne_bytes().to_vec()));
+    }
     // Last: without the wishes the text is not put there.
     all.push((CF_UNICODETEXT, text.encode_utf16().chain([0]).flat_map(u16::to_ne_bytes).collect()));
     // Before the clipboard is emptied, so running out of memory leaves it as it was.
@@ -212,7 +231,7 @@ fn convert(owner: HWND) -> Said {
     let copied = convert_copied(&text, ours, &s, last.as_ref());
     let (said, title, more) = match copied {
         Copied::Converted(new) => {
-            let done = write(&open, &new);
+            let done = write(&open, &new, &s.to);
             *last = done.then(|| Written::new(&new, &s));
             if done {
                 ("converted", "Đã chuyển mã clipboard", format!("{} → {}. Giờ chỉ cần dán; đậm, nghiêng và font không giữ lại.", s.from, s.to))
