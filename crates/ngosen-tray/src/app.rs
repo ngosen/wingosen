@@ -155,12 +155,13 @@ const MERGE_MS: u32 = 10_000;
 const MERGE_AGAIN_MS: u32 = 60_000;
 const MERGE_TOLD: Duration = Duration::from_secs(60);
 /// 1 once the settings program did it or left the list as it was on purpose: a user who puts the
-/// US keyboard back keeps it. 2 while the move is under way or not told yet, 0 after a failure: both
-/// are tried again while the list is as it was.
+/// US keyboard back keeps it. 2 while the move is under way, 0 after a failure: both are tried again
+/// while the list is as it was. MOVED once it is done and the notice not shown yet.
 const ONE_STYLE: PCWSTR = w!("OneStyle");
 /// How often it was started: Windows may refuse the new list every time.
 const ONE_STYLE_TRIES: PCWSTR = w!("OneStyleTries");
 const ONE_STYLE_MOST: u32 = 3;
+const MOVED: u32 = 3;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -1137,6 +1138,12 @@ impl App {
         let open = !self.settings.0.is_null() && unsafe { IsWindow(Some(self.settings)) }.as_bool();
         let tries = sys::dword(ONE_STYLE_TRIES).unwrap_or(0);
         let done = sys::dword(ONE_STYLE);
+        if done == Some(MOVED) {
+            // Moved in a session that ended before Windows showed the notice. Not moved again: a US
+            // keyboard put back since is the user's own choice.
+            if self.is_alone() { self.tell_moved() } else { sys::set_dword(ONE_STYLE, 1) }
+            return;
+        }
         if done == Some(1) || tries >= ONE_STYLE_MOST {
             return;
         }
@@ -1147,7 +1154,7 @@ impl App {
         }
         if !self.beside_windows() {
             if done == Some(2) && self.alone {
-                // Moved in a session that ended before it was told.
+                sys::set_dword(ONE_STYLE, MOVED);
                 self.tell_moved();
             } else if self.home == state::LANG_VI || profiles::alone(self.home) == Some(true) {
                 // Nothing to move: a US keyboard put beside Ngo Sen later is the user's own choice.
@@ -1161,7 +1168,7 @@ impl App {
         sys::log(&format!("tray: moving to Ngo Sen alone, started {}", self.merging.is_some()));
     }
 
-    /// ONE_STYLE stays 2 until Windows shows the notice: quiet time may hold it back.
+    /// ONE_STYLE stays MOVED until Windows shows the notice: quiet time may hold it back.
     fn tell_moved(&mut self) {
         // From an icon of its own: the tray icon goes once an app shows the button, and a notice
         // goes with its icon.
@@ -2023,6 +2030,7 @@ impl App {
         }
         // Left as it was beside another layout: a later move is the user's own.
         if self.alone && sys::dword(ONE_STYLE) == Some(2) && self.merging.take().is_some_and(|at| at.elapsed() < MERGE_TOLD) {
+            sys::set_dword(ONE_STYLE, MOVED);
             self.tell_moved();
         }
         if removed != self.removed {
