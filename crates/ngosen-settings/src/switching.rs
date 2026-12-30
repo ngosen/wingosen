@@ -81,8 +81,12 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
 
 /// Whether the only keyboard beside Ngó Sen in its English language is the US one, which Ngó Sen types
 /// on anyway: taking it off loses nothing. Another layout there is one the user types with.
+/// And Ngó Sen is under the first English language of the list, the one a move puts it in.
 pub fn us_beside(languages: &[(String, Vec<String>)]) -> bool {
-    let Some(language) = languages.iter().find(|l| our_tip(&l.1).is_some()) else { return false };
+    let english = |l: &&(String, Vec<String>)| {
+        l.1.first().and_then(|t| u16::from_str_radix(t.get(..4)?, 16).ok()).is_some_and(|id| wingosen_typing::ENGLISH_PROFILE_LANGUAGES.contains(&id))
+    };
+    let Some(language) = languages.iter().find(english).filter(|l| our_tip(&l.1).is_some()) else { return false };
     let beside: Vec<&String> = language.1.iter().filter(|t| plain(t)).collect();
     !beside.is_empty() && beside.iter().all(|t| t.len() == 13 && t[4..].eq_ignore_ascii_case(":00000409"))
 }
@@ -199,6 +203,9 @@ mod tests {
         let mut two = list(&[&ours("0409"), "0409:00000409"]);
         two.push(("vi".to_string(), vec!["042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}".to_string()]));
         assert!(us_beside(&two), "Windows' Telex in another language does not count");
+        let mut uk_first = vec![("en-GB".to_string(), vec!["0809:00000809".to_string()])];
+        uk_first.extend(list(&["0409:00000409", &ours("0409")]));
+        assert!(!us_beside(&uk_first), "a move would go to the first English, and take its UK keyboard");
     }
 
     #[test]

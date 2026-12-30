@@ -758,11 +758,17 @@ pub fn put_keyboard_back() -> bool {
 /// left to do.
 pub fn merge_styles() -> bool {
     let languages = languages();
-    if switching::style(&languages) != Some(Style::English) || !switching::us_beside(&languages) {
-        return true;
-    }
-    let (language, layout) = toggles();
-    set_switching(Style::English, Some(Style::Alone), switching::key(Style::English, &language, &layout))
+    let done = if switching::style(&languages) != Some(Style::English) || !switching::us_beside(&languages) {
+        true
+    } else {
+        let (language, layout) = toggles();
+        let key = switching::key(Style::English, &language, &layout);
+        // As when the user picks it: Win+Space alone would leave no key.
+        let key = switching::key_after(Style::English, Style::Alone, key, own_key().0.is_some());
+        set_switching(Style::English, Some(Style::Alone), key)
+    };
+    // Not after a failure: the next sign-in tries again.
+    done && registry::set_user_value(NGOSEN, "OneStyle", &Value::dword(1)).is_ok()
 }
 
 pub fn put_back_under_english() -> bool {
