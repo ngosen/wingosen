@@ -277,6 +277,8 @@ struct App {
     icon_looks: u32,
     /// The input method's button in the input indicator is the one V / E: no icon here either.
     button_only: bool,
+    /// An app in front reported Ngo Sen on since the taskbar started: its button is in the input indicator.
+    button_there: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
@@ -488,7 +490,7 @@ pub fn main() {
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
     let alone = profiles::alone(home).unwrap_or(false);
-    let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
+    let button_only = false;
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -501,6 +503,7 @@ pub fn main() {
             hidden: button_only || icon_hidden(home),
             alone,
             button_only,
+            button_there: false,
             shown: None,
             removed,
             overwritten: state::Overwritten::default(),
@@ -597,6 +600,13 @@ pub fn main() {
         app.follow_hotkey();
         app.enter_style(true);
         app.signed_in();
+        // Right after a sign-in nothing is in front, no app has the keyboard, and Windows draws an X
+        // where V / E goes: the desktop takes it, as after a click on it.
+        if unsafe { GetForegroundWindow() }.0.is_null() {
+            let desktop = unsafe { GetShellWindow() };
+            let taken = !desktop.0.is_null() && unsafe { SetForegroundWindow(desktop) }.as_bool();
+            sys::log(&format!("tray: nothing in front, the desktop takes the keyboard: {taken}"));
+        }
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
@@ -1018,6 +1028,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 with(|app| {
                     app.shown = None;
                     app.icon_there = false;
+                    // The new taskbar has no button until an app tells again.
+                    app.button_there = false;
+                    app.follow_hidden();
                     app.add_icon();
                     app.follow_hidden();
                     app.watch_icon();
@@ -1154,7 +1167,7 @@ impl App {
 
     /// Follows TrayIcon as soon as it is saved, and the place the input method's button has.
     fn follow_hidden(&mut self) {
-        let button_only = wingosen_typing::button_only(self.alone, self.removed, sys::input_indicator());
+        let button_only = wingosen_typing::button_only(self.alone, self.button_there, self.removed, sys::input_indicator());
         let hidden = button_only || icon_hidden(self.home);
         if (hidden, button_only) == (self.hidden, self.button_only) {
             return;
@@ -1478,6 +1491,10 @@ impl App {
         let known = report.map(|r| r.on);
         let seen = state::shows_on(report, hkl, !self.removed, self.home);
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(tid, report, hkl) };
+        if !self.button_there && self.ours && report.is_some_and(|r| r.on) {
+            self.button_there = true;
+            self.follow_hidden();
+        }
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         if self.on && !on {
