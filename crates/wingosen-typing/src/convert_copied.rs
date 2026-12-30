@@ -10,16 +10,21 @@ pub struct Written {
     length: usize,
     /// Not the text: it would stay in memory after the clipboard moved on.
     hash: u64,
-    charset: String,
+    settings: ConvertSettings,
 }
 
 impl Written {
     pub fn new(text: &str, settings: &ConvertSettings) -> Self {
-        Self { length: text.len(), hash: hash(text), charset: settings.to.clone() }
+        Self { length: text.len(), hash: hash(text), settings: settings.clone() }
     }
 
     fn is_still(&self, text: &str) -> bool {
         self.length == text.len() && self.hash == hash(text)
+    }
+
+    /// Changing only the letter case can go on changing its own result: "ßeta", "SSeta", "Sseta".
+    fn repeats(&self, settings: &ConvertSettings) -> bool {
+        self.settings.to != settings.from || self.settings == *settings
     }
 }
 
@@ -37,7 +42,7 @@ pub enum Copied {
     Same,
     /// It has letters the source charset never writes.
     NotInSource,
-    /// The last conversion's result, which is not in the source charset.
+    /// The last conversion's result, picked again.
     AlreadyConverted,
 }
 
@@ -47,7 +52,7 @@ pub fn convert_copied(text: &str, ours: bool, settings: &ConvertSettings, last: 
     if text.is_empty() {
         return Copied::NoText;
     }
-    if last.is_some_and(|l| ours && l.charset != settings.from && l.is_still(text)) {
+    if last.is_some_and(|l| ours && l.repeats(settings) && l.is_still(text)) {
         return Copied::AlreadyConverted;
     }
     if not_in_source(text, settings) {
@@ -99,6 +104,16 @@ mod tests {
         let last = Written::new("cã", &s);
         assert!(matches!(convert_copied("cã", false, &s, Some(&last)), Copied::Converted(_)));
         assert!(matches!(convert_copied("có", true, &s, Some(&last)), Copied::Converted(_)));
+    }
+
+    #[test]
+    fn a_change_of_case_is_not_repeated() {
+        let s = ConvertSettings { from: "Unicode".into(), to: "Unicode".into(), case: 4, strip_diacritics: false };
+        let last = Written::new("SSeta", &s);
+        assert!(matches!(convert_copied("SSeta", true, &s, None), Copied::Converted(_)));
+        assert_eq!(convert_copied("SSeta", true, &s, Some(&last)), Copied::AlreadyConverted);
+        let upper = ConvertSettings { case: 1, ..s };
+        assert_eq!(convert_copied("SSeta", true, &upper, Some(&last)), Copied::Converted("SSETA".into()));
     }
 
     #[test]

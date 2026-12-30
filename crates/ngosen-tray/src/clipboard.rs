@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, WPARAM};
-use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_IDEFAULTANSICODEPAGE, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
     OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
@@ -17,6 +17,7 @@ use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_
 
 const CF_TEXT: u32 = 1;
 const CF_UNICODETEXT: u32 = 13;
+const CF_LOCALE: u32 = 16;
 /// What one click may allocate: refused above it, never cut short.
 const MAX_UNITS: usize = 8 << 20;
 
@@ -84,34 +85,37 @@ fn bytes(_open: &Open, format: u32, most: usize) -> Option<Vec<u8>> {
     }
 }
 
-/// Whether the copying app gave bytes only. Windows lists what an app gave before what it made of it.
-fn made_from_bytes(_open: &Open) -> bool {
-    let mut format = 0;
-    loop {
-        format = unsafe { EnumClipboardFormats(format) };
-        match format {
-            CF_TEXT => return true,
-            CF_UNICODETEXT | 0 => return false,
-            _ => {}
-        }
-    }
+fn text_of(bytes: &[u8], codepage: u32) -> String {
+    let text = bytes.split(|b| *b == 0).next().unwrap_or(&[]);
+    let mut wide = vec![0u16; text.len()];
+    let n = unsafe { MultiByteToWideChar(codepage, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), text, Some(&mut wide)) };
+    String::from_utf16_lossy(&wide[..n as usize])
+}
+
+/// The code page Windows uses between the clipboard's bytes and its Unicode text.
+fn codepage(open: &Open) -> Option<u32> {
+    let locale = bytes(open, CF_LOCALE, 64)?;
+    let locale = u32::from_ne_bytes(locale.get(..4)?.try_into().ok()?);
+    let mut digits = [0u16; 8];
+    let n = unsafe { GetLocaleInfoW(locale, LOCALE_IDEFAULTANSICODEPAGE, Some(&mut digits)) };
+    String::from_utf16_lossy(digits.get(..(n as usize).checked_sub(1)?)?).parse().ok()
 }
 
 /// `None` when it is too long. Whoever put it there may have left out the closing zero.
 fn read(open: &Open, from: &str) -> Option<String> {
-    if !from.starts_with("Unicode") && made_from_bytes(open) {
-        // Windows makes Unicode of them by the clipboard's language: under Vietnamese some TCVN3 codes
-        // become other letters. The converter takes them as Western European text.
-        let all = bytes(open, CF_TEXT, MAX_UNITS)?;
-        let text = all.split(|b| *b == 0).next().unwrap_or(&[]);
-        let mut wide = vec![0u16; text.len()];
-        let n = unsafe { MultiByteToWideChar(1252, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), text, Some(&mut wide)) };
-        return Some(String::from_utf16_lossy(&wide[..n as usize]));
-    }
     let all = bytes(open, CF_UNICODETEXT, MAX_UNITS * 2)?;
     let units: Vec<u16> =
         all.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect();
-    Some(String::from_utf16_lossy(&units))
+    let text = String::from_utf16_lossy(&units);
+    if from.starts_with("Unicode") {
+        return Some(text);
+    }
+    // An old app gives bytes only, and Windows makes Unicode of them by the clipboard's language: under
+    // Vietnamese some TCVN3 codes become other letters. The converter takes them as Western European
+    // text. An app that gave both may have put more in the Unicode text, which then differs.
+    let old = bytes(open, CF_TEXT, MAX_UNITS)?;
+    let made = codepage(open).is_some_and(|page| text_of(&old, page) == text);
+    Some(if made { text_of(&old, 1252) } else { text })
 }
 
 /// What the copying app asked of clipboard history and the cloud clipboard, to be asked again for the
