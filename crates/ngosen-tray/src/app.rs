@@ -25,7 +25,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     UnregisterHotKey,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFY_ICON_INFOTIP_FLAGS, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -148,6 +148,25 @@ const TIMER_SETTLED: usize = 12;
 const SETTLE_MS: u32 = 150;
 /// After a start, of this program or of the taskbar, `icon_watch` asks for what may not be there yet.
 const TIMER_ICON: usize = 13;
+/// Once, MERGE_MS after a start: a list left beside Windows' US keyboard, a style no longer offered,
+/// goes to Ngo Sen alone. Not at once: Windows is still bringing the desktop up.
+const TIMER_MERGE: usize = 14;
+/// Started ahead of the desktop, the first try comes too early: `settle` goes on every SETTLE_START_MS,
+/// SETTLE_TRIES times at most.
+const TIMER_START: usize = 15;
+const SETTLE_START_MS: u32 = 500;
+const SETTLE_TRIES: u32 = 60;
+const MERGE_MS: u32 = 10_000;
+const MERGE_AGAIN_MS: u32 = 60_000;
+const MERGE_TOLD: Duration = Duration::from_secs(60);
+/// 1 once the settings program did it or left the list as it was on purpose: a user who puts the
+/// US keyboard back keeps it. 2 while the move is under way, 0 after a failure: both are tried again
+/// while the list is as it was. MOVED once it is done and the notice not shown yet.
+const ONE_STYLE: PCWSTR = w!("OneStyle");
+/// How often it was started: Windows may refuse the new list every time.
+const ONE_STYLE_TRIES: PCWSTR = w!("OneStyleTries");
+const ONE_STYLE_MOST: u32 = 3;
+const MOVED: u32 = 3;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -239,6 +258,8 @@ enum Balloon {
     Rival,
     Update(Version),
     Removed,
+    /// The list went to Ngo Sen alone by itself.
+    Moved,
 }
 
 /// What a click on the icon switched away from.
@@ -271,6 +292,11 @@ struct App {
     icon_looks: u32,
     /// The input method's button in the input indicator is the one V / E: no icon here either.
     button_only: bool,
+    /// An app in front reported Ngo Sen on since the taskbar started: its button is in the input indicator.
+    button_there: bool,
+    /// An app told it is on Ngo Sen since this program started: what was saved before a sign-in says
+    /// nothing.
+    button_told: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
@@ -291,6 +317,11 @@ struct App {
     went_off: Option<Instant>,
     /// The last repair of the list, which may still run.
     repair: Option<std::process::Child>,
+    /// The move to Ngo Sen alone was started and the user not told yet.
+    merging: Option<Instant>,
+    /// The mode the apps were not told yet: Windows was not ready to take it.
+    mode_due: bool,
+    settle_tries: u32,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -426,6 +457,11 @@ pub fn main() {
         }
         return;
     }
+    // The task that starts this program ahead of the Run entry runs for every user: not for one who
+    // switched the start at sign-in off.
+    if std::env::args().nth(1).as_deref() == Some(SIGN_IN) && !sys::starts_at_sign_in() {
+        return;
+    }
     // One copy per sign-in; the handle is kept until the program exits.
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\NgoSenTray")) };
     if mutex.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -480,7 +516,7 @@ pub fn main() {
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
     let alone = profiles::alone(home).unwrap_or(false);
-    let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
+    let button_only = false;
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -493,6 +529,8 @@ pub fn main() {
             hidden: button_only || icon_hidden(home),
             alone,
             button_only,
+            button_there: false,
+            button_told: false,
             shown: None,
             removed,
             overwritten: state::Overwritten::default(),
@@ -503,6 +541,9 @@ pub fn main() {
             on_before_loss: None,
             went_off: None,
             repair: None,
+            merging: None,
+            mode_due: false,
+            settle_tries: 0,
             home,
             english: false,
             ours: false,
@@ -583,10 +624,14 @@ pub fn main() {
     with(|app| {
         app.add_icon();
         app.watch_icon();
+        app.merge_styles_later();
         app.watch_lock();
         app.follow_hotkey();
         app.enter_style(true);
         app.signed_in();
+        if !app.settle() {
+            unsafe { SetTimer(Some(hwnd), TIMER_START, SETTLE_START_MS, None) };
+        }
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
@@ -791,6 +836,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
                             sys::log(&format!("tray: notice for {v} shown"));
                         }
+                        Some(Balloon::Moved) => {
+                            sys::set_dword(ONE_STYLE, 1);
+                            sys::log("tray: notice of the move shown");
+                        }
                         Some(Balloon::Removed) => {
                             sys::set_dword(REMOVAL_TOLD, 1);
                             sys::log("tray: notice of the removal shown");
@@ -806,6 +855,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         Some(Balloon::Update(v)) => open_release(v),
                         // Right whatever happened since: the page looks again.
                         Some(Balloon::Removed | Balloon::Rival) => open_check(),
+                        Some(Balloon::Moved) => {
+                            run_settings(&[]);
+                        }
                         _ => {}
                     }
                 }
@@ -897,6 +949,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             app.announce(v);
                         }
                     });
+                }
+                TIMER_START => {
+                    if with(|app| app.settle()) != Some(false) {
+                        unsafe {
+                            let _ = KillTimer(Some(hwnd), TIMER_START);
+                        }
+                    }
+                }
+                TIMER_MERGE => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_MERGE);
+                    }
+                    with(|app| app.merge_styles());
                 }
                 TIMER_ICON => {
                     with(|app| app.icon_look());
@@ -1002,6 +1067,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 with(|app| {
                     app.shown = None;
                     app.icon_there = false;
+                    // The new taskbar has no button until an app tells again.
+                    app.button_there = false;
+                    app.follow_hidden();
                     app.add_icon();
                     app.follow_hidden();
                     app.watch_icon();
@@ -1070,6 +1138,94 @@ impl App {
         profiles::alone(self.home).unwrap_or(self.alone)
     }
 
+    /// Right after a sign-in nothing is in front, no app has the keyboard, and Windows draws an X where
+    /// V / E goes: the desktop takes it, as after a click on it. Started ahead of the desktop, neither
+    /// that nor telling the mode works at once. Whether nothing is left to try.
+    fn settle(&mut self) -> bool {
+        self.settle_tries += 1;
+        let mut front = !unsafe { GetForegroundWindow() }.0.is_null();
+        if !front {
+            let desktop = unsafe { GetShellWindow() };
+            front = !desktop.0.is_null() && unsafe { SetForegroundWindow(desktop) }.as_bool();
+            if front || self.settle_tries == 1 {
+                sys::log(&format!("tray: nothing in front, the desktop takes the keyboard: {front}, try {}", self.settle_tries));
+            }
+        }
+        if self.mode_due && self.home != state::LANG_VI && !self.removed {
+            self.mode_due = mode::set_english(self.english).is_err();
+            if !self.mode_due {
+                sys::log(&format!("tray: own mode told late, English {}, try {}", self.english, self.settle_tries));
+            }
+        }
+        (front && !self.mode_due) || self.settle_tries >= SETTLE_TRIES
+    }
+
+    /// Whether the list is in the style no longer offered.
+    fn beside_windows(&self) -> bool {
+        self.home != state::LANG_VI && !self.removed && !self.is_alone()
+    }
+
+    fn merge_styles_later(&self) {
+        if sys::dword(ONE_STYLE) != Some(1) {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_MS, None) };
+        }
+    }
+
+    fn merge_styles(&mut self) {
+        // Two at once would write the whole list from different readings.
+        let busy = self.repair.as_mut().is_some_and(|r| matches!(r.try_wait(), Ok(None)));
+        // The settings window writes the list too, when the user picks a style: the next start tries.
+        let open = !self.settings.0.is_null() && unsafe { IsWindow(Some(self.settings)) }.as_bool();
+        let tries = sys::dword(ONE_STYLE_TRIES).unwrap_or(0);
+        let done = sys::dword(ONE_STYLE);
+        if done == Some(MOVED) {
+            // Moved in a session that ended before Windows showed the notice. Not moved again: a US
+            // keyboard put back since is the user's own choice.
+            if self.is_alone() { self.tell_moved() } else { sys::set_dword(ONE_STYLE, 1) }
+            return;
+        }
+        if done == Some(1) || tries >= ONE_STYLE_MOST {
+            return;
+        }
+        if busy || open {
+            // Once they are through.
+            unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_AGAIN_MS, None) };
+            return;
+        }
+        if !self.beside_windows() {
+            if done == Some(2) && self.alone {
+                sys::set_dword(ONE_STYLE, MOVED);
+                self.tell_moved();
+            } else if self.home == state::LANG_VI || profiles::alone(self.home) == Some(true) {
+                // Nothing to move: a US keyboard put beside Ngo Sen later is the user's own choice.
+                sys::set_dword(ONE_STYLE, 1);
+            }
+            return;
+        }
+        sys::set_dword(ONE_STYLE_TRIES, tries + 1);
+        self.repair = start_settings(&["--one-style"]).ok();
+        self.merging = self.repair.is_some().then(Instant::now);
+        sys::log(&format!("tray: moving to Ngo Sen alone, started {}", self.merging.is_some()));
+    }
+
+    /// ONE_STYLE stays MOVED until Windows shows the notice: quiet time may hold it back.
+    fn tell_moved(&mut self) {
+        // From an icon of its own: the tray icon goes once an app shows the button, and a notice
+        // goes with its icon.
+        self.follow_hidden();
+        let hidden = std::mem::replace(&mut self.hidden, true);
+        let shown = self.notify(
+            "Ngó Sen: còn một chữ V / E cạnh đồng hồ",
+            "“Kiểu UniKey” nay là “Chỉ Ngó Sen”: bàn phím tiếng Anh của Windows đã được cất đi. Đổi lại ở Cài đặt › Gõ chữ.",
+            NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+        );
+        self.hidden = hidden;
+        if shown {
+            self.balloon = Balloon::Moved;
+        }
+        sys::log(&format!("tray: told of the move to Ngo Sen alone: {shown}"));
+    }
+
     fn watch_icon(&mut self) {
         self.icon_looks = 0;
         unsafe { SetTimer(Some(self.hwnd), TIMER_ICON, state::ICON_LOOK_MS, None) };
@@ -1115,7 +1271,7 @@ impl App {
 
     /// Follows TrayIcon as soon as it is saved, and the place the input method's button has.
     fn follow_hidden(&mut self) {
-        let button_only = wingosen_typing::button_only(self.alone, self.removed, sys::input_indicator());
+        let button_only = wingosen_typing::button_only(self.alone, self.button_there, self.removed, sys::input_indicator());
         let hidden = button_only || icon_hidden(self.home);
         if (hidden, button_only) == (self.hidden, self.button_only) {
             return;
@@ -1286,6 +1442,7 @@ impl App {
             sys::set_dword(ENGLISH, self.english as u32);
         }
         let told = mode::set_english(self.english);
+        self.mode_due = told.is_err();
         // At sign-in `signed_in` does it, once the desktop is up.
         let signing_in = starting && std::env::args().nth(1).as_deref() == Some(SIGN_IN);
         let done = (!signing_in).then(|| self.keyboard_ours());
@@ -1439,6 +1596,10 @@ impl App {
         let known = report.map(|r| r.on);
         let seen = state::shows_on(report, hkl, !self.removed, self.home);
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(tid, report, hkl) };
+        if !self.button_there && self.button_told && self.ours && report.is_some_and(|r| r.on) {
+            self.button_there = true;
+            self.follow_hidden();
+        }
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         if self.on && !on {
@@ -1642,6 +1803,7 @@ impl App {
         }
         let was_on = self.threads.latest(tid, pid).map_or_else(|| self.ours || !sys::one_keyboard_for_all(), |r| r.on);
         self.threads.set(tid, pid, on);
+        self.button_told |= on;
         // When it was sent: starting the settings window can hold this program
         // up for longer than an app takes to go back.
         let now = sent_at();
@@ -1906,6 +2068,11 @@ impl App {
             Some(alone) => self.alone = alone,
             // Asked again soon: nothing else may change the list for a long time.
             None => self.watch_icon(),
+        }
+        // Left as it was beside another layout: a later move is the user's own.
+        if self.alone && sys::dword(ONE_STYLE) == Some(2) && self.merging.take().is_some_and(|at| at.elapsed() < MERGE_TOLD) {
+            sys::set_dword(ONE_STYLE, MOVED);
+            self.tell_moved();
         }
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));

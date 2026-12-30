@@ -56,9 +56,11 @@ pub fn mode_button_blank(windows_10: bool, english: bool, placed: bool, shown: b
 
 /// Whether that button is the one V / E, with no icon of the background program.
 /// `alone`: Ngó Sen is the only keyboard of an English language, so it is on
-/// wherever that language is; `indicator`: the taskbar has the place for it.
-pub fn button_only(alone: bool, removed: bool, indicator: bool) -> bool {
-    alone && !removed && indicator
+/// wherever that language is; `there`: an app in front has had the button since the taskbar started
+/// (right after a sign-in none has, and Windows draws an X in the place); `indicator`: the taskbar has
+/// the place for it.
+pub fn button_only(alone: bool, there: bool, removed: bool, indicator: bool) -> bool {
+    alone && there && !removed && indicator
 }
 
 /// A version in the 32 bits a window property carries between 64-bit and 32-bit

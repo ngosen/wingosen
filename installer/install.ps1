@@ -82,6 +82,7 @@ function Install-MachinePart {
     Remove-OldFiles
     [void](Remove-OldInstall)
     Install-UninstallEntry $PSScriptRoot $dll
+    Register-SignInTask
     Set-MachinePartDone $dll
     Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
     Write-Host "$AppName installed for this computer: $dll"

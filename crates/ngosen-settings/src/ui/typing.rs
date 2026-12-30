@@ -293,7 +293,7 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
     let own = id == SWITCH_KEY && has_own;
     let was = key;
     let (to, key) = if id == SWITCH_STYLE {
-        let to = Style::ALL.get(row).copied().filter(|s| *s != now);
+        let to = Style::offered(Some(now)).get(row).copied().filter(|s| *s != now);
         (to, to.map_or(key, |to| crate::switching::key_after(now, to, key, has_own)))
     } else {
         (None, Key::ALL.get(row).copied().unwrap_or(key))

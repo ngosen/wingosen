@@ -69,6 +69,14 @@ impl Feed {
         String::from_utf16_lossy(&self.text[..self.caret])
     }
 
+    /// The same text with `before` in front of the caret.
+    pub fn with_before(mut self, before: &str) -> Self {
+        let caret = before.encode_utf16().count();
+        self.text.splice(..self.caret, before.encode_utf16());
+        self.caret = caret;
+        self
+    }
+
     pub fn is_edit_control(&self) -> bool {
         self.edit_control
     }
