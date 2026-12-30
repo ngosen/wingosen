@@ -289,13 +289,12 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
         return refresh(hwnd);
     };
     // One of Windows' keys takes the place of the user's own.
-    let own = id == SWITCH_KEY && with(|a| a.state.own_key.is_some()) == Some(true);
+    let has_own = with(|a| a.state.own_key.is_some()) == Some(true);
+    let own = id == SWITCH_KEY && has_own;
     let was = key;
     let (to, key) = if id == SWITCH_STYLE {
         let to = Style::ALL.get(row).copied().filter(|s| *s != now);
-        // Win+Space alone would leave no key: there is no other keyboard to go to.
-        let none = to == Some(Style::Alone) && key == Key::None && with(|a| a.state.own_key.is_none()) == Some(true);
-        (to, if none { Key::CtrlShift } else { key })
+        (to, to.map_or(key, |to| crate::switching::key_after(now, to, key, has_own)))
     } else {
         (None, Key::ALL.get(row).copied().unwrap_or(key))
     };
@@ -313,11 +312,12 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
         move |hwnd, done| {
             with(|a| a.state.fixing = false);
             read_switching();
+            let switches = if has_own { String::new() } else { format!(" Phím chuyển Anh/Việt là {}.", key.name()) };
             let said = match (done, to) {
                 (false, _) => "Không đổi được. Thử lại, hoặc chạy lại bộ cài Ngó Sen.".to_string(),
-                (true, Some(Style::English)) => "Đã đổi sang Kiểu UniKey. App đang mở cần mở lại.".to_string(),
+                (true, Some(Style::English)) => format!("Đã đổi sang Kiểu UniKey.{switches} App đang mở cần mở lại."),
                 (true, Some(Style::Windows)) => "Đã đổi về Theo Windows. App đang mở cần mở lại.".to_string(),
-                (true, Some(Style::Alone)) => "Chỉ còn Ngó Sen gõ tiếng Anh và tiếng Việt. App đang mở cần mở lại.".to_string(),
+                (true, Some(Style::Alone)) => format!("Đã đổi sang Chỉ Ngó Sen.{switches} App đang mở cần mở lại."),
                 (true, None) if key == Key::None && now == Style::Alone => {
                     "Đã bỏ phím đổi. Bấm biểu tượng V / E để đổi.".to_string()
                 }

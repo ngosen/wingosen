@@ -33,7 +33,7 @@ pub fn tray_letters(value: Option<&str>) -> bool {
 
 /// TrayIcon=hidden shows no icon beside the clock. Not with the keyboard
 /// listed under English (`english`): Windows shows ENG for both there, and
-/// only the icon tells.
+/// only Ngó Sen's own V / E tells.
 pub fn tray_hidden(value: Option<&str>, english: bool) -> bool {
     !english && value.is_some_and(|v| v.eq_ignore_ascii_case("hidden"))
 }
@@ -42,16 +42,34 @@ pub fn tray_hidden(value: Option<&str>, english: bool) -> bool {
 /// shows one V and not two. `placed`: the background program once put its icon
 /// on the Windows 11 taskbar; `shown`: it runs and Windows has the icon, on the
 /// taskbar or behind the arrow; `english`: the keyboard is listed under English,
-/// where Windows 10 fills an empty place itself. Never with an icon the user hid.
+/// where Windows keeps the last picture in a place left empty: a V that never
+/// turns to E. Never with an icon the user hid.
 pub fn mode_button_wanted(windows_10: bool, english: bool, hidden: bool, placed: bool, shown: bool) -> bool {
-    let one_elsewhere = if windows_10 { !english } else { placed };
-    !hidden && !(shown && one_elsewhere)
+    !hidden && (english || !(shown && (windows_10 || placed)))
 }
 
-/// Whether that button is drawn empty: it only keeps Windows 10's own V out,
-/// and the icon (`shown`) already tells V from E.
-pub fn mode_button_blank(windows_10: bool, english: bool, shown: bool) -> bool {
-    windows_10 && english && shown
+/// Whether that button is drawn empty: it only keeps the last picture out, and
+/// the icon already tells V from E.
+pub fn mode_button_blank(windows_10: bool, english: bool, placed: bool, shown: bool) -> bool {
+    english && shown && (windows_10 || placed)
+}
+
+/// Whether that button is the one V / E, with no icon of the background program.
+/// `alone`: Ngó Sen is the only keyboard of an English language, so it is on
+/// wherever that language is; `indicator`: the taskbar has the place for it.
+pub fn button_only(alone: bool, removed: bool, indicator: bool) -> bool {
+    alone && !removed && indicator
+}
+
+/// A version in the 32 bits a window property carries between 64-bit and 32-bit
+/// programs; None when it does not fit. Never 0.
+pub fn pack_version(major: u16, minor: u16, patch: u16) -> Option<usize> {
+    let packed = (major as usize) << 24 | (minor as usize) << 16 | patch as usize;
+    (major < 0x80 && minor < 0x100 && packed != 0).then_some(packed)
+}
+
+pub fn unpack_version(packed: usize) -> String {
+    format!("{}.{}.{}", packed >> 24 & 0x7F, packed >> 16 & 0xFF, packed & 0xFFFF)
 }
 
 /// What a release completed.

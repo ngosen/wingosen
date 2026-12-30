@@ -17,7 +17,7 @@ use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-use windows::Win32::UI::Input::Ime::ImmDisableIME;
+use windows::Win32::UI::Input::Ime::{ImmDisableIME, ImmGetDefaultIMEWnd};
 use wingosen_typing::hotkey::Hotkey;
 use wingosen_typing::own_mode::{self, NO_KEY, SwitchKey};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -52,6 +52,9 @@ const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
 /// Property of that window while the icon is there. Must match wingosen-tsf's
 /// tray.rs.
 const ICON_SHOWN: PCWSTR = w!("NgoSenIconShown");
+/// Property of the window while the input method's button is the one V / E. Must match wingosen-tsf's
+/// `BUTTON_ONLY`.
+const BUTTON_ONLY: PCWSTR = w!("NgoSenButtonOnly");
 /// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
@@ -77,6 +80,13 @@ const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
 const MSG_APP_SWITCH_TAP: u32 = WM_APP + 0x107;
 /// From the DLL: the thread in wParam follows the UniKey style's mode.
 const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
+/// The input method's button was clicked, to switch V / E. Must match wingosen-tsf's `MSG_BUTTON`.
+const MSG_BUTTON: u32 = WM_APP + 0x109;
+/// An item of the button's menu that is this program's to do; wParam: 1 exit, 2 the newer version.
+/// Must match wingosen-tsf's `MSG_COMMAND`.
+const MSG_COMMAND: u32 = WM_APP + 0x10A;
+/// Property of the window: a newer version, for the button's menu. Must match wingosen-tsf's `NEWER`.
+const NEWER: PCWSTR = w!("NgoSenNewer");
 /// Set on this window while it wants `MSG_APP_SWITCH_TAP`.
 const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
 /// The switch key taken from Windows while this program runs (`own_mode::SwitchKey::saved`).
@@ -251,6 +261,10 @@ struct App {
     /// TrayIcon=hidden, and Ngo Sen listed under Vietnamese: no icon,
     /// everything else goes on.
     hidden: bool,
+    /// Ngo Sen is the only keyboard of the English language it is listed under.
+    alone: bool,
+    /// The input method's button in the input indicator is the one V / E: no icon here either.
+    button_only: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
@@ -277,6 +291,8 @@ struct App {
     english: bool,
     /// Whether the keyboard typed with is Ngo Sen, whatever the mode; `on` in the Windows style.
     ours: bool,
+    /// The field's thread when this program last switched it to Ngo Sen.
+    given_to: Option<u32>,
     /// Listens for the switch key taken from Windows, in the UniKey style.
     keys: Option<keywatch::KeyWatch>,
     /// Windows' value when it refused to let go of the key: not asked again until it changes.
@@ -434,8 +450,10 @@ pub fn main() {
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_OVERWRITTEN, MSGFLT_ALLOW, None);
-        // Not MSG_APP_SWITCH_TAP: only apps with higher rights send it.
+        // Not MSG_APP_SWITCH_TAP, which only apps with higher rights send, nor MSG_COMMAND, which
+        // would let an app container end this program.
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_FOLLOWS_MODE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_BUTTON, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
         // Told of a sign-out before the apps: as they close, windows left in
         // another keyboard come to the front and are read instead of the
@@ -454,6 +472,9 @@ pub fn main() {
     if sys::dword(LAST_LISTED).is_some_and(|l| l != 0) {
         sys::set_dword(LAST_LISTED, 0);
     }
+    let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
+    let alone = profiles::alone(home);
+    let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -461,9 +482,11 @@ pub fn main() {
             place_tries: 0,
             threads: Threads::default(),
             icons: None,
-            hidden: icon_hidden(home),
+            hidden: button_only || icon_hidden(home),
+            alone,
+            button_only,
             shown: None,
-            removed: sys::ngosen_listed() == Some(false) && overwritten.is_none(),
+            removed,
             overwritten: state::Overwritten::default(),
             lost,
             listed_under: under.flatten(),
@@ -475,6 +498,7 @@ pub fn main() {
             home,
             english: false,
             ours: false,
+            given_to: None,
             keys: None,
             refused: None,
             front_since: Instant::now(),
@@ -641,6 +665,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             // Windows frees the input there.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        MSG_BUTTON => {
+            // Also while Windows 11 has the icon behind the arrow.
+            if with(|app| app.home != state::LANG_VI).unwrap_or(false) {
+                sys::log("tray: button clicked");
+                toggle();
+            }
+            LRESULT(0)
+        }
+        MSG_COMMAND => {
+            if with(|app| app.button_only).unwrap_or(false) {
+                sys::log(&format!("tray: menu command {}", wparam.0));
+                match wparam.0 {
+                    1 => exit(),
+                    2 => {
+                        if let Some(v) = known_update() {
+                            open_release(v);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            LRESULT(0)
         }
         MSG_OVERWRITTEN => {
             with(|app| app.overwritten());
@@ -874,6 +921,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         MSG_SETTINGS => {
             with(|app| {
                 app.follow_hidden();
+                app.tell_newer();
                 app.show(true);
                 app.follow_hotkey();
                 app.follow_switch_key();
@@ -906,8 +954,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
-            // A lighter taskbar, another scale, or TrayIcon changed.
-            with(|app| app.show(true));
+            // A lighter taskbar, another scale, or TrayIcon changed; the input indicator, too.
+            with(|app| {
+                app.follow_hidden();
+                app.show(true);
+            });
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CLOSE => {
@@ -922,7 +973,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.leave_style(true);
                 app.end_notice();
                 app.remove_icon();
-                let _ = unsafe { RemovePropW(hwnd, ICON_SHOWN) };
+                unsafe {
+                    let _ = RemovePropW(hwnd, ICON_SHOWN);
+                    let _ = RemovePropW(hwnd, BUTTON_ONLY);
+                    let _ = RemovePropW(hwnd, NEWER);
+                }
                 app.tell_icon("gone");
             });
             unsafe { PostQuitMessage(0) };
@@ -935,6 +990,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 with(|app| {
                     app.shown = None;
                     app.add_icon();
+                    app.follow_hidden();
                 });
                 return LRESULT(0);
             }
@@ -955,6 +1011,17 @@ impl App {
 
     /// The icon, or none when the user hides it.
     fn add_icon(&mut self) {
+        if self.button_only {
+            unsafe {
+                let _ = RemovePropW(self.hwnd, ICON_SHOWN);
+                let _ = SetPropW(self.hwnd, BUTTON_ONLY, Some(HANDLE(1 as *mut _)));
+            }
+            self.tell_newer();
+            self.tell_icon("left to the button");
+            self.show(true);
+            return;
+        }
+        let _ = unsafe { RemovePropW(self.hwnd, BUTTON_ONLY) };
         if self.hidden {
             // DLLs loaded before an upgrade show their own button while this
             // is not set.
@@ -982,6 +1049,18 @@ impl App {
         }
     }
 
+    /// The newer version, for the button's menu.
+    fn tell_newer(&self) {
+        match known_update().and_then(|v| wingosen_typing::pack_version(v.0, v.1, v.2)) {
+            Some(v) => {
+                let _ = unsafe { SetPropW(self.hwnd, NEWER, Some(HANDLE(v as *mut _))) };
+            }
+            None => {
+                let _ = unsafe { RemovePropW(self.hwnd, NEWER) };
+            }
+        }
+    }
+
     fn remove_icon(&mut self) {
         let data = self.data();
         unsafe {
@@ -991,13 +1070,14 @@ impl App {
         self.shown = None;
     }
 
-    /// Follows TrayIcon as soon as it is saved.
+    /// Follows TrayIcon as soon as it is saved, and the place the input method's button has.
     fn follow_hidden(&mut self) {
-        let hidden = icon_hidden(self.home);
-        if hidden == self.hidden {
+        let button_only = wingosen_typing::button_only(self.alone, self.removed, sys::input_indicator());
+        let hidden = button_only || icon_hidden(self.home);
+        if (hidden, button_only) == (self.hidden, self.button_only) {
             return;
         }
-        self.hidden = hidden;
+        (self.hidden, self.button_only) = (hidden, button_only);
         if hidden {
             self.remove_icon();
         } else {
@@ -1071,11 +1151,11 @@ impl App {
             front
         };
         let mut pid = 0u32;
-        let fg_tid = unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+        let fg_tid = input_thread(fg, &mut pid);
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         let mut tid = fg_tid;
         if unsafe { GetGUIThreadInfo(fg_tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+            tid = input_thread(info.hwndFocus, &mut pid);
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
         (tid, pid, hkl, fg)
@@ -1111,15 +1191,18 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
-        !self.english_in(tid, pid) && self.on_ours(report, hkl)
+        !self.english_in(tid, pid) && self.on_ours(tid, report, hkl)
     }
 
     /// Whether a field with this report and layout is on Ngo Sen, whatever the mode. Under English
     /// the layout does not tell: an app that has not reported yet is on the session's keyboard, unless
-    /// Windows keeps one for each window.
-    fn on_ours(&self, report: Option<state::Report>, hkl: u32) -> bool {
+    /// Windows keeps one for each window: then only a field given Ngo Sen by this program is.
+    fn on_ours(&self, tid: u32, report: Option<state::Report>, hkl: u32) -> bool {
         if self.home != state::LANG_VI && report.is_none() {
-            return !self.removed && (hkl & 0xFFFF) as u16 == self.home && self.ours && sys::one_keyboard_for_all();
+            // One keyboard for all windows: a field's own past says nothing.
+            let one = sys::one_keyboard_for_all();
+            let given = !one && self.given_to == Some(tid);
+            return !self.removed && state::unreported_on(hkl, self.home, given, one && self.ours);
         }
         types_ngosen(report, hkl, !self.removed, self.home)
     }
@@ -1132,7 +1215,7 @@ impl App {
 
     /// As `typing_on_in`, whatever the mode.
     fn ours_in(&self, window: HWND) -> bool {
-        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| self.on_ours(self.threads.latest(tid, pid), hkl))
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| self.on_ours(tid, self.threads.latest(tid, pid), hkl))
     }
 
     /// Switches the session to Ngo Sen.
@@ -1269,13 +1352,13 @@ impl App {
     /// The thread, process and layout of a window's field.
     fn keyboard_in(&self, window: HWND) -> Option<(u32, u32, u32)> {
         let mut pid = 0u32;
-        let mut tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        let mut tid = input_thread(window, &mut pid);
         if tid == 0 {
             return None;
         }
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+            tid = input_thread(info.hwndFocus, &mut pid);
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
         Some((tid, pid, hkl))
@@ -1310,7 +1393,7 @@ impl App {
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
         let seen = state::shows_on(report, hkl, !self.removed, self.home);
-        self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
+        self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(tid, report, hkl) };
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         if self.on && !on {
@@ -1441,10 +1524,10 @@ impl App {
         }
     }
 
-    /// On Windows 10 the input method's own V / E is empty while the icon is there: the app in
-    /// front would otherwise only see to it at its next focus change.
+    /// The input method's own V / E is empty while the icon is there: the app in front would
+    /// otherwise only see to it at its next focus change.
     fn tell_icon(&self, what: &str) {
-        if self.win10 {
+        if self.win10 || self.home != state::LANG_VI {
             let told = mode::look_again();
             sys::log(&format!("tray: icon {what}, told {told:?}"));
         }
@@ -1492,6 +1575,8 @@ impl App {
         if self.threads.len() > state::PRUNE_AT {
             self.threads.retain(thread_alive);
         }
+        // The input indicator can be turned off and on in Windows' settings.
+        self.follow_hidden();
         self.show(false);
         self.check_update_soon();
         let since = self.last_scan.elapsed();
@@ -1772,6 +1857,7 @@ impl App {
         }
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
+        self.alone = profiles::alone(self.home);
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
@@ -1781,6 +1867,7 @@ impl App {
             self.enter_style(false);
             self.show(true);
         }
+        self.follow_hidden();
         if self.lost.is_none() && self.on_before_loss.take() == Some(true) && returned {
             self.owe_ngosen();
         }
@@ -1906,6 +1993,7 @@ impl App {
         let Some(latest) = found else { return };
         sys::set_dword(UPDATE_LAST_CHECK, sys::unix_now());
         sys::set_string(UPDATE_LATEST, &latest.to_string());
+        self.tell_newer();
         let announced = sys::string(UPDATE_ANNOUNCED).as_deref().and_then(Version::parse);
         if update_check_on() && update::announce(running(), latest, announced) {
             self.announce(latest);
@@ -2011,14 +2099,35 @@ fn shell_window(hwnd: HWND) -> bool {
     skip
 }
 
+/// The thread and process that take a window's keys. A console window counts as the program's that
+/// runs in it, while its host takes the keys and has the keyboard: the input method's window there is
+/// the host's own.
+fn input_thread(hwnd: HWND, pid: &mut u32) -> u32 {
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(pid)) };
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    if String::from_utf16_lossy(&buf[..n]) != "ConsoleWindowClass" {
+        return tid;
+    }
+    let ime = unsafe { ImmGetDefaultIMEWnd(hwnd) };
+    let mut host = 0u32;
+    match unsafe { GetWindowThreadProcessId(ime, Some(&mut host)) } {
+        0 => tid,
+        thread => {
+            *pid = host;
+            thread
+        }
+    }
+}
+
 /// The process typed in through `hwnd`: the one holding the focus in its
 /// thread, which for a Store app is the app, not its frame host.
 fn typing_process(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
-    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let tid = input_thread(hwnd, &mut pid);
     let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     if tid != 0 && unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-        unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+        input_thread(info.hwndFocus, &mut pid);
     }
     pid
 }
@@ -2117,7 +2226,8 @@ fn toggle() {
         let waiting = app.back.take().and_then(|(before, _)| before);
         app.clicks.switched(waiting.unwrap_or(now));
         // The icon still shows what that one is about to undo.
-        (app.last_app, waiting.map_or(app.shown.is_some_and(|(v, _)| v), |b| b.on))
+        let shows = if app.button_only { on } else { app.shown.is_some_and(|(v, _)| v) };
+        (app.last_app, waiting.map_or(shows, |b| b.on))
     }) else {
         return;
     };
@@ -2287,6 +2397,7 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
         if vietnamese {
             app.asked_at = unsafe { GetTickCount64() };
             app.given = Some((Instant::now(), None));
+            app.given_to = Some(app.field().0);
         }
         app.tried = true;
         app.on = vietnamese;
@@ -2361,6 +2472,9 @@ fn switch_keyboard(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.tried = true;
             app.on = !on;
             app.ours = !on;
+            if on {
+                app.given_to = None;
+            }
             app.set_icon(!on);
             app.tell_settings(0);
         });

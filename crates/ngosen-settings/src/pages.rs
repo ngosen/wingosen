@@ -522,7 +522,7 @@ fn typing(s: &State) -> Vec<Block> {
             "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
         }
         Some(Style::Alone) => {
-            "Như Kiểu UniKey, và bỏ bàn phím tiếng Anh của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì bàn phím đó trở lại."
+            "Như Kiểu UniKey, và bỏ bàn phím Anh, Việt của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì chúng trở lại."
         }
         Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
     };
@@ -1210,7 +1210,7 @@ mod tests {
             ("Chỉ bấm biểu tượng V / E", "Chỉ Ngó Sen")
         );
         assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
-        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím tiếng Anh"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím Anh, Việt"));
         s.style = Some(Style::English);
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.
