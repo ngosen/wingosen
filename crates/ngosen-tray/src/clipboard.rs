@@ -13,7 +13,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_core::w;
-use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_settings};
+use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_settings, detect_charset};
 
 const CF_TEXT: u32 = 1;
 const CF_UNICODETEXT: u32 = 13;
@@ -38,10 +38,10 @@ fn settings() -> ConvertSettings {
     )
 }
 
-/// The menu's item, which names the charsets as they are chosen on another page.
+/// The menu's item, which names the target as it is chosen on another page. The source is told
+/// afterwards, as the text may be in another than the chosen one.
 pub fn label() -> String {
-    let s = settings();
-    format!("Chuyển mã clipboard: {} → {}", s.from, s.to)
+    format!("Chuyển mã clipboard sang {}", settings().to)
 }
 
 /// Closes the clipboard on every way out.
@@ -115,21 +115,32 @@ fn bytes_first(_open: &Open) -> bool {
     }
 }
 
-/// `None` when it is too long. Whoever put it there may have left out the closing zero.
-fn read(open: &Open, from: &str) -> Option<String> {
+/// The text, and whether apps are given another one for it. `None` when it is too long. Whoever put it
+/// there may have left out the closing zero.
+fn read(open: &Open, from: &str) -> Option<(String, bool)> {
     let all = bytes(open, CF_UNICODETEXT, MAX_UNITS * 2)?;
     let units: Vec<u16> =
         all.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect();
     let text = String::from_utf16_lossy(&units);
-    if from.starts_with("Unicode") || !bytes_first(open) {
-        return Some(text);
+    if !bytes_first(open) {
+        return Some((text, false));
     }
     // An old app gives bytes only, and Windows makes Unicode of them by the clipboard's language: under
     // Vietnamese some TCVN3 codes become other letters. The converter takes them as Western European
     // text. An app that gave both may have put more in the Unicode text, which then differs.
-    let old = bytes(open, CF_TEXT, MAX_UNITS)?;
+    let Some(old) = bytes(open, CF_TEXT, MAX_UNITS) else { return Some((text, false)) };
     let made = codepage(open).is_some_and(|page| text_of(&old, page) == text);
-    Some(if made { text_of(&old, 1252) } else { text })
+    if !made {
+        return Some((text, false));
+    }
+    let western = text_of(&old, 1252);
+    // Chosen as Unicode, it is so unless its bytes surely are in an old charset.
+    let old_charset = || detect_charset(&western, from).is_some_and(|c| !c.starts_with("Unicode"));
+    if from.starts_with("Unicode") && !old_charset() {
+        return Some((text, false));
+    }
+    let garbled = western != text;
+    Some((western, garbled))
 }
 
 /// What the copying app asked of clipboard history, the cloud clipboard and clipboard managers, to be asked again for the
@@ -224,19 +235,24 @@ fn convert(owner: HWND) -> Said {
         sys::log("tray: clipboard not converted, another program holds it");
         return ("Chưa chuyển mã được", "App khác đang giữ clipboard. Chọn lại sau giây lát.".into());
     };
-    let Some(text) = read(&open, &s.from) else {
+    let Some((text, garbled)) = read(&open, &s.from) else {
         sys::log("tray: clipboard not converted, too long");
         return ("Chưa chuyển mã được", "Đoạn chữ trong clipboard quá dài. Chép từng phần rồi chọn lại.".into());
     };
     let ours = unsafe { GetClipboardOwner() }.is_ok_and(|w| w == owner);
     let mut last = LAST.lock().unwrap();
-    let copied = convert_copied(&text, ours, &s, last.as_ref());
+    let copied = match convert_copied(&text, ours, &s, last.as_ref()) {
+        // Right as it was copied, but not as apps are given it.
+        Copied::InTarget if garbled => Copied::Converted { text, from: s.to.clone() },
+        copied => copied,
+    };
+    let read_in = if let Copied::Converted { from, .. } = &copied { from.clone() } else { s.from.clone() };
     let (said, title, more) = match copied {
-        Copied::Converted(new) => {
+        Copied::Converted { text: new, from } => {
             let done = write(&open, &new, &s.to);
             *last = done.then(|| Written::new(&new, &s));
             if done {
-                ("converted", "Đã chuyển mã clipboard", format!("{} → {}. Giờ chỉ cần dán; đậm, nghiêng và font không giữ lại.", s.from, s.to))
+                ("converted", "Đã chuyển mã clipboard", format!("{} → {}. Giờ chỉ cần dán; đậm, nghiêng và font không giữ lại.", from, s.to))
             } else {
                 ("not written", "Chưa chuyển mã được", "Windows không cho ghi vào clipboard. Chép lại rồi thử lần nữa.".into())
             }
@@ -252,6 +268,11 @@ fn convert(owner: HWND) -> Said {
             "Chưa chuyển mã",
             format!("Đoạn này có chữ không thuộc {}. Chọn lại bảng mã gốc ở Cài đặt, trang Chuyển mã.", s.from),
         ),
+        Copied::InTarget => (
+            "in the target charset",
+            "Không cần chuyển mã",
+            format!("Đoạn này đã là {} rồi: chỉ cần dán.", s.to),
+        ),
         Copied::AlreadyConverted => (
             "already converted",
             "Đoạn này vừa chuyển mã xong",
@@ -259,6 +280,6 @@ fn convert(owner: HWND) -> Said {
         ),
     };
     // Never the text itself.
-    sys::log(&format!("tray: clipboard {} -> {}: {said}", s.from, s.to));
+    sys::log(&format!("tray: clipboard {read_in} -> {}: {said}", s.to));
     (title, more)
 }
