@@ -4185,7 +4185,8 @@ impl TextService_Impl {
             return Some(feed);
         }
         let seen = feed.before();
-        let text = self.inner.borrow_mut().late.read(hwnd.0 as usize, now_ms(), seen.clone());
+        let place = clickwatch::start().then(|| (hwnd.0 as usize, clickwatch::presses()));
+        let text = self.inner.borrow_mut().late.read(place, now_ms(), seen.clone());
         if text == seen {
             return Some(feed);
         }
@@ -4200,6 +4201,8 @@ impl TextService_Impl {
             return;
         }
         let typed = letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()).filter(|_| !modifier_down());
+        // Shift+Space may be an editor command.
+        let typed = typed.filter(|c| *c != ' ' || !key_down(VK_SHIFT.0));
         let mut inner = self.inner.borrow_mut();
         match typed {
             Some(c) if passed => inner.late.wrote(now_ms(), 0, c.encode_utf8(&mut [0; 4])),
@@ -6652,6 +6655,7 @@ impl TextService_Impl {
             inner.slash.moved();
             inner.queued = None;
             inner.terminal.focus();
+            inner.late.forget();
             // A word kept for its window is checked at the next key instead.
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
@@ -7674,6 +7678,7 @@ fn word_drops(vk: usize) -> bool {
 /// What new typing settings make stale: words and keys kept for the
 /// caret's place, which were typed for the old settings.
 fn forget_kept_words(inner: &mut Inner) {
+    inner.late.forget();
     inner.word.moved();
     // A tone taken back with the old settings' keys.
     inner.retoned = None;

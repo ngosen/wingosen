@@ -13,7 +13,8 @@ const MAX_BYTES: usize = 16 * 1024;
 
 #[derive(Default, Debug)]
 pub struct LateText {
-    window: usize,
+    /// The window, and the clicks seen there: one may move the caret.
+    place: Option<(usize, u32)>,
     /// What the field held after each key, oldest first, from the last text
     /// the window is known to have shown.
     states: Vec<String>,
@@ -22,9 +23,12 @@ pub struct LateText {
 }
 
 impl LateText {
-    /// The text before the caret, given what `window` answers now.
-    pub fn read(&mut self, window: usize, now: u64, seen: String) -> String {
-        if window == self.window
+    /// The text before the caret, given what the window answers now.
+    /// `place` is the window and the count of clicks, None when clicks cannot
+    /// be seen.
+    pub fn read(&mut self, place: Option<(usize, u32)>, now: u64, seen: String) -> String {
+        if place.is_some()
+            && place == self.place
             && let Some(shown) = self.states.iter().rposition(|s| *s == seen)
             && (shown + 1 == self.states.len() || now.saturating_sub(self.at) <= LATE_MS)
         {
@@ -32,7 +36,7 @@ impl LateText {
             self.states.drain(..shown);
             return self.states[self.states.len() - 1].clone();
         }
-        self.window = window;
+        self.place = place;
         self.states.clear();
         if seen.len() <= MAX_BYTES {
             self.states.push(seen.clone());
@@ -45,6 +49,10 @@ impl LateText {
     pub fn wrote(&mut self, now: u64, delete: usize, insert: &str) {
         let Some(last) = self.states.last() else { return };
         let kept = last.char_indices().rev().nth(delete.wrapping_sub(1)).map_or(if delete == 0 { last.len() } else { 0 }, |(i, _)| i);
+        if kept + insert.len() > MAX_BYTES {
+            self.forget();
+            return;
+        }
         let next = format!("{}{insert}", &last[..kept]);
         self.states.push(next);
         self.at = now;
@@ -64,7 +72,7 @@ mod tests {
     use super::*;
 
     fn read(t: &mut LateText, now: u64, seen: &str) -> String {
-        t.read(1, now, seen.into())
+        t.read(Some((1, 0)), now, seen.into())
     }
 
     #[test]
@@ -99,10 +107,23 @@ mod tests {
         // The app closed the bracket or completed a word itself.
         assert_eq!(read(&mut t, 10, "a()"), "a()");
         t.wrote(10, 0, "b");
-        assert_eq!(t.read(2, 20, "a()".into()), "a()");
+        assert_eq!(t.read(Some((2, 0)), 20, "a()".into()), "a()");
         t.wrote(20, 0, "c");
         t.forget();
-        assert_eq!(t.read(2, 30, "a()".into()), "a()");
+        assert_eq!(t.read(Some((2, 0)), 30, "a()".into()), "a()");
+    }
+
+    #[test]
+    fn a_click_may_have_moved_the_caret_back() {
+        let mut t = LateText::default();
+        assert_eq!(t.read(Some((1, 0)), 0, "t".into()), "t");
+        t.wrote(0, 0, "e");
+        assert_eq!(t.read(Some((1, 1)), 20, "t".into()), "t");
+        t.wrote(20, 0, "a");
+        // Clicks no longer seen.
+        assert_eq!(t.read(None, 30, "t".into()), "t");
+        t.wrote(30, 0, "b");
+        assert_eq!(t.read(None, 40, "t".into()), "t");
     }
 
     #[test]
@@ -123,5 +144,10 @@ mod tests {
         assert_eq!(read(&mut t, 0, &long), long);
         t.wrote(0, 0, "b");
         assert_eq!(read(&mut t, 1, &long), long);
+        // Nor one that grows too long.
+        let near = "a".repeat(MAX_BYTES);
+        read(&mut t, 2, &near);
+        t.wrote(2, 0, "b");
+        assert_eq!(read(&mut t, 3, &near), near);
     }
 }
