@@ -397,7 +397,9 @@ const REMOVED_VIETNAMESE: i32 = 4;
 /// the first of the user's languages the input method is registered under, or English (United States)
 /// added last, which the uninstaller takes away again. Back under Vietnamese is as ADD above. The list
 /// is read back: Windows 11 can drop an entry written with other changes. Alone, the plain
-/// keyboards of that English go off too and are saved for the way back and the uninstaller. Another
+/// keyboards of that English go off too and are saved for the way back and the uninstaller, and so does
+/// Vietnamese: left without a keyboard it gets Windows' own Telex, which the switch key would not
+/// reach Ngo Sen from. It stays where Windows itself is in Vietnamese. Another
 /// English keeps its own: Windows puts one back into a language left with none. No double quotes.
 const SWITCH: &str = r"
 $ErrorActionPreference = 'Stop'
@@ -413,6 +415,7 @@ try {
     $want = @()
     $off = @()
     $restored = $false
+    $marked = $false
     $code = 0
     if ($to -ne 'keep') {
         $was = Get-WinUserLanguageList
@@ -428,6 +431,38 @@ try {
             # Where it was: the first one is the language's own.
             if ($lang.InputMethodTips -inotcontains $t) { $lang.InputMethodTips.Insert([Math]::Min([int]$at, $lang.InputMethodTips.Count), $t) }
             $want += $t
+        }
+        # The Vietnamese keyboards the installer took off, or a move to Ngo Sen alone.
+        $saved = @((Get-ItemProperty $saveKey -ErrorAction SilentlyContinue).Removed | Where-Object { $_ })
+        $back = @($saved | Where-Object {
+            if ($_ -match '^[0-9A-Fa-f]{4}:([0-9A-Fa-f]{8})$') {
+                Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $Matches[1])
+            } elseif ($_ -match '^([0-9A-Fa-f]{4}):(\{[0-9A-Fa-f-]{36}\})(\{[0-9A-Fa-f-]{36}\})$') {
+                Test-Path ('HKLM:\SOFTWARE\Microsoft\CTF\TIP\' + $Matches[2] + '\LanguageProfile\0x0000' + $Matches[1] + '\' + $Matches[3])
+            } else { $false }
+        })
+        # Where Vietnamese was in the list before Ngo Sen was alone.
+        $place = (Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedVietnamese
+        $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+        if ($to -eq 'alone' -and $vi -and (Get-UICulture).Name -notmatch '^vi(-|$)') {
+            $theirs = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' -and $_ -inotlike ('*' + $suffix) })
+            $all = $saved + @($theirs | Where-Object { $saved -inotcontains $_ })
+            foreach ($o in @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' })) { [void]$vi.InputMethodTips.Remove($o) }
+            if ($all.Count -gt 0) {
+                if (-not (Test-Path $saveKey)) { New-Item $saveKey -Force | Out-Null }
+                Set-ItemProperty $saveKey 'Removed' ([string[]]$all) -Type MultiString
+            }
+            if ($vi.InputMethodTips.Count -eq 0) {
+                Set-ItemProperty $settings 'RemovedVietnamese' ([Array]::IndexOf(@($list | ForEach-Object { $_.LanguageTag }), 'vi')) -Type DWord
+                $marked = $true
+                [void]$list.Remove($vi)
+            }
+        } elseif ($to -eq 'en' -and -not $vi -and $null -ne $place -and $back.Count -gt 0) {
+            $vi = (New-WinUserLanguageList 'vi')[0]
+            $vi.InputMethodTips.Clear()
+            foreach ($b in $back) { $vi.InputMethodTips.Add($b) }
+            $list.Insert([Math]::Min([int]$place, $list.Count), $vi)
+            $restored = $true
         }
         foreach ($lang in @($list)) {
             $ours = @($lang.InputMethodTips | Where-Object { $_ -ilike ('*' + $suffix) })
@@ -445,13 +480,6 @@ try {
             # The Vietnamese keyboards the installer took off come back, as at
             # an uninstall: without Vietnamese in the list there is nowhere to
             # put them later. With none saved, the language goes.
-            $back = @((Get-ItemProperty $saveKey -ErrorAction SilentlyContinue).Removed | Where-Object { $_ } | Where-Object {
-                if ($_ -match '^[0-9A-Fa-f]{4}:([0-9A-Fa-f]{8})$') {
-                    Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $Matches[1])
-                } elseif ($_ -match '^([0-9A-Fa-f]{4}):(\{[0-9A-Fa-f-]{36}\})(\{[0-9A-Fa-f-]{36}\})$') {
-                    Test-Path ('HKLM:\SOFTWARE\Microsoft\CTF\TIP\' + $Matches[2] + '\LanguageProfile\0x0000' + $Matches[1] + '\' + $Matches[3])
-                } else { $false }
-            })
             if ($back.Count -eq 0) { [void]$list.Remove($lang); continue }
             foreach ($b in $back) { $lang.InputMethodTips.Add($b) }
             $restored = $true
@@ -507,8 +535,8 @@ try {
                 $vi.InputMethodTips.Add($tip)
                 Set-WinUserLanguageList $list -Force
             } else {
-                $list.Add('vi')
-                $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+                $vi = (New-WinUserLanguageList 'vi')[0]
+                $list.Insert($(if ($null -ne $place) { [Math]::Min([int]$place, $list.Count) } else { $list.Count }), $vi)
                 $vi.InputMethodTips.Clear()
                 $vi.InputMethodTips.Add($tip)
                 $vi.InputMethodTips.Add('042A:0000042A')
@@ -564,6 +592,7 @@ try {
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
         $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
         if ($to -eq 'alone') {
+            if ($marked -and $default -ilike '042A:*') { $gone = $true }
             if ($default -and @($off -ilike ('*=' + $default + '=*')).Count -gt 0) {
                 Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
                 $gone = $true
@@ -601,10 +630,11 @@ try {
     if (-not (Test-Path 'HKCU:\Software\NgoSen')) { New-Item 'HKCU:\Software\NgoSen' -Force | Out-Null }
     Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchKeyChosen' 1 -Type DWord
     # Last: a failure above puts the old list back, which still needs these.
-    if ($to -ne 'keep' -and $to -ne 'alone') { Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
+    if ($to -ne 'keep' -and $to -ne 'alone') { Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault', 'RemovedVietnamese' -ErrorAction SilentlyContinue }
     exit $code
 } catch {
     try { if ($was) { Set-WinUserLanguageList $was -Force } } catch {}
+    if ($marked) { Remove-ItemProperty $settings 'RemovedVietnamese' -ErrorAction SilentlyContinue }
     # English that did not get into the list is not ours to remove later.
     if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
     if ($off.Count -gt 0) {

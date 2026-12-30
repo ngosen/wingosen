@@ -754,8 +754,15 @@ function Remove-TipFromUser {
     # Only into a Vietnamese language still in the list: one the user removed
     # since stays removed.
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
-    $restore = @()
-    if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
+    $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ })
+    # The settings window took Vietnamese off for Ngo Sen alone: back where it was.
+    $place = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedVietnamese
+    if (-not $vi -and $null -ne $place -and $restore.Count -gt 0) {
+        $vi = (New-WinUserLanguageList 'vi')[0]
+        $vi.InputMethodTips.Clear()
+        $list.Insert([Math]::Min([int]$place, $list.Count), $vi)
+    }
+    if (-not $vi) { $restore = @() }
     # The English keyboards the settings window took off for Ngo Sen alone,
     # first: a language left empty would get its default one instead.
     $english = @((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
@@ -828,6 +835,7 @@ function Remove-TipFromUser {
         }
     }
     if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+    Remove-ItemProperty $SettingsKey 'RemovedVietnamese' -ErrorAction SilentlyContinue
     if ($lost.Count -eq 0) { Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
 }
 
