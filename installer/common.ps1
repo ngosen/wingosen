@@ -558,7 +558,11 @@ function Hide-DummyLayout {
 # goes through here, with that turned off meanwhile.
 function Set-WinUserLanguageList($LanguageList, [switch]$Force) {
     $optedOut = Get-WinCultureFromLanguageListOptOut
-    if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $true }
+    if (-not $optedOut) {
+        Set-WinCultureFromLanguageListOptOut -OptOut $true
+        # Windows 11 writes the old list back a moment after this.
+        Start-Sleep -Seconds 1
+    }
     try { International\Set-WinUserLanguageList $LanguageList -Force:$Force }
     finally { if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $false } }
 }
@@ -700,9 +704,11 @@ function Add-TipToUser {
         # Keyboards saved by an earlier install went with the Vietnamese
         # language the user removed since: they are not put back.
         # The backup and this list belong to the same account, whoever runs this.
-        if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
-        $list.Add('vi')
-        $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+        # Taken off for Ngo Sen alone, it left them to put back.
+        $place = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedVietnamese
+        if ($null -eq $place -and (Test-Path $SavedInputMethodsKey)) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+        $vi = (New-WinUserLanguageList 'vi')[0]
+        $list.Insert($(if ($null -ne $place) { [Math]::Min([int]$place, $list.Count) } else { $list.Count }), $vi)
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.
         $vi.InputMethodTips.Clear()
         # Registering the 32-bit DLL makes Windows name the Vietnamese layout
@@ -737,6 +743,7 @@ function Add-TipToUser {
         Write-Host 'English (US keyboard) was added to your languages, to type English with.'
     }
     Save-LanguageList $list
+    Remove-ItemProperty $SettingsKey 'RemovedVietnamese' -ErrorAction SilentlyContinue
     Repair-HiddenLayout
     if ($signedIn) { Repair-LoadedLayout }
     # A default that is one of the removed keyboards becomes Ngo Sen, also
@@ -754,8 +761,18 @@ function Remove-TipFromUser {
     # Only into a Vietnamese language still in the list: one the user removed
     # since stays removed.
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
-    $restore = @()
-    if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
+    $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ })
+    # The settings window took Vietnamese off for Ngo Sen alone: back where it was.
+    $place = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedVietnamese
+    if (-not $vi -and $null -ne $place -and $restore.Count -gt 0) {
+        $vi = (New-WinUserLanguageList 'vi')[0]
+        $vi.InputMethodTips.Clear()
+        # With its keyboards: the English added at the install goes only beside one.
+        foreach ($r in $restore) { $vi.InputMethodTips.Add($r) }
+        $list.Insert([Math]::Min([int]$place, $list.Count), $vi)
+        $changed = $true
+    }
+    if (-not $vi) { $restore = @() }
     # The English keyboards the settings window took off for Ngo Sen alone,
     # first: a language left empty would get its default one instead.
     $english = @((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedEnglish | Where-Object { $_ })
@@ -804,7 +821,7 @@ function Remove-TipFromUser {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
     # Windows can drop a keyboard from a list written at once: checked before the record of it goes.
-    $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ })
+    $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ -or $restore -icontains $_ })
     $lost = @()
     if ($changed) {
         Save-LanguageList $list
@@ -827,8 +844,10 @@ function Remove-TipFromUser {
             Remove-ItemProperty $UserProfileKey 'InputMethodOverride' -ErrorAction SilentlyContinue
         }
     }
-    if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
-    if ($lost.Count -eq 0) { Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
+    if ($lost.Count -eq 0) {
+        if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+        Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault', 'RemovedVietnamese' -ErrorAction SilentlyContinue
+    }
 }
 
 # Deletes a file now, or at the next restart when a running app still has it loaded.
