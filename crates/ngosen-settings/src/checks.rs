@@ -658,7 +658,9 @@ try {
     exit $code
 } catch {
     try { if ($was) { Set-WinUserLanguageList $was -Force } } catch {}
-    if ($marked) { Remove-ItemProperty $settings 'RemovedVietnamese' -ErrorAction SilentlyContinue }
+    # Kept when Windows did not take the old list back: Vietnamese is still to be restored.
+    $tags = @(try { Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag } } catch {})
+    if ($marked -and $tags -icontains 'vi') { Remove-ItemProperty $settings 'RemovedVietnamese' -ErrorAction SilentlyContinue }
     # English that did not get into the list is not ours to remove later.
     if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
     if ($off.Count -gt 0) {
