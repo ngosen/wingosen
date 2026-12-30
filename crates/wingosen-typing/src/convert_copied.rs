@@ -1,6 +1,6 @@
 //! Converting the text in the clipboard: what one press of the tray menu's item does with it.
 
-use crate::convert::{ConvertSettings, convert, not_in_source};
+use crate::convert::{ConvertSettings, convert, join_shapes, not_in_source};
 use crate::detect_charset::detect_charset;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -55,23 +55,24 @@ pub fn convert_copied(text: &str, ours: bool, settings: &ConvertSettings, last: 
         return Copied::NoText;
     }
     let mut settings = settings.clone();
+    let mut in_target = false;
     if let Some(last) = last.filter(|l| ours && l.is_still(text)) {
         if last.settings == settings || last.settings.to == settings.to && !settings.changes_letters() {
             return Copied::AlreadyConverted;
         }
         settings.from = last.settings.to.clone();
-    } else if settings.from != settings.to
-        && let Some(found) = detect_charset(text, &settings.from)
-    {
+    } else if let Some(found) = detect_charset(text, &settings.from) {
         settings.from = found;
-        if settings.from == settings.to && !settings.changes_letters() {
-            return Copied::InTarget;
-        }
+        in_target = settings.from == settings.to && !settings.changes_letters();
     }
     if not_in_source(text, &settings) {
         return Copied::NotInSource;
     }
-    match convert(text, &settings) {
+    if in_target {
+        return Copied::InTarget;
+    }
+    let joined = (settings.from == "Unicode tổ hợp").then(|| join_shapes(text));
+    match convert(joined.as_deref().unwrap_or(text), &settings) {
         Some(new) if new != text => Copied::Converted { text: new, from: settings.from },
         _ => Copied::Same,
     }
@@ -155,6 +156,27 @@ mod tests {
         assert_eq!(convert_copied("SSeta", true, &s, Some(&last)), Copied::AlreadyConverted);
         let upper = ConvertSettings { case: 1, ..s };
         assert_eq!(convert_copied("SSeta", true, &upper, Some(&last)), converted("SSETA", "Unicode"));
+    }
+
+    #[test]
+    fn every_mark_apart_is_joined_in_either_order() {
+        let s = settings("TCVN3 (ABC)", "VNI Windows");
+        // "Xin chào, không lạnh, Mặt" as a Mac writes it: the dot stands before the breve.
+        let mac = "Xin cha\u{300}o, kho\u{302}ng la\u{323}nh, Ma\u{323}\u{306}t";
+        assert_eq!(convert_copied(mac, false, &s, None), converted("Xin chaøo, khoâng laïnh, Maët", "Unicode tổ hợp"));
+    }
+
+    #[test]
+    fn a_text_in_two_charsets_is_refused() {
+        let s = settings("Unicode", "TCVN3 (ABC)");
+        assert_eq!(convert_copied("Céng hoµ x· héi — Việt Nam", false, &s, None), Copied::NotInSource);
+    }
+
+    #[test]
+    fn a_change_of_case_reads_the_text_in_its_own_charset() {
+        let s = ConvertSettings { case: 1, ..settings("Unicode", "Unicode") };
+        let copied = convert_copied("Coäng hoaø xaõ hoäi", false, &s, None);
+        assert_eq!(copied, converted("CỘNG HOÀ XÃ HỘI", "VNI Windows"));
     }
 
     #[test]

@@ -96,6 +96,29 @@ pub fn convert(text: &str, settings: &ConvertSettings) -> Option<String> {
     convert_text(text, &settings.from, &settings.to, case, settings.strip_diacritics)
 }
 
+/// `text` with circumflex, breve and horn joined to their letters, before any tone: the core joins only
+/// tones, and a file name from a Mac has every mark apart, in either order.
+pub(crate) fn join_shapes(text: &str) -> String {
+    const SHAPES: [(char, &str, &str); 3] =
+        [('\u{302}', "aeoAEO", "âêôÂÊÔ"), ('\u{306}', "aA", "ăĂ"), ('\u{31B}', "ouOU", "ơưƠƯ")];
+    let mut out: Vec<char> = Vec::with_capacity(text.len());
+    // Where the letter is that the marks being read stand on.
+    let mut base = 0;
+    for c in text.chars() {
+        if let Some((_, from, to)) = SHAPES.iter().find(|(mark, ..)| *mark == c)
+            && let Some(at) = out.get(base).and_then(|b| from.chars().position(|f| f == *b))
+        {
+            out[base] = to.chars().nth(at).unwrap_or(out[base]);
+            continue;
+        }
+        if !MARKS.contains(&c) {
+            base = out.len();
+        }
+        out.push(c);
+    }
+    out.into_iter().collect()
+}
+
 /// `text` in another charset, with its letter case and diacritics kept.
 pub(crate) fn convert_plain(text: &str, from: &str, to: &str) -> Option<String> {
     convert_text(text, from, to, LetterCase::Keep, false)

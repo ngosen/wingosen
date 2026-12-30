@@ -115,27 +115,32 @@ fn bytes_first(_open: &Open) -> bool {
     }
 }
 
-/// `None` when it is too long. Whoever put it there may have left out the closing zero.
-fn read(open: &Open, from: &str) -> Option<String> {
+/// The text, and whether apps are given another one for it. `None` when it is too long. Whoever put it
+/// there may have left out the closing zero.
+fn read(open: &Open, from: &str) -> Option<(String, bool)> {
     let all = bytes(open, CF_UNICODETEXT, MAX_UNITS * 2)?;
     let units: Vec<u16> =
         all.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect();
     let text = String::from_utf16_lossy(&units);
     if !bytes_first(open) {
-        return Some(text);
+        return Some((text, false));
     }
     // An old app gives bytes only, and Windows makes Unicode of them by the clipboard's language: under
     // Vietnamese some TCVN3 codes become other letters. The converter takes them as Western European
     // text. An app that gave both may have put more in the Unicode text, which then differs.
-    let old = bytes(open, CF_TEXT, MAX_UNITS)?;
+    let Some(old) = bytes(open, CF_TEXT, MAX_UNITS) else { return Some((text, false)) };
     let made = codepage(open).is_some_and(|page| text_of(&old, page) == text);
     if !made {
-        return Some(text);
+        return Some((text, false));
     }
     let western = text_of(&old, 1252);
     // Chosen as Unicode, it is so unless its bytes surely are in an old charset.
     let old_charset = || detect_charset(&western, from).is_some_and(|c| !c.starts_with("Unicode"));
-    Some(if !from.starts_with("Unicode") || old_charset() { western } else { text })
+    if from.starts_with("Unicode") && !old_charset() {
+        return Some((text, false));
+    }
+    let garbled = western != text;
+    Some((western, garbled))
 }
 
 /// What the copying app asked of clipboard history, the cloud clipboard and clipboard managers, to be asked again for the
@@ -230,13 +235,17 @@ fn convert(owner: HWND) -> Said {
         sys::log("tray: clipboard not converted, another program holds it");
         return ("Chưa chuyển mã được", "App khác đang giữ clipboard. Chọn lại sau giây lát.".into());
     };
-    let Some(text) = read(&open, &s.from) else {
+    let Some((text, garbled)) = read(&open, &s.from) else {
         sys::log("tray: clipboard not converted, too long");
         return ("Chưa chuyển mã được", "Đoạn chữ trong clipboard quá dài. Chép từng phần rồi chọn lại.".into());
     };
     let ours = unsafe { GetClipboardOwner() }.is_ok_and(|w| w == owner);
     let mut last = LAST.lock().unwrap();
-    let copied = convert_copied(&text, ours, &s, last.as_ref());
+    let copied = match convert_copied(&text, ours, &s, last.as_ref()) {
+        // Right as it was copied, but not as apps are given it.
+        Copied::InTarget if garbled => Copied::Converted { text, from: s.to.clone() },
+        copied => copied,
+    };
     let read_in = if let Copied::Converted { from, .. } = &copied { from.clone() } else { s.from.clone() };
     let (said, title, more) = match copied {
         Copied::Converted { text: new, from } => {

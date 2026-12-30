@@ -1,6 +1,6 @@
 //! Which charset a Vietnamese text was written in: the one it reads as Vietnamese syllables in.
 
-use crate::convert::{convert_plain, never_written};
+use crate::convert::{convert_plain, join_shapes, never_written};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -19,7 +19,9 @@ pub fn detect_charset(text: &str, chosen: &str) -> Option<String> {
     }
     let mut words: HashMap<&str, usize> = HashMap::new();
     let end = text.char_indices().nth(MOST_CHARS).map_or(text.len(), |(i, _)| i);
-    for word in text[..end].split(|c: char| !in_word(c)).filter(|w| !w.is_ascii()) {
+    // One sign alone is no word, though "×" and "÷" are letters in TCVN3.
+    let telling = |w: &&str| !w.is_ascii() && w.chars().nth(1).is_some();
+    for word in text[..end].split(|c: char| !in_word(c)).filter(telling) {
         *words.entry(word).or_default() += 1;
     }
     // A word counts for its letters beyond ASCII: one alone reads well in many charsets.
@@ -62,9 +64,13 @@ fn is_mark(c: char) -> bool {
 }
 
 fn reads_well(word: &str, charset: &str) -> bool {
-    // Letters followed by marks are Unicode too.
-    let from = if charset == "Unicode" { "Unicode tổ hợp" } else { charset };
-    convert_plain(word, from, "Unicode").is_some_and(|w| is_syllable(&w.to_lowercase()))
+    let read = if charset == "Unicode" {
+        // Letters followed by marks are Unicode too.
+        convert_plain(&join_shapes(word), "Unicode tổ hợp", "Unicode")
+    } else {
+        convert_plain(word, charset, "Unicode")
+    };
+    read.is_some_and(|w| is_syllable(&w.to_lowercase()))
 }
 
 const TONED: [(&str, char); 12] = [
@@ -191,7 +197,7 @@ mod tests {
 
     #[test]
     fn is_not_sure_of_little_or_foreign_text() {
-        for text in ["", "plan A-101", "có", "chó ý", "déjà vu", "Größe", "naïve café", "25 °C ± 2", "© 2026", "så er det på på på"] {
+        for text in ["", "plan A-101", "có", "chó ý", "déjà vu", "Größe", "naïve café", "25 °C ± 2", "© 2026", "så er det på på på", "4 · 2 × 6 ÷ 3 = 16"] {
             assert_eq!(detect_charset(text, "TCVN3 (ABC)"), None, "{text}");
         }
     }
