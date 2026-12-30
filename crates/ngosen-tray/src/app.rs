@@ -148,6 +148,11 @@ const TIMER_SETTLED: usize = 12;
 const SETTLE_MS: u32 = 150;
 /// After a start, of this program or of the taskbar, `icon_watch` asks for what may not be there yet.
 const TIMER_ICON: usize = 13;
+/// Leaves V / E to the input method's button once the field in front stayed on Ngo Sen for BUTTON_MS:
+/// windows change hands in quick turns, and an icon taken away at each would flicker. Giving it back
+/// does not wait.
+const TIMER_BUTTON: usize = 14;
+const BUTTON_MS: u32 = 300;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -271,6 +276,8 @@ struct App {
     icon_looks: u32,
     /// The input method's button in the input indicator is the one V / E: no icon here either.
     button_only: bool,
+    /// `state::button_in_front`, as last seen.
+    in_front: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
@@ -480,7 +487,7 @@ pub fn main() {
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
     let alone = profiles::alone(home).unwrap_or(false);
-    let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
+    let button_only = wingosen_typing::button_only(alone, false, removed, sys::input_indicator());
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -493,6 +500,7 @@ pub fn main() {
             hidden: button_only || icon_hidden(home),
             alone,
             button_only,
+            in_front: false,
             shown: None,
             removed,
             overwritten: state::Overwritten::default(),
@@ -898,6 +906,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_BUTTON => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_BUTTON);
+                    }
+                    with(|app| app.follow_icon(true));
+                }
                 TIMER_ICON => {
                     with(|app| app.icon_look());
                 }
@@ -1115,7 +1129,18 @@ impl App {
 
     /// Follows TrayIcon as soon as it is saved, and the place the input method's button has.
     fn follow_hidden(&mut self) {
-        let button_only = wingosen_typing::button_only(self.alone, self.removed, sys::input_indicator());
+        self.follow_icon(false);
+    }
+
+    /// `waited`: BUTTON_MS went by since the button was first due.
+    fn follow_icon(&mut self, waited: bool) {
+        let mut button_only = wingosen_typing::button_only(self.alone, self.in_front, self.removed, sys::input_indicator());
+        if button_only && !self.button_only && !self.alone && !waited {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_BUTTON, BUTTON_MS, None) };
+            button_only = false;
+        } else if !button_only {
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_BUTTON) };
+        }
         let hidden = button_only || icon_hidden(self.home);
         if (hidden, button_only) == (self.hidden, self.button_only) {
             return;
@@ -1439,6 +1464,11 @@ impl App {
         let known = report.map(|r| r.on);
         let seen = state::shows_on(report, hkl, !self.removed, self.home);
         self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(tid, report, hkl) };
+        // With this program's own menu or notice in front the icon stays as it is.
+        if typing_process(unsafe { GetForegroundWindow() }) != std::process::id() {
+            self.in_front = state::button_in_front(self.home, report, self.ours);
+            self.follow_hidden();
+        }
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         if self.on && !on {

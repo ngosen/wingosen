@@ -174,10 +174,13 @@ fn the_taskbar_shows_one_v() {
     }
     assert!(!blank(false, true, false, true), "the icon is still behind the arrow");
     // The one keyboard of an English language: the button, and no icon.
-    assert!(button_only(true, false, true));
-    assert!(!button_only(false, false, true), "Windows' own keyboard has no button");
-    assert!(!button_only(true, true, true), "off the list, only the icon can tell");
-    assert!(!button_only(true, false, false), "the user turned the input indicator off");
+    assert!(button_only(true, false, false, true));
+    assert!(!button_only(false, false, false, true), "Windows' own keyboard has no button");
+    assert!(button_only(false, true, false, true), "beside Windows' keyboard, while Ngó Sen is the one in front");
+    for in_front in [false, true] {
+        assert!(!button_only(true, in_front, true, true), "off the list, only the icon can tell");
+        assert!(!button_only(true, in_front, false, false), "the user turned the input indicator off");
+    }
     // Hidden: VIE alone.
     for windows_10 in [false, true] {
         assert!(!button(windows_10, false, true, true, true));

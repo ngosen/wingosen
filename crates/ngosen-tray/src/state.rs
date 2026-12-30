@@ -536,6 +536,13 @@ impl<B> Clicks<B> {
     }
 }
 
+/// Whether the field in front is known to be on Ngó Sen, listed under English beside Windows' own
+/// keyboard: only then is the input method's button there to show V / E. Unknown counts as not, and
+/// the icon stays.
+pub fn button_in_front(home: u16, known: Option<Report>, ours: bool) -> bool {
+    home != LANG_VI && ours && known.is_some_and(|r| r.on)
+}
+
 pub const ICON_LOOK_MS: u32 = 3000;
 /// What decides on the icon is looked at anew for half a minute after a start.
 const ICON_LOOKS: u32 = 10;
@@ -1024,6 +1031,15 @@ mod tests {
         l.unlock();
         assert!(l.give_back(false, 0x0409_0409, 0x0409));
         assert!(!l.give_back(false, 0x0409_0409, 0x0409));
+    }
+
+    #[test]
+    fn the_button_takes_over_only_where_an_app_said_it_is_on_ngo_sen() {
+        let on = Some(Report { on: true, own: true });
+        assert!(button_in_front(0x0409, on, true));
+        assert!(!button_in_front(0x0409, Some(Report { on: false, own: true }), false), "on Windows' own keyboard");
+        assert!(!button_in_front(0x0409, None, true), "an app that tells nothing may have no button");
+        assert!(!button_in_front(LANG_VI, on, true), "under Vietnamese Windows shows VIE and the icon");
     }
 
     #[test]
