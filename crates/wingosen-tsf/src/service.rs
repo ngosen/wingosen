@@ -4179,9 +4179,12 @@ impl TextService_Impl {
 
     /// The window's document feed, brought up to the last key where the window
     /// draws its own field and may answer with what an earlier frame showed.
+    /// Waiting for it does not help: Opencode's text follows once it is done
+    /// with the key in hand.
     fn window_feed(&self, hwnd: HWND) -> Option<imm::Feed> {
         let feed = imm::document_feed(hwnd)?;
-        if !draws_own_field(&feed, hwnd) {
+        // Another way of writing gives the app its own answer back.
+        if !draws_own_field(&feed, hwnd) || self.inner.borrow().transitory != Transitory::MessageChars {
             return Some(feed);
         }
         let seen = feed.before();
@@ -4192,6 +4195,13 @@ impl TextService_Impl {
         }
         config::detail("feed: a frame late, text taken from the keys");
         Some(feed.with_before(&text))
+    }
+
+    /// Learns from the first edits whether the window's answers are late.
+    fn ask_if_late(&self, hwnd: HWND, feed: &imm::Feed) {
+        if draws_own_field(feed, hwnd) && self.inner.borrow().late.asks() && self.window_feed(hwnd).is_some() {
+            self.inner.borrow_mut().late.asked();
+        }
     }
 
     /// Tells `window_feed` what a key does to the text: `passed` to the app,
@@ -4592,6 +4602,7 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             if done { inner.late.wrote(now_ms(), del_chars, insert) } else { inner.late.forget() }
         }
+        self.ask_if_late(hwnd, feed);
         // Where the Space dropped keys or a letter broke a short word, the
         // Backspace right after brings them back if the text before the caret
         // still ends the same.
@@ -4742,8 +4753,19 @@ impl TextService_Impl {
         if let Some(ctx) = ctx {
             if !self.english_macros_here(ctx) {
                 self.inner.borrow_mut().symbols.forget();
-            } else if let Some(plan) = self.plan_symbol(ctx, vk) {
-                return if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { plan };
+            } else {
+                // Letters are followed from a text read before them.
+                if letter_for(vk).is_some()
+                    && self.inner.borrow().late.is_empty()
+                    && is_imm_emulated(ctx)
+                    && self.wants_window(ctx)
+                    && let Some(hwnd) = imm::focus().filter(|h| !imm::is_scintilla(*h) && !imm::is_edit_class(*h))
+                {
+                    let _ = self.window_feed(hwnd);
+                }
+                if let Some(plan) = self.plan_symbol(ctx, vk) {
+                    return if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { plan };
+                }
             }
         }
         self.english_plan(ctx, vk)

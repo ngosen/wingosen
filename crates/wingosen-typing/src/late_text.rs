@@ -1,7 +1,9 @@
 //! The text before the caret in a window that draws its own fields, some of
 //! which answer with what their last frame showed (Opencode): read too soon,
 //! the text lacks the last keys, and a rewrite counted on it would delete the
-//! wrong letters. The keys tell what it must be by then.
+//! wrong letters. The keys tell what it must be by then. A field that refused
+//! a key looks the same, so the keys are trusted only once a window was late
+//! and then showed what they made.
 
 /// A text older than the last key is the window being late for this long
 /// after that key; later it is what the field holds.
@@ -20,6 +22,12 @@ pub struct LateText {
     states: Vec<String>,
     /// When the last key went to the window.
     at: u64,
+    /// The window last answered with an earlier text.
+    behind: bool,
+    /// It then showed the keys: this app's windows are late.
+    proven: bool,
+    /// It showed an edit at once: no need to ask after the next ones.
+    prompt: bool,
 }
 
 impl LateText {
@@ -32,10 +40,13 @@ impl LateText {
             && let Some(shown) = self.states.iter().rposition(|s| *s == seen)
             && (shown + 1 == self.states.len() || now.saturating_sub(self.at) <= LATE_MS)
         {
+            self.proven |= self.behind && shown > 0;
             // A window does not go back to an earlier frame.
             self.states.drain(..shown);
-            return self.states[self.states.len() - 1].clone();
+            self.behind = self.states.len() > 1;
+            return if self.proven { self.states[self.states.len() - 1].clone() } else { seen };
         }
+        self.behind = false;
         self.place = place;
         self.states.clear();
         if seen.len() <= MAX_BYTES {
@@ -61,9 +72,26 @@ impl LateText {
         }
     }
 
+    /// Whether to ask the window right after an edit (`asked`): one that is
+    /// late does not show it yet, and is known for it at the next key.
+    pub fn asks(&self) -> bool {
+        !self.proven && !self.prompt && self.states.len() > 1
+    }
+
+    /// The window was read right after an edit.
+    pub fn asked(&mut self) {
+        self.prompt = !self.behind && !self.states.is_empty();
+    }
+
     /// A key whose effect on the text is not known.
     pub fn forget(&mut self) {
         self.states.clear();
+        self.behind = false;
+    }
+
+    /// Whether no text is known to count the next keys from.
+    pub fn is_empty(&self) -> bool {
+        self.states.is_empty()
     }
 }
 
@@ -75,9 +103,68 @@ mod tests {
         t.read(Some((1, 0)), now, seen.into())
     }
 
+    /// One whose window was late before.
+    fn proven() -> LateText {
+        LateText { proven: true, ..LateText::default() }
+    }
+
+    #[test]
+    fn a_window_is_trusted_to_be_late_once_it_caught_up() {
+        let mut t = LateText::default();
+        read(&mut t, 0, "t");
+        t.wrote(0, 0, "r");
+        assert_eq!(read(&mut t, 20, "t"), "t");
+        t.wrote(20, 0, "u");
+        assert_eq!(read(&mut t, 40, "tr"), "tru");
+        t.forget();
+        read(&mut t, 50, "a");
+        t.wrote(50, 0, "b");
+        assert_eq!(read(&mut t, 60, "a"), "ab");
+    }
+
+    #[test]
+    fn asked_after_an_edit_a_late_window_is_known_by_the_next_key() {
+        let mut t = LateText::default();
+        assert!(!t.asks());
+        read(&mut t, 0, "tie");
+        t.wrote(0, 1, "ê");
+        assert!(t.asks());
+        assert_eq!(read(&mut t, 1, "tie"), "tie");
+        t.asked();
+        assert!(t.asks());
+        assert_eq!(read(&mut t, 60, "tiê"), "tiê");
+        assert!(!t.asks());
+        t.wrote(60, 0, "n");
+        assert_eq!(read(&mut t, 80, "tiê"), "tiên");
+
+        let mut t = LateText::default();
+        read(&mut t, 0, "tie");
+        t.wrote(0, 1, "ê");
+        read(&mut t, 1, "tiê");
+        t.asked();
+        assert!(!t.asks());
+    }
+
+    #[test]
+    fn a_field_that_refuses_keys_is_taken_as_read() {
+        let mut t = LateText::default();
+        read(&mut t, 0, "x ");
+        for i in 0..5 {
+            t.wrote(i * 40, 0, "a");
+            assert_eq!(read(&mut t, i * 40 + 20, "x "), "x ");
+        }
+        // Text read at once proves nothing either.
+        t.forget();
+        read(&mut t, 300, "a");
+        t.wrote(300, 0, "b");
+        assert_eq!(read(&mut t, 310, "ab"), "ab");
+        t.wrote(310, 0, "c");
+        assert_eq!(read(&mut t, 320, "ab"), "ab");
+    }
+
     #[test]
     fn a_window_a_frame_late_is_read_as_the_keys_left_it() {
-        let mut t = LateText::default();
+        let mut t = proven();
         assert_eq!(read(&mut t, 0, "x tie"), "x tie");
         t.wrote(0, 1, "ê");
         // `1` comes before the window shows the ê.
@@ -91,7 +178,7 @@ mod tests {
 
     #[test]
     fn a_text_that_stays_is_what_the_field_holds() {
-        let mut t = LateText::default();
+        let mut t = proven();
         read(&mut t, 0, "12");
         // The field refused the letter.
         t.wrote(0, 0, "a");
@@ -101,7 +188,7 @@ mod tests {
 
     #[test]
     fn another_text_or_window_is_taken_as_read() {
-        let mut t = LateText::default();
+        let mut t = proven();
         read(&mut t, 0, "a");
         t.wrote(0, 0, "(");
         // The app closed the bracket or completed a word itself.
@@ -115,7 +202,7 @@ mod tests {
 
     #[test]
     fn a_click_may_have_moved_the_caret_back() {
-        let mut t = LateText::default();
+        let mut t = proven();
         assert_eq!(t.read(Some((1, 0)), 0, "t".into()), "t");
         t.wrote(0, 0, "e");
         assert_eq!(t.read(Some((1, 1)), 20, "t".into()), "t");
@@ -128,7 +215,7 @@ mod tests {
 
     #[test]
     fn deleting_counts_characters() {
-        let mut t = LateText::default();
+        let mut t = proven();
         read(&mut t, 0, "được");
         t.wrote(0, 4, "");
         assert_eq!(read(&mut t, 1, "được"), "");
@@ -139,7 +226,7 @@ mod tests {
 
     #[test]
     fn long_texts_are_not_followed() {
-        let mut t = LateText::default();
+        let mut t = proven();
         let long = "a".repeat(MAX_BYTES + 1);
         assert_eq!(read(&mut t, 0, &long), long);
         t.wrote(0, 0, "b");
