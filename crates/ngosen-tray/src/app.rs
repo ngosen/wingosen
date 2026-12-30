@@ -1049,13 +1049,11 @@ impl App {
         data.uCallbackMessage = MSG_ICON;
         // A busy taskbar can add it and still answer too late: then it is there to be changed.
         let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() };
-        self.icon_there = added;
         // With ICON_SHOWN below: a picture it already has is given once more.
         self.shown = None;
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
-        }
+        // Without it a click on the icon is not understood.
+        self.icon_there = added && unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) }.as_bool();
         sys::log(&format!("tray: icon added {added}"));
         // Until it has a picture (`set_icon`).
         let _ = unsafe { RemovePropW(self.hwnd, ICON_SHOWN) };
