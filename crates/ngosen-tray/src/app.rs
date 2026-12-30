@@ -151,6 +151,11 @@ const TIMER_ICON: usize = 13;
 /// Once, MERGE_MS after a start: a list left beside Windows' US keyboard, a style no longer offered,
 /// goes to Ngo Sen alone. Not at once: Windows is still bringing the desktop up.
 const TIMER_MERGE: usize = 14;
+/// Started ahead of the desktop, the first try comes too early: `settle` goes on every SETTLE_START_MS,
+/// SETTLE_TRIES times at most.
+const TIMER_START: usize = 15;
+const SETTLE_START_MS: u32 = 500;
+const SETTLE_TRIES: u32 = 60;
 const MERGE_MS: u32 = 10_000;
 const MERGE_AGAIN_MS: u32 = 60_000;
 const MERGE_TOLD: Duration = Duration::from_secs(60);
@@ -314,6 +319,9 @@ struct App {
     repair: Option<std::process::Child>,
     /// The move to Ngo Sen alone was started and the user not told yet.
     merging: Option<Instant>,
+    /// The mode the apps were not told yet: Windows was not ready to take it.
+    mode_due: bool,
+    settle_tries: u32,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -449,6 +457,11 @@ pub fn main() {
         }
         return;
     }
+    // The task that starts this program ahead of the Run entry runs for every user: not for one who
+    // switched the start at sign-in off.
+    if std::env::args().nth(1).as_deref() == Some(SIGN_IN) && !sys::starts_at_sign_in() {
+        return;
+    }
     // One copy per sign-in; the handle is kept until the program exits.
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\NgoSenTray")) };
     if mutex.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -529,6 +542,8 @@ pub fn main() {
             went_off: None,
             repair: None,
             merging: None,
+            mode_due: false,
+            settle_tries: 0,
             home,
             english: false,
             ours: false,
@@ -614,12 +629,8 @@ pub fn main() {
         app.follow_hotkey();
         app.enter_style(true);
         app.signed_in();
-        // Right after a sign-in nothing is in front, no app has the keyboard, and Windows draws an X
-        // where V / E goes: the desktop takes it, as after a click on it.
-        if unsafe { GetForegroundWindow() }.0.is_null() {
-            let desktop = unsafe { GetShellWindow() };
-            let taken = !desktop.0.is_null() && unsafe { SetForegroundWindow(desktop) }.as_bool();
-            sys::log(&format!("tray: nothing in front, the desktop takes the keyboard: {taken}"));
+        if !app.settle() {
+            unsafe { SetTimer(Some(hwnd), TIMER_START, SETTLE_START_MS, None) };
         }
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
@@ -939,6 +950,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_START => {
+                    if with(|app| app.settle()) != Some(false) {
+                        unsafe {
+                            let _ = KillTimer(Some(hwnd), TIMER_START);
+                        }
+                    }
+                }
                 TIMER_MERGE => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_MERGE);
@@ -1118,6 +1136,28 @@ impl App {
     /// Asked now; as last known when Windows does not tell.
     fn is_alone(&self) -> bool {
         profiles::alone(self.home).unwrap_or(self.alone)
+    }
+
+    /// Right after a sign-in nothing is in front, no app has the keyboard, and Windows draws an X where
+    /// V / E goes: the desktop takes it, as after a click on it. Started ahead of the desktop, neither
+    /// that nor telling the mode works at once. Whether nothing is left to try.
+    fn settle(&mut self) -> bool {
+        self.settle_tries += 1;
+        let mut front = !unsafe { GetForegroundWindow() }.0.is_null();
+        if !front {
+            let desktop = unsafe { GetShellWindow() };
+            front = !desktop.0.is_null() && unsafe { SetForegroundWindow(desktop) }.as_bool();
+            if front || self.settle_tries == 1 {
+                sys::log(&format!("tray: nothing in front, the desktop takes the keyboard: {front}, try {}", self.settle_tries));
+            }
+        }
+        if self.mode_due && self.home != state::LANG_VI && !self.removed {
+            self.mode_due = mode::set_english(self.english).is_err();
+            if !self.mode_due {
+                sys::log(&format!("tray: own mode told late, English {}, try {}", self.english, self.settle_tries));
+            }
+        }
+        (front && !self.mode_due) || self.settle_tries >= SETTLE_TRIES
     }
 
     /// Whether the list is in the style no longer offered.
@@ -1402,6 +1442,7 @@ impl App {
             sys::set_dword(ENGLISH, self.english as u32);
         }
         let told = mode::set_english(self.english);
+        self.mode_due = told.is_err();
         // At sign-in `signed_in` does it, once the desktop is up.
         let signing_in = starting && std::env::args().nth(1).as_deref() == Some(SIGN_IN);
         let done = (!signing_in).then(|| self.keyboard_ours());
