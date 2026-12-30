@@ -26,7 +26,6 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
         "ConvertHotkey" => &["Không dùng", "Ctrl+Shift+F9", "Ctrl+Alt+F9"],
         crate::pages::SWITCH_KEY => &["Ctrl+Shift", "Alt+Shift", "Chỉ Win+Space"],
-        crate::pages::SWITCH_STYLE => &["Theo Windows", "Kiểu UniKey", "Chỉ Ngó Sen"],
         crate::pages::MACRO_SCOPE | crate::pages::TEMPLATE_SCOPE => &["Cả hai", "Gõ tiếng Việt", "Gõ tiếng Anh"],
         apps::VIETNAMESE => &["Như chung", "Luôn tắt"],
         apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI"],

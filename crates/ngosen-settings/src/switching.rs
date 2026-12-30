@@ -29,6 +29,20 @@ impl Style {
     /// In the order of the box's items.
     pub const ALL: [Style; 3] = [Style::Windows, Style::English, Style::Alone];
 
+    /// The box's items. Beside Windows' own keyboard is no longer offered: the taskbar shows ENG and an
+    /// empty place next to V / E there. It stays in the list while it is how the keyboards are.
+    pub fn offered(now: Option<Style>) -> Vec<Style> {
+        Style::ALL.into_iter().filter(|s| *s != Style::English || now == Some(Style::English)).collect()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Windows => "Theo Windows",
+            Style::English => "Kiểu UniKey",
+            Style::Alone => "Chỉ Ngó Sen",
+        }
+    }
+
     /// Whether Ngó Sen switches V / E itself instead of Windows switching keyboards.
     pub fn own_mode(self) -> bool {
         self != Style::Windows
@@ -63,6 +77,37 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
     } else {
         Some(Style::Alone)
     }
+}
+
+/// Windows' own Vietnamese input methods (Telex, VNI).
+const WINDOWS_VIETNAMESE: &str = "{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}";
+/// Its Vietnamese layout, and the US one it adds beside an input method.
+const STOCK_VIETNAMESE: [&str; 2] = ["042A:0000042A", "042A:00000409"];
+
+/// Whether a list in the style no longer offered moves to Ngó Sen alone by itself: only where that
+/// takes nothing the user types with or switches to. One English language, with Ngó Sen and nothing
+/// but the US keyboard, which Ngó Sen types on anyway; beside it at most Vietnamese with keyboards
+/// of Windows' own, which Ngó Sen replaces. Another layout, a third language or someone else's
+/// Vietnamese input method stay as they are. `languages` holds other names among the keyboards.
+pub fn merges(languages: &[(String, Vec<String>)]) -> bool {
+    let id = |t: &str| t.get(..4).filter(|_| t.as_bytes().get(4) == Some(&b':')).and_then(|h| u16::from_str_radix(h, 16).ok());
+    let mut english = 0;
+    for (_, names) in languages {
+        let tips: Vec<&String> = names.iter().filter(|t| id(t).is_some()).collect();
+        let Some(first) = tips.first().and_then(|t| id(t)) else { continue };
+        if wingosen_typing::ENGLISH_PROFILE_LANGUAGES.contains(&first) {
+            english += 1;
+            let beside: Vec<&&String> = tips.iter().filter(|t| plain(t)).collect();
+            let rest = tips.iter().all(|t| plain(t) || our_tip(&[(**t).clone()]).is_some());
+            let us = !beside.is_empty() && beside.iter().all(|t| t[4..].eq_ignore_ascii_case(":00000409"));
+            if !(our_tip(names).is_some() && us && rest) {
+                return false;
+            }
+        } else if !tips.iter().all(|t| STOCK_VIETNAMESE.iter().any(|s| t.eq_ignore_ascii_case(s)) || t.to_ascii_uppercase().starts_with(&format!("042A:{WINDOWS_VIETNAMESE}"))) {
+            return false;
+        }
+    }
+    english == 1
 }
 
 /// Whether, besides Ngó Sen's own entry, the list is the US keyboard of an English that Ngó Sen can be
@@ -157,6 +202,33 @@ pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_offers_two_styles_and_keeps_the_old_one_while_chosen() {
+        assert_eq!(Style::offered(Some(Style::Alone)), [Style::Windows, Style::Alone]);
+        assert_eq!(Style::offered(Some(Style::Windows)), [Style::Windows, Style::Alone]);
+        assert_eq!(Style::offered(None), [Style::Windows, Style::Alone]);
+        assert_eq!(Style::offered(Some(Style::English)), Style::ALL);
+    }
+
+    #[test]
+    fn a_list_moves_by_itself_only_where_nothing_of_the_users_goes() {
+        let ours = |id: &str| format!("{id}{TIP_SUFFIX}");
+        let lang = |tag: &str, tips: &[&str]| (tag.to_string(), tips.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let telex = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";
+        let us = lang("en-US", &["CachedLanguageName", "0409:00000409", &ours("0409")]);
+        assert!(merges(&[us.clone()]), "names that are no keyboards are passed over");
+        assert!(merges(&[us.clone(), lang("vi", &[telex])]), "Windows' Telex goes with it");
+        assert!(merges(&[us.clone(), lang("vi", &["042A:0000042A"])]));
+        assert!(!merges(&[us.clone(), lang("vi", &["042A:A000042A"])]), "a layout someone made");
+        assert!(!merges(&[lang("en-US", &["0409:00000409", "0409:00010409", &ours("0409")])]), "Dvorak is typed with");
+        assert!(!merges(&[lang("en-GB", &["0809:00000809", &ours("0809")])]), "the UK layout is typed with");
+        assert!(!merges(&[lang("en-US", &[&ours("0409")])]), "alone already");
+        assert!(!merges(&[lang("en-GB", &["0809:00000809"]), us.clone()]), "a second English is switched to");
+        assert!(!merges(&[us.clone(), lang("fr-FR", &["040C:0000040C"])]), "a third language needs Windows' key");
+        assert!(!merges(&[us.clone(), lang("vi", &["042A:{11111111-2222-3333-4444-555555555555}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}"])]), "someone else's Vietnamese input method");
+        assert!(!merges(&[lang("vi", &[&ours("042A")]), lang("en-US", &["0409:00000409"])]), "the Windows style");
+    }
 
     #[test]
     fn alone_is_offered_first_only_beside_one_plain_english_keyboard() {

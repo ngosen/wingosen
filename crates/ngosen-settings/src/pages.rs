@@ -130,7 +130,7 @@ impl State {
             },
             MACRO_SCOPE => SCOPES.iter().position(|s| *s == self.scope).unwrap_or(0),
             TEMPLATE_SCOPE => SCOPES.iter().position(|s| *s == self.template.scope).unwrap_or(0),
-            SWITCH_STYLE => Style::ALL.iter().position(|s| Some(*s) == self.style).unwrap_or(0),
+            SWITCH_STYLE => Style::offered(self.style).iter().position(|s| Some(*s) == self.style).unwrap_or(0),
             _ => self.values_of(id).iter().position(|v| *v == self.value(id)).unwrap_or(0),
         }
     }
@@ -147,6 +147,9 @@ impl State {
             let there = |a: &apps::App| self.rules.iter().any(|r| r.exe == a.exe);
             let open = self.apps.iter().map(|a| a.label() + if there(a) { ": đã đặt riêng" } else { "" });
             return open.chain(["Chọn tệp…".to_string()]).collect();
+        }
+        if id == SWITCH_STYLE {
+            return Style::offered(self.style).into_iter().map(|s| s.name().to_string()).collect();
         }
         if id == SWITCH_KEY {
             let mut all: Vec<String> = choices(id).iter().map(|s| s.to_string()).collect();
@@ -281,7 +284,7 @@ impl State {
         if scope != Scope::English || self.types_english() {
             return "";
         }
-        "Chưa chạy được khi gõ tiếng Anh: ở trang Gõ chữ, đổi Cách chuyển Anh/Việt sang Kiểu UniKey hoặc Chỉ Ngó Sen."
+        "Chưa chạy được khi gõ tiếng Anh: ở trang Gõ chữ, đổi Cách chuyển Anh/Việt sang Chỉ Ngó Sen."
     }
     fn guesses(&self) -> bool {
         self.is_on("FixTypos") || self.is_on("GuessDiacritics")
@@ -521,13 +524,13 @@ fn typing(s: &State) -> Vec<Block> {
         None => NOT_LISTED,
         Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
         Some(Style::English) => {
-            "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
+            "Bàn phím tiếng Anh của Windows còn trong danh sách, nên cạnh đồng hồ có thêm ENG và một ô trống. Chọn Chỉ Ngó Sen để còn một chữ V / E."
         }
         Some(Style::Alone) if s.vietnamese_windows => {
-            "Như Kiểu UniKey, và bỏ bàn phím Anh của Windows. Windows đang hiển thị tiếng Việt nên giữ lại bàn phím Việt của nó: Win+Space vẫn chuyển sang đó được."
+            "Ngó Sen gõ cả tiếng Việt và tiếng Anh, đổi bằng phím chuyển hoặc bấm chữ V / E. Bàn phím Anh của Windows được cất đi. Windows đang hiển thị tiếng Việt nên giữ lại bàn phím Việt của nó: Win+Space vẫn chuyển sang đó được."
         }
         Some(Style::Alone) => {
-            "Như Kiểu UniKey, và bỏ bàn phím Anh, Việt của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì chúng trở lại."
+            "Ngó Sen gõ cả tiếng Việt và tiếng Anh, đổi bằng phím chuyển hoặc bấm chữ V / E. Bàn phím Anh, Việt của Windows được cất đi; chọn Theo Windows thì bàn phím tiếng Anh trở lại."
         }
         Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
     };
@@ -685,7 +688,7 @@ fn advanced(s: &State) -> Vec<Block> {
     let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::Alone) {
         "Vẫn hiện: chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
     } else if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
-        "Vẫn hiện: ở Kiểu UniKey, Windows luôn báo ENG, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
+        "Vẫn hiện: ở Chỉ Ngó Sen, chỉ biểu tượng V / E này cho biết đang gõ tiếng gì."
     } else if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
     } else {
@@ -728,7 +731,7 @@ fn quick(s: &State) -> Vec<Block> {
     let edit = s.edit();
     let hint = [s.scope_problem(s.scope), &edit.hint].join(" ").trim_start().to_string();
     let in_english = if !s.types_english() {
-        "Cần Kiểu UniKey hoặc Chỉ Ngó Sen, chọn ở dòng Cách chuyển Anh/Việt trong trang Gõ chữ. Theo Windows thì khi gõ tiếng Anh, Ngó Sen không nhận phím nào."
+        "Cần Chỉ Ngó Sen, chọn ở dòng Cách chuyển Anh/Việt trong trang Gõ chữ. Theo Windows thì khi gõ tiếng Anh, Ngó Sen không nhận phím nào."
     } else if s.is_on("MacrosInEnglish") {
         "Bung cả khi biểu tượng đang là E. Không bung trong ô mật khẩu, cửa sổ dòng lệnh, trình viết mã và Excel."
     } else {
@@ -1215,11 +1218,13 @@ mod tests {
             ("Chỉ bấm biểu tượng V / E", "Chỉ Ngó Sen")
         );
         assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
-        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím Anh, Việt"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("Bàn phím Anh, Việt của Windows được cất đi"));
+        assert_eq!(s.choices(SWITCH_STYLE), ["Theo Windows", "Chỉ Ngó Sen"], "beside Windows' keyboard is not offered");
         s.vietnamese_windows = true;
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("giữ lại bàn phím Việt"));
         s.style = Some(Style::English);
-        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("Chọn Chỉ Ngó Sen"));
+        assert_eq!(s.choices(SWITCH_STYLE), ["Theo Windows", "Kiểu UniKey", "Chỉ Ngó Sen"], "listed while it is chosen");
         // While Windows changes its list, neither box answers.
         s.fixing = true;
         assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));

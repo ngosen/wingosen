@@ -65,7 +65,7 @@ Linux; `ui/` places, draws and answers for it.
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none; not a saved setting, it changes Windows' keys aside. Or a chord of the user's own, Alt+Z ready-made or one pressed in a box that opens under the row: the box says what the chord costs before it is used, refuses chords every app needs, names well-known clashes and asks Windows whether another program holds it. The chord is SwitchHotkey, held by the tray program, which writes the one Windows gave it to SwitchHotkeyHeld; Windows' own key is then none), "Cách chuyển Anh/Việt" (Theo Windows or Kiểu UniKey; where Windows lists the keyboard, so not a saved setting either), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa lỗi trượt phím" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none; not a saved setting, it changes Windows' keys aside. Or a chord of the user's own, Alt+Z ready-made or one pressed in a box that opens under the row: the box says what the chord costs before it is used, refuses chords every app needs, names well-known clashes and asks Windows whether another program holds it. The chord is SwitchHotkey, held by the tray program, which writes the one Windows gave it to SwitchHotkeyHeld; Windows' own key is then none), "Cách chuyển Anh/Việt" (the box offers Theo Windows and Chỉ Ngó Sen. Like Kiểu gõ, it keeps an old choice, Kiểu UniKey, in the list only while it is in use. The style follows Windows' keyboard list), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa lỗi trượt phím" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -252,8 +252,8 @@ double-click opens the check page (`--check`) instead of switching. A notificati
 kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
 
 "Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
-with everything else. One exception: with the keyboard listed under English
-("Kiểu UniKey"), Windows shows ENG for both, so the icon stays. A notice then comes
+with everything else. The icon stays when Ngó Sen switches V / E itself, as in "Chỉ Ngó Sen".
+A notice then comes
 from an icon of its own, taken away after 30 seconds or the click.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
