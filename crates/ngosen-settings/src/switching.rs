@@ -81,6 +81,8 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
 
 /// Windows' own Vietnamese input methods (Telex, VNI).
 const WINDOWS_VIETNAMESE: &str = "{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}";
+/// Its Vietnamese layout, and the US one it adds beside an input method.
+const STOCK_VIETNAMESE: [&str; 2] = ["042A:0000042A", "042A:00000409"];
 
 /// Whether a list in the style no longer offered moves to Ngó Sen alone by itself: only where that
 /// takes nothing the user types with or switches to. One English language, with Ngó Sen and nothing
@@ -101,7 +103,7 @@ pub fn merges(languages: &[(String, Vec<String>)]) -> bool {
             if !(our_tip(names).is_some() && us && rest) {
                 return false;
             }
-        } else if !tips.iter().all(|t| id(t) == Some(0x042A) && (plain(t) || t.to_ascii_uppercase().contains(WINDOWS_VIETNAMESE))) {
+        } else if !tips.iter().all(|t| STOCK_VIETNAMESE.iter().any(|s| t.eq_ignore_ascii_case(s)) || t.to_ascii_uppercase().starts_with(&format!("042A:{WINDOWS_VIETNAMESE}"))) {
             return false;
         }
     }
@@ -218,6 +220,7 @@ mod tests {
         assert!(merges(&[us.clone()]), "names that are no keyboards are passed over");
         assert!(merges(&[us.clone(), lang("vi", &[telex])]), "Windows' Telex goes with it");
         assert!(merges(&[us.clone(), lang("vi", &["042A:0000042A"])]));
+        assert!(!merges(&[us.clone(), lang("vi", &["042A:A000042A"])]), "a layout someone made");
         assert!(!merges(&[lang("en-US", &["0409:00000409", "0409:00010409", &ours("0409")])]), "Dvorak is typed with");
         assert!(!merges(&[lang("en-GB", &["0809:00000809", &ours("0809")])]), "the UK layout is typed with");
         assert!(!merges(&[lang("en-US", &[&ours("0409")])]), "alone already");

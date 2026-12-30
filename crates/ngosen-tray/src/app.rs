@@ -154,7 +154,8 @@ const TIMER_MERGE: usize = 14;
 const MERGE_MS: u32 = 10_000;
 const MERGE_TOLD: Duration = Duration::from_secs(60);
 /// 1 once the settings program did it or left the list as it was on purpose: a user who puts the
-/// US keyboard back keeps it. 2 while the move is not told yet, 0 after a failure.
+/// US keyboard back keeps it. 2 while the move is under way or not told yet, 0 after a failure: both
+/// are tried again while the list is as it was.
 const ONE_STYLE: PCWSTR = w!("OneStyle");
 /// How often it was started: Windows may refuse the new list every time.
 const ONE_STYLE_TRIES: PCWSTR = w!("OneStyleTries");
@@ -286,8 +287,8 @@ struct App {
     button_only: bool,
     /// An app in front reported Ngo Sen on since the taskbar started: its button is in the input indicator.
     button_there: bool,
-    /// An app told it is on Ngo Sen since the taskbar started: what was known before says nothing of
-    /// the new taskbar.
+    /// An app told it is on Ngo Sen since this program started: what was saved before a sign-in says
+    /// nothing.
     button_told: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
@@ -1043,7 +1044,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     app.shown = None;
                     app.icon_there = false;
                     // The new taskbar has no button until an app tells again.
-                    (app.button_there, app.button_told) = (false, false);
+                    app.button_there = false;
                     app.follow_hidden();
                     app.add_icon();
                     app.follow_hidden();
@@ -1119,7 +1120,7 @@ impl App {
     }
 
     fn merge_styles_later(&self) {
-        if self.beside_windows() && sys::dword(ONE_STYLE).is_none_or(|done| done == 0) {
+        if self.beside_windows() && sys::dword(ONE_STYLE) != Some(1) {
             unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_MS, None) };
         }
     }
@@ -1130,7 +1131,7 @@ impl App {
         // The settings window writes the list too, when the user picks a style: the next start tries.
         let open = !self.settings.0.is_null() && unsafe { IsWindow(Some(self.settings)) }.as_bool();
         let tries = sys::dword(ONE_STYLE_TRIES).unwrap_or(0);
-        if busy || open || !self.beside_windows() || sys::dword(ONE_STYLE).is_some_and(|done| done != 0) || tries >= ONE_STYLE_MOST {
+        if busy || open || !self.beside_windows() || sys::dword(ONE_STYLE) == Some(1) || tries >= ONE_STYLE_MOST {
             return;
         }
         sys::set_dword(ONE_STYLE_TRIES, tries + 1);
@@ -1984,13 +1985,16 @@ impl App {
         // Left as it was beside another layout: a later move is the user's own.
         if self.alone && sys::dword(ONE_STYLE) == Some(2) && self.merging.take().is_some_and(|at| at.elapsed() < MERGE_TOLD) {
             sys::set_dword(ONE_STYLE, 1);
-            // First: the notice goes with the icon it comes from.
+            // From an icon of its own: the tray icon goes once an app shows the button, and a notice
+            // goes with its icon.
             self.follow_hidden();
+            let hidden = std::mem::replace(&mut self.hidden, true);
             let shown = self.notify(
                 "Ngó Sen: còn một chữ V / E cạnh đồng hồ",
                 "“Kiểu UniKey” nay là “Chỉ Ngó Sen”: bàn phím tiếng Anh của Windows đã được cất đi. Đổi lại ở Cài đặt › Gõ chữ.",
                 NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
             );
+            self.hidden = hidden;
             if shown {
                 self.balloon = Balloon::Moved;
             }
