@@ -951,8 +951,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
-            // A lighter taskbar, another scale, or TrayIcon changed.
-            with(|app| app.show(true));
+            // A lighter taskbar, another scale, or TrayIcon changed; the input indicator, too.
+            with(|app| {
+                app.follow_hidden();
+                app.show(true);
+            });
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CLOSE => {
@@ -984,6 +987,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 with(|app| {
                     app.shown = None;
                     app.add_icon();
+                    app.follow_hidden();
                 });
                 return LRESULT(0);
             }

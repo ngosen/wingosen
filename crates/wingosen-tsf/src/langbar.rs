@@ -336,7 +336,8 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 if crate::tray::tell_click() {
                     return Ok(());
                 }
-                let switch = self.state.borrow().switch.clone();
+                // An app container may not find a program that runs, and would leave it behind.
+                let switch = self.state.borrow().switch.clone().filter(|_| !sandboxed());
                 if let Some(switch) = switch {
                     switch();
                     return Ok(());
