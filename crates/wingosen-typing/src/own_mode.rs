@@ -46,6 +46,13 @@ pub fn users_key(windows: &str, taken: Option<&str>) -> Option<SwitchKey> {
     }
 }
 
+/// Whether Ctrl+Shift is the input method's while the program is gone: a key is still taken from
+/// Windows, and Windows has not been given Ctrl+Shift since, between languages or keyboards. For a taken
+/// Alt+Shift too, as Alt is not seen in the app.
+pub fn stands_in(language: Option<&str>, layout: Option<&str>, taken: Option<&str>) -> bool {
+    language != Some(SwitchKey::CtrlShift.windows()) && layout == Some(NO_KEY) && users_key(NO_KEY, taken).is_some()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     Ctrl,
@@ -148,9 +155,9 @@ pub struct Tapped {
     pub tray_asks: bool,
     /// This app runs as administrator.
     pub elevated: bool,
-    /// This app runs in a container, which may not see the program's window.
-    pub sandboxed: bool,
-    /// Windows' own Ctrl+Shift is off, held by the program.
+    /// This app runs in a container that sees no window of others: the program may well be there.
+    pub blind: bool,
+    /// `stands_in`.
     pub taken: bool,
     /// No plain keyboard is on in the same language, and Ctrl+Shift does not switch languages: Windows does
     /// nothing with it.
@@ -170,7 +177,7 @@ pub fn tap_goes(t: Tapped) -> TapGoes {
     if t.tray {
         return if t.tray_asks && t.elevated { TapGoes::ToTray } else { TapGoes::Nowhere };
     }
-    if (t.taken || t.alone) && !t.sandboxed { TapGoes::ToMode } else { TapGoes::Nowhere }
+    if (t.taken || t.alone) && !t.blind { TapGoes::ToMode } else { TapGoes::Nowhere }
 }
 
 #[cfg(test)]
@@ -286,11 +293,24 @@ mod tests {
         let t = Tapped { alone: true, ..Default::default() };
         assert_eq!(tap_goes(t), TapGoes::ToMode);
         assert_eq!(tap_goes(Tapped { tray: true, ..t }), TapGoes::Nowhere);
-        assert_eq!(tap_goes(Tapped { sandboxed: true, ..t }), TapGoes::Nowhere);
+        assert_eq!(tap_goes(Tapped { blind: true, ..t }), TapGoes::Nowhere);
+    }
+
+    #[test]
+    fn ctrl_shift_stands_in_only_while_windows_does_nothing_with_it() {
+        for taken in ["ctrl-shift", "alt-shift"] {
+            assert!(stands_in(Some("1"), Some("3"), Some(taken)));
+            assert!(stands_in(None, Some("3"), Some(taken)));
+            assert!(!stands_in(Some("2"), Some("3"), Some(taken)));
+            assert!(!stands_in(Some("1"), Some("2"), Some(taken)));
+            assert!(!stands_in(Some("1"), None, Some(taken)));
+        }
+        assert!(!stands_in(Some("1"), Some("3"), None));
+        assert!(!stands_in(Some("1"), Some("3"), Some("")));
     }
 
     #[test]
     fn a_container_never_takes_an_unseen_program_for_a_missing_one() {
-        assert_eq!(tap_goes(Tapped { taken: true, sandboxed: true, ..Default::default() }), TapGoes::Nowhere);
+        assert_eq!(tap_goes(Tapped { taken: true, blind: true, ..Default::default() }), TapGoes::Nowhere);
     }
 }

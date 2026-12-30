@@ -7,7 +7,11 @@
 pub const KEEP_FORMATS: &str = r"
 function Set-WinUserLanguageList($LanguageList, [switch]$Force) {
     $optedOut = Get-WinCultureFromLanguageListOptOut
-    if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $true }
+    if (-not $optedOut) {
+        Set-WinCultureFromLanguageListOptOut -OptOut $true
+        # Windows 11 writes the old list back a moment after this.
+        Start-Sleep -Seconds 1
+    }
     try { International\Set-WinUserLanguageList $LanguageList -Force:$Force }
     finally { if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $false } }
 }
