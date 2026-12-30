@@ -146,6 +146,8 @@ const TIMER_NOTICE_ICON: usize = 11;
 /// an app just come to may be out of date, and not every switch is reported.
 const TIMER_SETTLED: usize = 12;
 const SETTLE_MS: u32 = 150;
+/// After a start, of this program or of the taskbar, `icon_watch` asks for what may not be there yet.
+const TIMER_ICON: usize = 13;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -263,6 +265,10 @@ struct App {
     hidden: bool,
     /// Ngo Sen is the only keyboard of the English language it is listed under.
     alone: bool,
+    /// Windows took the icon.
+    icon_there: bool,
+    /// Looks since the last start (TIMER_ICON).
+    icon_looks: u32,
     /// The input method's button in the input indicator is the one V / E: no icon here either.
     button_only: bool,
     /// What the icon shows: V when true, and the charset its tip names.
@@ -473,13 +479,15 @@ pub fn main() {
         sys::set_dword(LAST_LISTED, 0);
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
-    let alone = profiles::alone(home);
+    let alone = profiles::alone(home).unwrap_or(false);
     let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
             win10,
             place_tries: 0,
+            icon_there: false,
+            icon_looks: 0,
             threads: Threads::default(),
             icons: None,
             hidden: button_only || icon_hidden(home),
@@ -574,6 +582,7 @@ pub fn main() {
     }
     with(|app| {
         app.add_icon();
+        app.watch_icon();
         app.watch_lock();
         app.follow_hotkey();
         app.enter_style(true);
@@ -889,6 +898,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_ICON => {
+                    with(|app| app.icon_look());
+                }
                 TIMER_NOTICE_ICON => {
                     with(|app| app.end_notice());
                 }
@@ -989,8 +1001,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // Explorer restarted and forgot the icon.
                 with(|app| {
                     app.shown = None;
+                    app.icon_there = false;
                     app.add_icon();
                     app.follow_hidden();
+                    app.watch_icon();
                 });
                 return LRESULT(0);
             }
@@ -1033,11 +1047,13 @@ impl App {
         let mut data = self.data();
         data.uFlags = NIF_MESSAGE;
         data.uCallbackMessage = MSG_ICON;
-        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
+        // A busy taskbar can add it and still answer too late: then it is there to be changed.
+        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() };
+        // With ICON_SHOWN below: a picture it already has is given once more.
+        self.shown = None;
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
-        }
+        // Without it a click on the icon is not understood.
+        self.icon_there = added && unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) }.as_bool();
         sys::log(&format!("tray: icon added {added}"));
         // Until it has a picture (`set_icon`).
         let _ = unsafe { RemovePropW(self.hwnd, ICON_SHOWN) };
@@ -1046,6 +1062,32 @@ impl App {
         // has no other icon there: shown once, then left to the user.
         if added && !self.win10 && sys::dword(PLACED).is_none() {
             unsafe { SetTimer(Some(self.hwnd), TIMER_PLACE, PLACE_EVERY_MS, None) };
+        }
+    }
+
+    /// Asked now; as last known when Windows does not tell.
+    fn is_alone(&self) -> bool {
+        profiles::alone(self.home).unwrap_or(self.alone)
+    }
+
+    fn watch_icon(&mut self) {
+        self.icon_looks = 0;
+        unsafe { SetTimer(Some(self.hwnd), TIMER_ICON, state::ICON_LOOK_MS, None) };
+    }
+
+    /// At sign-in the taskbar may be too busy to take the icon, its input indicator not shown yet, and
+    /// the keyboards not known.
+    fn icon_look(&mut self) {
+        self.icon_looks += 1;
+        self.alone = self.is_alone();
+        self.follow_hidden();
+        // `shown`: its picture is taken apart from it.
+        let missing = |app: &Self| !app.hidden && (!app.icon_there || app.shown.is_none());
+        if missing(self) {
+            if self.icon_there { self.show(true) } else { self.add_icon() }
+        }
+        if !state::look_again(self.icon_looks, missing(self)) {
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_ICON) };
         }
     }
 
@@ -1067,6 +1109,7 @@ impl App {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
             let _ = KillTimer(Some(self.hwnd), TIMER_PLACE);
         }
+        self.icon_there = false;
         self.shown = None;
     }
 
@@ -1230,13 +1273,15 @@ impl App {
     /// The UniKey style begins: the mode as it was left, on Ngo Sen's keyboard. Nothing to do in
     /// the Windows style.
     fn enter_style(&mut self, starting: bool) {
+        // Read before the key is taken below.
+        let stood_in = own_mode::stands_in(None, Some(&sys::windows_layout_key()), sys::string(TAKEN).as_deref());
         self.follow_switch_key();
         if self.home == state::LANG_VI || self.removed {
             return;
         }
         self.english = sys::dword(ENGLISH) == Some(1);
-        // Alone, the input method went on switching while this program was away.
-        if starting && profiles::alone(self.home) {
+        // The input method went on switching while this program was away.
+        if starting && (stood_in || self.is_alone()) {
             self.english = mode::english().unwrap_or(self.english);
             sys::set_dword(ENGLISH, self.english as u32);
         }
@@ -1252,7 +1297,7 @@ impl App {
     fn leave_style(&mut self, ending: bool) {
         // Alone, the input method goes on switching in the apps: the mode stays, and so does the key,
         // which Windows would otherwise swallow with nothing to switch to.
-        if ending && profiles::alone(self.home) {
+        if ending && self.is_alone() {
             self.keys = None;
             return;
         }
@@ -1766,7 +1811,7 @@ impl App {
         if ends {
             // The next sign-in may come without this program.
             self.session_over = true;
-            if !profiles::alone(self.home) {
+            if !self.is_alone() {
                 self.give_key_back();
             }
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
@@ -1857,7 +1902,11 @@ impl App {
         }
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
-        self.alone = profiles::alone(self.home);
+        match profiles::alone(self.home) {
+            Some(alone) => self.alone = alone,
+            // Asked again soon: nothing else may change the list for a long time.
+            None => self.watch_icon(),
+        }
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
@@ -2379,7 +2428,7 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
         && with(|app| app.deaf_in(last)).unwrap_or(false);
     if deaf {
         // Alone, another keyboard need not be an English one.
-        if with(|app| profiles::alone(app.home)) == Some(true) {
+        if with(|app| app.is_alone()) == Some(true) {
             message(REOPEN_APP, MB_ICONWARNING);
             return false;
         }
@@ -2505,7 +2554,7 @@ fn exit() {
     }) else {
         return;
     };
-    if with(|app| profiles::alone(app.home)) == Some(true) {
+    if with(|app| app.is_alone()) == Some(true) {
         // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once, but for
         // one still open since before an update.
         if with(|app| app.deaf_in(last)) == Some(true) {

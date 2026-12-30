@@ -40,6 +40,12 @@ const SIGN_IN: &str = r"Software\NgoSen\SignInPending";
 /// installer/common.ps1); the tray program opens the question while it is there.
 const ASKED: &str = "AskSwitching";
 
+/// Windows keeps the keyboard of the language it is displayed in.
+pub fn vietnamese_windows() -> bool {
+    let language = unsafe { GetUserDefaultUILanguage() };
+    language & 0x3FF == 0x2A
+}
+
 pub fn sign_in_pending() -> bool {
     registry::user_key_exists(SIGN_IN)
 }
@@ -203,6 +209,14 @@ pub fn set_own_key(key: Option<Hotkey>) -> bool {
     registry::set_user_value(NGOSEN, "SwitchHotkey", &Value::text(&text)).is_ok()
 }
 
+/// While the tray program is gone.
+fn ctrl_shift_stands_in() -> bool {
+    let get = |name| user_value(TOGGLE, name).and_then(|v| v.as_text());
+    let (language, layout) = (get("Language Hotkey").or_else(|| get("Hotkey")), get("Layout Hotkey"));
+    let taken = user_value(NGOSEN, "SwitchTapTaken").and_then(|v| v.as_text());
+    own_mode::stands_in(language.as_deref(), layout.as_deref(), taken.as_deref())
+}
+
 fn switch_key() -> Check {
     let (style, key) = switching();
     let detail = match (key, style) {
@@ -234,6 +248,9 @@ fn switch_key() -> Check {
         }
         (key, Some(Style::Alone)) => format!("Bấm {} để đổi V / E.", key.name()),
         (Key::None, _) => "Chỉ Win+Space đổi giữa tiếng Anh và Ngó Sen. Chọn thêm phím ở trang Gõ chữ.".to_string(),
+        (_, Some(Style::English)) if sys::tray_window().is_null() && ctrl_shift_stands_in() => {
+            "Khi đang ở Ngó Sen, bấm Ctrl+Shift để đổi V / E. Win+Space đổi sang bàn phím khác của Windows.".to_string()
+        }
         // Without the tray program Windows has its key back, and moves between keyboards with it.
         (key, Some(Style::English)) if sys::tray_window().is_null() => {
             format!("Bấm {} để đổi giữa bàn phím tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name())
@@ -274,7 +291,12 @@ fn tray() -> Check {
         let detail = "Bạn đã tắt Khởi động cùng Windows nên chương trình nền không tự chạy khi mở máy. Bật lại ở trang Gõ chữ, hoặc mở Ngó Sen từ menu Start khi cần.";
         Check { by_hand: true, ..Check::new(title, false, detail, "tray not started at sign-in") }
     } else {
-        let detail = "Chương trình nền chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.";
+        // Without it the input method itself switches, with Ctrl+Shift only.
+        let detail = if ctrl_shift_stands_in() && switching::style(&languages()).is_some_and(Style::own_mode) {
+            "Chương trình nền chưa chạy. Mở Ngó Sen từ menu Start để chạy lại; nếu không được thì cài lại Ngó Sen. Trong lúc đó, khi đang ở Ngó Sen, Ctrl+Shift vẫn đổi được V / E trong hầu hết app."
+        } else {
+            "Chương trình nền chưa chạy. Mở Ngó Sen từ menu Start để chạy lại; nếu không được thì cài lại Ngó Sen."
+        };
         Check::new(title, false, detail, "tray not running")
     }
 }
