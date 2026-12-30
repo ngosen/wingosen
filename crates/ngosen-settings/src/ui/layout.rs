@@ -785,8 +785,9 @@ impl Pen<'_> {
         let k = self.app.look;
         let top = self.y;
         let hl = self.c.text(label, self.app.fonts.group, k.ink, 0, 0, self.w, false);
-        let hh =
-            if open { 0 } else { self.c.text(help, self.app.fonts.help, k.soft, 0, 0, self.w, false) + self.px(2) };
+        // The chevron takes the rest.
+        let hw = self.w - self.px(40);
+        let hh = if open { 0 } else { self.c.text(help, self.app.fonts.help, k.soft, 0, 0, hw, false) + self.px(2) };
         let full = hl + hh + self.px(32);
         let r = RECT { left: self.x, top, right: self.x + self.w, bottom: top + full };
         let act = Act { kind: Kind::Group, id, row: 0 };
@@ -797,7 +798,7 @@ impl Pen<'_> {
             let y = top + self.px(16);
             self.c.text(label, self.app.fonts.group, k.ink, self.x, y, self.w, true);
             if !open {
-                self.c.text(help, self.app.fonts.help, k.soft, self.x, y + hl + self.px(2), self.w - self.px(40), true);
+                self.c.text(help, self.app.fonts.help, k.soft, self.x, y + hl + self.px(2), hw, true);
             }
             let size = 5.0 * self.app.scale;
             self.c.chevron(r.right - self.px(12), top + full / 2, size, open, k.soft);
