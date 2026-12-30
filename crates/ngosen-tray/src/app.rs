@@ -99,6 +99,8 @@ const MSG_UPDATE: u32 = WM_APP + 3;
 const MSG_LANGUAGES: u32 = WM_APP + 4;
 /// From the switch key watch: Windows' own keys changed.
 const MSG_SWITCH_KEYS: u32 = WM_APP + 5;
+/// From the clipboard's thread: a conversion ended.
+const MSG_CONVERTED: u32 = WM_APP + 6;
 const ICON_ID: u32 = 1;
 /// Carries a notice while the user hides the icon: Windows shows none without
 /// an icon.
@@ -695,6 +697,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         MSG_SAVE_LOG => {
             save_log_soon();
+            LRESULT(0)
+        }
+        MSG_CONVERTED => {
+            converted();
             LRESULT(0)
         }
         MSG_ICON => {
@@ -2604,7 +2610,11 @@ fn select(id: usize) {
         ),
         MENU_SETTINGS => { run_settings(&[]); }
         MENU_SAVE_LOG => save_log_soon(),
-        MENU_CONVERT => convert_clipboard(),
+        MENU_CONVERT => {
+            if let Some(hwnd) = with(|app| app.hwnd) {
+                clipboard::start(hwnd, MSG_CONVERTED);
+            }
+        }
         MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => { run_settings(&["--menu-toggle", "Macros"]); }
@@ -2627,16 +2637,16 @@ fn select(id: usize) {
     }
 }
 
-fn convert_clipboard() {
-    let Some(hwnd) = with(|app| app.hwnd) else { return };
-    // Not inside `with`: opening the clipboard can send messages here.
-    let (title, text) = clipboard::convert(hwnd);
+/// The clipboard was converted, or not: tells which.
+fn converted() {
+    let Some((title, text)) = clipboard::said() else { return };
     with(|app| {
         if app.notify(title, &text, NIIF_NONE) {
             // A click on this notice must not do what the one before it said.
             app.balloon = Balloon::None;
         }
     });
+    sys::trim_memory();
 }
 
 /// A save asked for by the menu or a message, unless one was just made.

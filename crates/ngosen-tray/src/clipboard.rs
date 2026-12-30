@@ -1,21 +1,31 @@
 //! "Chuyển mã clipboard" in the tray menu: the copied text is replaced by itself in another charset.
 
 use crate::sys;
-use std::cell::RefCell;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, WPARAM};
+use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
+    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_core::w;
 use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_settings};
 
+const CF_TEXT: u32 = 1;
 const CF_UNICODETEXT: u32 = 13;
 /// What one click may allocate: refused above it, never cut short.
 const MAX_UNITS: usize = 8 << 20;
 
-thread_local!(static LAST: RefCell<Option<Written>> = const { RefCell::new(None) });
+/// A title and a text for the user.
+pub type Said = (&'static str, String);
+
+static LAST: Mutex<Option<Written>> = Mutex::new(None);
+static SAID: Mutex<Option<Said>> = Mutex::new(None);
+static BUSY: AtomicBool = AtomicBool::new(false);
 
 fn settings() -> ConvertSettings {
     convert_settings(
@@ -55,68 +65,151 @@ impl Drop for Open {
     }
 }
 
-/// `None` when it is too long.
-fn read(_open: &Open) -> Option<String> {
+/// The bytes of a clipboard format; `None` above `most`.
+fn bytes(_open: &Open, format: u32, most: usize) -> Option<Vec<u8>> {
     unsafe {
-        let Ok(data) = GetClipboardData(CF_UNICODETEXT) else { return Some(String::new()) };
+        let Ok(data) = GetClipboardData(format) else { return Some(vec![]) };
         let data = HGLOBAL(data.0);
-        let units = GlobalSize(data) / 2;
-        if units > MAX_UNITS {
+        let size = GlobalSize(data);
+        if size > most {
             return None;
         }
         let at = GlobalLock(data);
         if at.is_null() {
-            return Some(String::new());
+            return Some(vec![]);
         }
-        // Held to the size of the block: whoever put it there may have left out the closing zero.
-        let all = std::slice::from_raw_parts(at.cast::<u16>(), units);
-        let text = String::from_utf16_lossy(all.split(|u| *u == 0).next().unwrap_or(&[]));
+        let bytes = std::slice::from_raw_parts(at.cast::<u8>(), size).to_vec();
         let _ = GlobalUnlock(data);
-        Some(text)
+        Some(bytes)
+    }
+}
+
+/// Whether the copying app gave bytes only. Windows lists what an app gave before what it made of it.
+fn made_from_bytes(_open: &Open) -> bool {
+    let mut format = 0;
+    loop {
+        format = unsafe { EnumClipboardFormats(format) };
+        match format {
+            CF_TEXT => return true,
+            CF_UNICODETEXT | 0 => return false,
+            _ => {}
+        }
+    }
+}
+
+/// `None` when it is too long. Whoever put it there may have left out the closing zero.
+fn read(open: &Open, from: &str) -> Option<String> {
+    if !from.starts_with("Unicode") && made_from_bytes(open) {
+        // Windows makes Unicode of them by the clipboard's language: under Vietnamese some TCVN3 codes
+        // become other letters. The converter takes them as Western European text.
+        let all = bytes(open, CF_TEXT, MAX_UNITS)?;
+        let text = all.split(|b| *b == 0).next().unwrap_or(&[]);
+        let mut wide = vec![0u16; text.len()];
+        let n = unsafe { MultiByteToWideChar(1252, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), text, Some(&mut wide)) };
+        return Some(String::from_utf16_lossy(&wide[..n as usize]));
+    }
+    let all = bytes(open, CF_UNICODETEXT, MAX_UNITS * 2)?;
+    let units: Vec<u16> =
+        all.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+/// What the copying app asked of clipboard history and the cloud clipboard, to be asked again for the
+/// result.
+fn wishes(open: &Open) -> Vec<(u32, Vec<u8>)> {
+    [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+    ]
+    .into_iter()
+    .map(|name| unsafe { RegisterClipboardFormatW(name) })
+    .filter(|&format| unsafe { IsClipboardFormatAvailable(format) }.is_ok())
+    .map(|format| {
+        let asked = bytes(open, format, 64).filter(|b| !b.is_empty());
+        (format, asked.unwrap_or_else(|| vec![0; 4]))
+    })
+    .collect()
+}
+
+fn block(bytes: &[u8]) -> Option<HGLOBAL> {
+    unsafe {
+        let data = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+        let at = GlobalLock(data);
+        if at.is_null() {
+            let _ = GlobalFree(Some(data));
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), at.cast(), bytes.len());
+        let _ = GlobalUnlock(data);
+        Some(data)
     }
 }
 
 /// Leaves `text` as all the clipboard holds: another format would still be the old text.
-fn write(_open: &Open, text: &str) -> bool {
-    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    unsafe {
-        // Before the clipboard is emptied, so running out of memory leaves it as it was.
-        let Ok(data) = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2) else { return false };
-        let at = GlobalLock(data);
-        let filled = !at.is_null();
-        if filled {
-            std::ptr::copy_nonoverlapping(text.as_ptr(), at.cast(), text.len());
-            let _ = GlobalUnlock(data);
-        }
+fn write(open: &Open, text: &str) -> bool {
+    let mut all = wishes(open);
+    // Last: without the wishes the text is not put there.
+    all.push((CF_UNICODETEXT, text.encode_utf16().chain([0]).flat_map(u16::to_ne_bytes).collect()));
+    // Before the clipboard is emptied, so running out of memory leaves it as it was.
+    let mut blocks = Vec::new();
+    for (format, bytes) in &all {
+        blocks.push((*format, block(bytes)));
+    }
+    let mut ok = blocks.iter().all(|(_, data)| data.is_some()) && unsafe { EmptyClipboard() }.is_ok();
+    for (format, data) in blocks {
+        let Some(data) = data else { continue };
         // Windows' from here on, unless refused.
-        let done = filled && EmptyClipboard().is_ok() && SetClipboardData(CF_UNICODETEXT, Some(HANDLE(data.0))).is_ok();
-        if !done {
-            let _ = GlobalFree(Some(data));
+        ok = ok && unsafe { SetClipboardData(format, Some(HANDLE(data.0))) }.is_ok();
+        if !ok {
+            let _ = unsafe { GlobalFree(Some(data)) };
         }
-        done
+    }
+    ok
+}
+
+/// Converts what was copied, then posts `done` to `owner`, where `said` has the outcome. On a thread
+/// of its own: an app that renders its copy only when asked may take long, or hang.
+pub fn start(owner: HWND, done: u32) {
+    if BUSY.swap(true, Ordering::AcqRel) {
+        sys::log("tray: clipboard conversion dropped, one is under way");
+        return;
+    }
+    let target = owner.0 as usize;
+    let work = move || {
+        let owner = HWND(target as *mut _);
+        let said = convert(owner);
+        *SAID.lock().unwrap() = Some(said);
+        BUSY.store(false, Ordering::Release);
+        let _ = unsafe { PostMessageW(Some(owner), done, WPARAM(0), LPARAM(0)) };
+    };
+    if std::thread::Builder::new().spawn(work).is_err() {
+        BUSY.store(false, Ordering::Release);
+        sys::log("tray: clipboard not converted, no thread");
     }
 }
 
-/// Converts what was copied. The title and text to tell the user.
-pub fn convert(owner: HWND) -> (&'static str, String) {
+pub fn said() -> Option<Said> {
+    SAID.lock().unwrap().take()
+}
+
+fn convert(owner: HWND) -> Said {
     let s = settings();
     let Some(open) = Open::new(owner) else {
         sys::log("tray: clipboard not converted, another program holds it");
         return ("Chưa chuyển mã được", "App khác đang giữ clipboard. Chọn lại sau giây lát.".into());
     };
-    let Some(text) = read(&open) else {
+    let Some(text) = read(&open, &s.from) else {
         sys::log("tray: clipboard not converted, too long");
         return ("Chưa chuyển mã được", "Đoạn chữ trong clipboard quá dài. Chép từng phần rồi chọn lại.".into());
     };
-    let sequence = unsafe { GetClipboardSequenceNumber() };
-    let copied = LAST.with_borrow(|last| convert_copied(&text, sequence, &s, last.as_ref()));
+    let ours = unsafe { GetClipboardOwner() }.is_ok_and(|w| w == owner);
+    let mut last = LAST.lock().unwrap();
+    let copied = convert_copied(&text, ours, &s, last.as_ref());
     let (said, title, more) = match copied {
         Copied::Converted(new) => {
             let done = write(&open, &new);
-            // Read once closed, when no change of ours is left to count.
-            drop(open);
-            let sequence = unsafe { GetClipboardSequenceNumber() };
-            LAST.set(done.then(|| Written::new(sequence, &new, &s)));
+            *last = done.then(|| Written::new(&new, &s));
             if done {
                 ("converted", "Đã chuyển mã clipboard", format!("{} → {}. Giờ chỉ cần dán; đậm, nghiêng và font không giữ lại.", s.from, s.to))
             } else {
