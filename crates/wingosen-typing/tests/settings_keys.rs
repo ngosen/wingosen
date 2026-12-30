@@ -155,27 +155,47 @@ fn tray_icon_values_mean_what_the_window_says() {
 
 #[test]
 fn the_taskbar_shows_one_v() {
-    use wingosen_typing::{mode_button_blank as blank, mode_button_wanted as button};
-    // Windows 11: the icon on the taskbar, or the button in its place.
-    for english in [false, true] {
-        assert!(!button(false, english, false, true, true));
-        assert!(button(false, english, false, false, true), "the icon is still behind the arrow");
-        assert!(button(false, english, false, true, false), "the program does not start with Windows");
-    }
+    use wingosen_typing::{button_only, mode_button_blank as blank, mode_button_wanted as button};
+    // Windows 11 under Vietnamese: the icon on the taskbar, or the button in its place.
+    assert!(!button(false, false, false, true, true));
+    assert!(button(false, false, false, false, true), "the icon is still behind the arrow");
+    assert!(button(false, false, false, true, false), "the program does not start with Windows");
     // Windows 10 under Vietnamese: the icon, wherever it is.
     assert!(!button(true, false, false, false, true));
     assert!(button(true, false, false, false, false), "the program is not running");
-    // Under English, Windows would put a V there that never turns to E.
-    assert!(button(true, true, false, false, true));
-    assert!(blank(true, true, true), "the icon shows V and E");
-    assert!(button(true, true, false, false, false));
-    assert!(!blank(true, true, false), "the program is not running");
-    assert!(!blank(false, true, true) && !blank(true, false, true));
+    // Under English, Windows would keep a V there that never turns to E.
+    for windows_10 in [false, true] {
+        for (placed, shown) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert!(button(windows_10, true, false, placed, shown));
+            assert!(!blank(windows_10, false, placed, shown));
+        }
+        assert!(blank(windows_10, true, true, true), "the icon shows V and E");
+        assert!(!blank(windows_10, true, true, false), "the button is the one V / E");
+    }
+    assert!(!blank(false, true, false, true), "the icon is still behind the arrow");
+    // The one keyboard of an English language: the button, and no icon.
+    assert!(button_only(true, false, true));
+    assert!(!button_only(false, false, true), "Windows' own keyboard has no button");
+    assert!(!button_only(true, true, true), "off the list, only the icon can tell");
+    assert!(!button_only(true, false, false), "the user turned the input indicator off");
     // Hidden: VIE alone.
     for windows_10 in [false, true] {
         assert!(!button(windows_10, false, true, true, true));
         assert!(!button(windows_10, false, true, false, false));
     }
+}
+
+#[test]
+fn a_version_fits_a_window_property() {
+    use wingosen_typing::{pack_version, unpack_version};
+    for (v, text) in [((1, 9, 7), "1.9.7"), ((0, 0, 1), "0.0.1"), ((127, 255, 65535), "127.255.65535")] {
+        let packed = pack_version(v.0, v.1, v.2).unwrap();
+        assert!(packed <= i32::MAX as usize, "{text}: a 32-bit app reads the same");
+        assert_eq!(unpack_version(packed), text);
+    }
+    assert_eq!(pack_version(0, 0, 0), None);
+    assert_eq!(pack_version(128, 0, 0), None);
+    assert_eq!(pack_version(1, 256, 0), None);
 }
 
 #[test]

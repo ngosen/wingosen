@@ -52,6 +52,9 @@ const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
 /// Property of that window while the icon is there. Must match wingosen-tsf's
 /// tray.rs.
 const ICON_SHOWN: PCWSTR = w!("NgoSenIconShown");
+/// Property of the window while the input method's button is the one V / E. Must match wingosen-tsf's
+/// `BUTTON_ONLY`.
+const BUTTON_ONLY: PCWSTR = w!("NgoSenButtonOnly");
 /// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
@@ -77,6 +80,13 @@ const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
 const MSG_APP_SWITCH_TAP: u32 = WM_APP + 0x107;
 /// From the DLL: the thread in wParam follows the UniKey style's mode.
 const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
+/// The input method's button was clicked, to switch V / E. Must match wingosen-tsf's `MSG_BUTTON`.
+const MSG_BUTTON: u32 = WM_APP + 0x109;
+/// An item of the button's menu that is this program's to do; wParam: 1 exit, 2 the newer version.
+/// Must match wingosen-tsf's `MSG_COMMAND`.
+const MSG_COMMAND: u32 = WM_APP + 0x10A;
+/// Property of the window: a newer version, for the button's menu. Must match wingosen-tsf's `NEWER`.
+const NEWER: PCWSTR = w!("NgoSenNewer");
 /// Set on this window while it wants `MSG_APP_SWITCH_TAP`.
 const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
 /// The switch key taken from Windows while this program runs (`own_mode::SwitchKey::saved`).
@@ -251,6 +261,10 @@ struct App {
     /// TrayIcon=hidden, and Ngo Sen listed under Vietnamese: no icon,
     /// everything else goes on.
     hidden: bool,
+    /// Ngo Sen is the only keyboard of the English language it is listed under.
+    alone: bool,
+    /// The input method's button in the input indicator is the one V / E: no icon here either.
+    button_only: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
@@ -434,8 +448,10 @@ pub fn main() {
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_OVERWRITTEN, MSGFLT_ALLOW, None);
-        // Not MSG_APP_SWITCH_TAP: only apps with higher rights send it.
+        // Not MSG_APP_SWITCH_TAP, which only apps with higher rights send, nor MSG_COMMAND, which
+        // would let an app container end this program.
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_FOLLOWS_MODE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_BUTTON, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
         // Told of a sign-out before the apps: as they close, windows left in
         // another keyboard come to the front and are read instead of the
@@ -454,6 +470,9 @@ pub fn main() {
     if sys::dword(LAST_LISTED).is_some_and(|l| l != 0) {
         sys::set_dword(LAST_LISTED, 0);
     }
+    let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
+    let alone = profiles::alone(home);
+    let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -461,9 +480,11 @@ pub fn main() {
             place_tries: 0,
             threads: Threads::default(),
             icons: None,
-            hidden: icon_hidden(home),
+            hidden: button_only || icon_hidden(home),
+            alone,
+            button_only,
             shown: None,
-            removed: sys::ngosen_listed() == Some(false) && overwritten.is_none(),
+            removed,
             overwritten: state::Overwritten::default(),
             lost,
             listed_under: under.flatten(),
@@ -641,6 +662,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             // Windows frees the input there.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        MSG_BUTTON => {
+            // Also while Windows 11 has the icon behind the arrow.
+            if with(|app| app.home != state::LANG_VI).unwrap_or(false) {
+                sys::log("tray: button clicked");
+                toggle();
+            }
+            LRESULT(0)
+        }
+        MSG_COMMAND => {
+            if with(|app| app.button_only).unwrap_or(false) {
+                sys::log(&format!("tray: menu command {}", wparam.0));
+                match wparam.0 {
+                    1 => exit(),
+                    2 => {
+                        if let Some(v) = known_update() {
+                            open_release(v);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            LRESULT(0)
         }
         MSG_OVERWRITTEN => {
             with(|app| app.overwritten());
@@ -874,6 +918,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         MSG_SETTINGS => {
             with(|app| {
                 app.follow_hidden();
+                app.tell_newer();
                 app.show(true);
                 app.follow_hotkey();
                 app.follow_switch_key();
@@ -906,8 +951,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
-            // A lighter taskbar, another scale, or TrayIcon changed.
-            with(|app| app.show(true));
+            // A lighter taskbar, another scale, or TrayIcon changed; the input indicator, too.
+            with(|app| {
+                app.follow_hidden();
+                app.show(true);
+            });
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CLOSE => {
@@ -922,7 +970,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.leave_style(true);
                 app.end_notice();
                 app.remove_icon();
-                let _ = unsafe { RemovePropW(hwnd, ICON_SHOWN) };
+                unsafe {
+                    let _ = RemovePropW(hwnd, ICON_SHOWN);
+                    let _ = RemovePropW(hwnd, BUTTON_ONLY);
+                    let _ = RemovePropW(hwnd, NEWER);
+                }
                 app.tell_icon("gone");
             });
             unsafe { PostQuitMessage(0) };
@@ -935,6 +987,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 with(|app| {
                     app.shown = None;
                     app.add_icon();
+                    app.follow_hidden();
                 });
                 return LRESULT(0);
             }
@@ -955,6 +1008,17 @@ impl App {
 
     /// The icon, or none when the user hides it.
     fn add_icon(&mut self) {
+        if self.button_only {
+            unsafe {
+                let _ = RemovePropW(self.hwnd, ICON_SHOWN);
+                let _ = SetPropW(self.hwnd, BUTTON_ONLY, Some(HANDLE(1 as *mut _)));
+            }
+            self.tell_newer();
+            self.tell_icon("left to the button");
+            self.show(true);
+            return;
+        }
+        let _ = unsafe { RemovePropW(self.hwnd, BUTTON_ONLY) };
         if self.hidden {
             // DLLs loaded before an upgrade show their own button while this
             // is not set.
@@ -982,6 +1046,18 @@ impl App {
         }
     }
 
+    /// The newer version, for the button's menu.
+    fn tell_newer(&self) {
+        match known_update().and_then(|v| wingosen_typing::pack_version(v.0, v.1, v.2)) {
+            Some(v) => {
+                let _ = unsafe { SetPropW(self.hwnd, NEWER, Some(HANDLE(v as *mut _))) };
+            }
+            None => {
+                let _ = unsafe { RemovePropW(self.hwnd, NEWER) };
+            }
+        }
+    }
+
     fn remove_icon(&mut self) {
         let data = self.data();
         unsafe {
@@ -991,13 +1067,14 @@ impl App {
         self.shown = None;
     }
 
-    /// Follows TrayIcon as soon as it is saved.
+    /// Follows TrayIcon as soon as it is saved, and the place the input method's button has.
     fn follow_hidden(&mut self) {
-        let hidden = icon_hidden(self.home);
-        if hidden == self.hidden {
+        let button_only = wingosen_typing::button_only(self.alone, self.removed, sys::input_indicator());
+        let hidden = button_only || icon_hidden(self.home);
+        if (hidden, button_only) == (self.hidden, self.button_only) {
             return;
         }
-        self.hidden = hidden;
+        (self.hidden, self.button_only) = (hidden, button_only);
         if hidden {
             self.remove_icon();
         } else {
@@ -1441,10 +1518,10 @@ impl App {
         }
     }
 
-    /// On Windows 10 the input method's own V / E is empty while the icon is there: the app in
-    /// front would otherwise only see to it at its next focus change.
+    /// The input method's own V / E is empty while the icon is there: the app in front would
+    /// otherwise only see to it at its next focus change.
     fn tell_icon(&self, what: &str) {
-        if self.win10 {
+        if self.win10 || self.home != state::LANG_VI {
             let told = mode::look_again();
             sys::log(&format!("tray: icon {what}, told {told:?}"));
         }
@@ -1492,6 +1569,8 @@ impl App {
         if self.threads.len() > state::PRUNE_AT {
             self.threads.retain(thread_alive);
         }
+        // The input indicator can be turned off and on in Windows' settings.
+        self.follow_hidden();
         self.show(false);
         self.check_update_soon();
         let since = self.last_scan.elapsed();
@@ -1772,6 +1851,7 @@ impl App {
         }
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
+        self.alone = profiles::alone(self.home);
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
@@ -1781,6 +1861,7 @@ impl App {
             self.enter_style(false);
             self.show(true);
         }
+        self.follow_hidden();
         if self.lost.is_none() && self.on_before_loss.take() == Some(true) && returned {
             self.owe_ngosen();
         }
@@ -1906,6 +1987,7 @@ impl App {
         let Some(latest) = found else { return };
         sys::set_dword(UPDATE_LAST_CHECK, sys::unix_now());
         sys::set_string(UPDATE_LATEST, &latest.to_string());
+        self.tell_newer();
         let announced = sys::string(UPDATE_ANNOUNCED).as_deref().and_then(Version::parse);
         if update_check_on() && update::announce(running(), latest, announced) {
             self.announce(latest);
@@ -2117,7 +2199,8 @@ fn toggle() {
         let waiting = app.back.take().and_then(|(before, _)| before);
         app.clicks.switched(waiting.unwrap_or(now));
         // The icon still shows what that one is about to undo.
-        (app.last_app, waiting.map_or(app.shown.is_some_and(|(v, _)| v), |b| b.on))
+        let shows = if app.button_only { on } else { app.shown.is_some_and(|(v, _)| v) };
+        (app.last_app, waiting.map_or(shows, |b| b.on))
     }) else {
         return;
     };

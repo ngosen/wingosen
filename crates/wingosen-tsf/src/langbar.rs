@@ -1,6 +1,7 @@
 //! The V button in the taskbar's input indicator. Windows switches between
 //! Vietnamese and English with its own keyboards (ENG/VIE), so the button
-//! only shows Ngó Sen is on; either click opens a small menu.
+//! only shows Ngó Sen is on; either click opens a small menu. Listed under
+//! English, it shows and switches Ngó Sen's own V / E.
 use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -22,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{BSTR, GUID, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result, implement, w};
 
 use crate::sta::Sta;
+use crate::tray::Command;
 use crate::{CLSID_WINGOSEN, config, guard};
 
 const MENU_ABOUT: u32 = 2;
@@ -32,6 +34,8 @@ const MENU_CAP_MACROS: u32 = 6;
 const MENU_RESTORE: u32 = 8;
 const MENU_DICTIONARY: u32 = 9;
 const MENU_SAVE_LOG: u32 = 7;
+const MENU_EXIT: u32 = 10;
+const MENU_UPDATE: u32 = 11;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
 /// After the input methods, which run from MENU_METHOD.
@@ -100,14 +104,16 @@ struct State {
     /// The window of the field being typed in, to hold the menu; cleared
     /// when the text service stops so the two do not keep each other alive.
     window: Option<Box<dyn Fn() -> Option<HWND>>>,
+    /// Switches V / E without the background program; cleared as well.
+    switch: Option<std::rc::Rc<dyn Fn()>>,
     detached: bool,
     /// Drawn empty: the tray icon shows V / E.
     blank: bool,
 }
 
 impl ModeButton {
-    pub fn new(window: Box<dyn Fn() -> Option<HWND>>, blank: bool) -> Self {
-        let state = State { sink: None, window: Some(window), detached: false, blank };
+    pub fn new(window: Box<dyn Fn() -> Option<HWND>>, switch: std::rc::Rc<dyn Fn()>, blank: bool) -> Self {
+        let state = State { sink: None, window: Some(window), switch: Some(switch), detached: false, blank };
         Self { state: Sta::new(state) }
     }
 
@@ -127,6 +133,7 @@ impl ModeButton {
     pub fn detach(&self) {
         let mut st = self.state.borrow_mut();
         st.window = None;
+        st.switch = None;
         st.sink = None;
         st.detached = true;
     }
@@ -142,6 +149,8 @@ impl ModeButton {
             MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
             MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
             MENU_SAVE_LOG => save_log(),
+            MENU_EXIT => crate::tray::tell_command(Command::Exit),
+            MENU_UPDATE => crate::tray::tell_command(Command::Update),
             id if id >= MENU_CHARSET => {
                 if let Some(name) = wingosen_typing::OUTPUT_CHARSETS.get((id - MENU_CHARSET) as usize) {
                     run_settings(&["--menu-set", "OutputCharset", name]);
@@ -182,6 +191,11 @@ impl ModeButton {
         };
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
         unsafe {
+            let items = crate::tray::menu_items().filter(|_| crate::tray::under_english() && !sandboxed());
+            if let Some(Some(newer)) = &items {
+                let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE as usize, &HSTRING::from(format!("Đã có bản {newer}, tải về…")));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
             // An app container can neither save a setting nor start the window.
             if !sandboxed() {
                 if let Ok(methods) = CreatePopupMenu() {
@@ -232,6 +246,10 @@ impl ModeButton {
             }
             let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG as usize, w!("Lưu nhật ký gõ"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT as usize, w!("Giới thiệu Ngó Sen"));
+            if items.is_some() {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+                let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT as usize, w!("Thoát Ngó Sen"));
+            }
             // Without it the menu stays open after a click elsewhere.
             let _ = SetForegroundWindow(owner);
             let id = TrackPopupMenuEx(
@@ -309,9 +327,23 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _area: *const RECT) -> Result<()> {
         guard("OnClick", || {
             config::detail(&format!("button: click {} at {},{}", click.0, pt.x, pt.y));
-            if click == TF_LBI_CLK_LEFT || click == TF_LBI_CLK_RIGHT {
-                self.popup_menu(pt);
+            if click != TF_LBI_CLK_LEFT && click != TF_LBI_CLK_RIGHT {
+                return Ok(());
             }
+            // Under English the button stands in for the icon, and answers as it does. The menu
+            // stays the app's own: Windows shows an X while the program is in front.
+            if click == TF_LBI_CLK_LEFT && crate::tray::under_english() && !self.state.borrow().blank {
+                if crate::tray::tell_click() {
+                    return Ok(());
+                }
+                // An app container may not find a program that runs, and would leave it behind.
+                let switch = self.state.borrow().switch.clone().filter(|_| !sandboxed());
+                if let Some(switch) = switch {
+                    switch();
+                    return Ok(());
+                }
+            }
+            self.popup_menu(pt);
             Ok(())
         })
     }
