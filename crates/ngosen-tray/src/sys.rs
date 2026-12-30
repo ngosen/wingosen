@@ -363,11 +363,21 @@ pub fn windows_10() -> bool {
         .is_some_and(|b| b < 22000)
 }
 
-/// Whether the taskbar shows the input indicator, which holds the input method's button. Windows 10
-/// lets the user turn it off; there its windows are looked at, as Windows 11 has none. A taskbar
-/// not there yet counts as showing it.
+/// Whether the taskbar shows the input indicator, which holds the input method's button. The desktop
+/// language bar takes its place, and may itself be hidden. Windows 10 also lets the user turn it off;
+/// there its windows are looked at, as Windows 11 has none. A taskbar not there yet counts as
+/// showing it.
 pub fn input_indicator() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, IsWindowVisible};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, FindWindowW, IsWindowVisible, SPI_GETSYSTEMLANGUAGEBAR, SystemParametersInfoW,
+    };
+    let mut bar = windows_core::BOOL::default();
+    let read = unsafe {
+        SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, Some((&mut bar as *mut windows_core::BOOL).cast()), Default::default())
+    };
+    if read.is_ok() && bar.as_bool() {
+        return false;
+    }
     let find = |parent, class| unsafe { FindWindowExW(Some(parent), None, class, PCWSTR::null()) }.ok();
     let Some(notify) = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok().and_then(|bar| find(bar, w!("TrayNotifyWnd")))
     else {

@@ -30,7 +30,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetMessageTime, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    DispatchMessageW, GetMessageTime, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, GetPropW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -80,8 +80,7 @@ const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
 const MSG_APP_SWITCH_TAP: u32 = WM_APP + 0x107;
 /// From the DLL: the thread in wParam follows the UniKey style's mode.
 const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
-/// The input method's button was clicked; wParam: 1 with the right button. Must match wingosen-tsf's
-/// `MSG_BUTTON`.
+/// The input method's button was clicked, to switch V / E. Must match wingosen-tsf's `MSG_BUTTON`.
 const MSG_BUTTON: u32 = WM_APP + 0x109;
 /// An item of the button's menu that is this program's to do; wParam: 1 exit, 2 the newer version.
 /// Must match wingosen-tsf's `MSG_COMMAND`.
@@ -665,15 +664,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         MSG_BUTTON => {
-            if with(|app| app.button_only).unwrap_or(false) {
-                sys::log(&format!("tray: button clicked, right {}", wparam.0));
-                if wparam.0 == 1 {
-                    let mut pt = POINT::default();
-                    let _ = unsafe { GetCursorPos(&mut pt) };
-                    show_menu(hwnd, pt);
-                } else {
-                    toggle();
-                }
+            // Also while Windows 11 has the icon behind the arrow.
+            if with(|app| app.home != state::LANG_VI).unwrap_or(false) {
+                sys::log("tray: button clicked");
+                toggle();
             }
             LRESULT(0)
         }
@@ -2665,10 +2659,6 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, pt.x, pt.y, hwnd, None);
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        // The button shows an X while this program is in front.
-        if with(|app| app.button_only) == Some(true) && GetForegroundWindow() == hwnd {
-            give_focus(with(|app| app.last_app).unwrap_or_default());
-        }
         if id.0 as usize == MENU_UPDATE {
             if let Some(v) = update {
                 open_release(v);

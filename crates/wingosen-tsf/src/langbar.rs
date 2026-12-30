@@ -330,15 +330,14 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
             if click != TF_LBI_CLK_LEFT && click != TF_LBI_CLK_RIGHT {
                 return Ok(());
             }
-            // Under English the button stands in for the icon, and answers as it does.
-            if crate::tray::under_english() && !self.state.borrow().blank {
-                // The menu is the app's own where it can be: Windows shows an X for the program's.
-                let left = click == TF_LBI_CLK_LEFT;
-                if (left || sandboxed()) && crate::tray::tell_click(!left) {
+            // Under English the button stands in for the icon, and answers as it does. The menu
+            // stays the app's own: Windows shows an X while the program is in front.
+            if click == TF_LBI_CLK_LEFT && crate::tray::under_english() && !self.state.borrow().blank {
+                if crate::tray::tell_click() {
                     return Ok(());
                 }
                 let switch = self.state.borrow().switch.clone();
-                if left && let Some(switch) = switch {
+                if let Some(switch) = switch {
                     switch();
                     return Ok(());
                 }

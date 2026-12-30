@@ -46,7 +46,7 @@ const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
 /// Property of the program's window while the button in the input indicator is the one V / E. Must
 /// match ngosen-tray's `BUTTON_ONLY`.
 const BUTTON_ONLY: PCWSTR = w!("NgoSenButtonOnly");
-/// That button was clicked; wParam: 1 with the right button. Must match ngosen-tray's `MSG_BUTTON`.
+/// That button was clicked, to switch V / E. Must match ngosen-tray's `MSG_BUTTON`.
 const MSG_BUTTON: u32 = WM_APP + 0x109;
 /// An item of the button's menu that is the program's to do; wParam: a `Command`. Must match
 /// ngosen-tray's `MSG_COMMAND`.
@@ -82,25 +82,19 @@ pub fn menu_items() -> Option<Option<String>> {
 }
 
 pub fn tell_command(command: Command) {
-    if let Some(hwnd) = button_only() {
-        send(hwnd, MSG_COMMAND, command as usize);
-    }
-}
-
-/// Hands a click on the button to the program; false when it is not running or shows its own icon.
-pub fn tell_click(right: bool) -> bool {
-    button_only().is_some_and(|hwnd| send(hwnd, MSG_BUTTON, right as usize))
-}
-
-fn send(hwnd: HWND, msg: u32, what: usize) -> bool {
+    let Some(hwnd) = button_only() else { return };
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        // Its menu closes on a click elsewhere only from the front.
-        let allowed = AllowSetForegroundWindow(pid).is_ok();
-        crate::config::detail(&format!("button: {msg:#x} {what} handed over, may come to the front {allowed}"));
-        PostMessageW(Some(hwnd), msg, WPARAM(what), LPARAM(0)).is_ok()
+        // For the browser or the message it may show.
+        let _ = AllowSetForegroundWindow(pid);
+        let _ = PostMessageW(Some(hwnd), MSG_COMMAND, WPARAM(command as usize), LPARAM(0));
     }
+}
+
+/// Hands a click on the button to the program, which keeps the mode too; false when it is not running.
+pub fn tell_click() -> bool {
+    window().is_some_and(|hwnd| unsafe { PostMessageW(Some(hwnd), MSG_BUTTON, WPARAM(0), LPARAM(0)) }.is_ok())
 }
 
 /// Asks the program to save the typing log; false when it is not running or
