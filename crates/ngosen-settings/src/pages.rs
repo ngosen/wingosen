@@ -522,7 +522,7 @@ fn typing(s: &State) -> Vec<Block> {
             "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
         }
         Some(Style::Alone) => {
-            "Như Kiểu UniKey, và bỏ bàn phím tiếng Anh của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì bàn phím đó trở lại."
+            "Như Kiểu UniKey, và bỏ bàn phím Anh, Việt của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì chúng trở lại."
         }
         Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
     };
