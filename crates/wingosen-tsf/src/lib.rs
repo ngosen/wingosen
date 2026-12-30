@@ -22,14 +22,18 @@ mod tray;
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Once;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use windows::Win32::Foundation::{
-    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, E_UNEXPECTED, HINSTANCE, S_FALSE,
+    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, E_UNEXPECTED, HINSTANCE, HMODULE, S_FALSE,
 };
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
+};
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
-use windows_core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
+use windows_core::{BOOL, GUID, HRESULT, IUnknown, Interface, PCWSTR, Ref, Result, implement};
 
 /// COM class id of the text service.
 pub const CLSID_WINGOSEN: GUID = GUID::from_u128(0xfef335c1_45c7_4881_bd3f_eff4de739b68);
@@ -80,6 +84,7 @@ impl IClassFactory_Impl for Factory_Impl {
             if outer.is_some() {
                 return Err(CLASS_E_NOAGGREGATION.into());
             }
+            stay_loaded();
             let unknown: IUnknown = service::TextService::new().into();
             unsafe { unknown.query(iid, object).ok() }
         })
@@ -110,8 +115,23 @@ extern "system" fn DllGetClassObject(
     r.map(|()| HRESULT(0)).unwrap_or_else(|e| e.code())
 }
 
-/// The DLL stays loaded once a text service is created; TSF keeps TIPs
-/// for the life of the thread anyway.
+/// Keeps this DLL loaded until the process ends. `DllCanUnloadNow` is not
+/// enough: the last `CoUninitialize` of a process frees every COM DLL without
+/// asking, with our threads still running. PuTTY opened from WinSCP crashed
+/// that way at start (#371).
+fn stay_loaded() {
+    static PIN: Once = Once::new();
+    PIN.call_once(|| {
+        let mut module = HMODULE::default();
+        let address = PCWSTR(stay_loaded as *const () as *const u16);
+        let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
+        if let Err(e) = unsafe { GetModuleHandleExW(flags, address, &mut module) } {
+            config::log(&format!("DLL not pinned: {e}"));
+        }
+    });
+}
+
+/// Never while COM asks; see `stay_loaded` for when it does not.
 #[unsafe(no_mangle)]
 extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
