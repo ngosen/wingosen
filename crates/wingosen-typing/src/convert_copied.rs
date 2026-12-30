@@ -57,6 +57,8 @@ pub fn convert_copied(text: &str, ours: bool, settings: &ConvertSettings, last: 
     let mut settings = settings.clone();
     let mut in_target = false;
     if let Some(last) = last.filter(|l| ours && l.is_still(text)) {
+        // The chosen source no longer matters: the result is in the charset it was written in.
+        settings.from = last.settings.from.clone();
         if last.settings == settings || last.settings.to == settings.to && !settings.changes_letters() {
             return Copied::AlreadyConverted;
         }
@@ -68,12 +70,14 @@ pub fn convert_copied(text: &str, ours: bool, settings: &ConvertSettings, last: 
     if not_in_source(text, &settings) {
         return Copied::NotInSource;
     }
-    if in_target {
+    // Text with some marks apart may have others joined.
+    if in_target && settings.from != "Unicode tổ hợp" {
         return Copied::InTarget;
     }
     let joined = (settings.from == "Unicode tổ hợp").then(|| join_shapes(text));
     match convert(joined.as_deref().unwrap_or(text), &settings) {
         Some(new) if new != text => Copied::Converted { text: new, from: settings.from },
+        _ if in_target => Copied::InTarget,
         _ => Copied::Same,
     }
 }
@@ -154,6 +158,8 @@ mod tests {
         let last = Written::new("SSeta", &s);
         assert!(matches!(convert_copied("SSeta", true, &s, None), Copied::Converted { .. }));
         assert_eq!(convert_copied("SSeta", true, &s, Some(&last)), Copied::AlreadyConverted);
+        let source_only = ConvertSettings { from: "VNI Windows".into(), ..s.clone() };
+        assert_eq!(convert_copied("SSeta", true, &source_only, Some(&last)), Copied::AlreadyConverted);
         let upper = ConvertSettings { case: 1, ..s };
         assert_eq!(convert_copied("SSeta", true, &upper, Some(&last)), converted("SSETA", "Unicode"));
     }
@@ -164,6 +170,15 @@ mod tests {
         // "Xin chào, không lạnh, Mặt" as a Mac writes it: the dot stands before the breve.
         let mac = "Xin cha\u{300}o, kho\u{302}ng la\u{323}nh, Ma\u{323}\u{306}t";
         assert_eq!(convert_copied(mac, false, &s, None), converted("Xin chaøo, khoâng laïnh, Maët", "Unicode tổ hợp"));
+    }
+
+    #[test]
+    fn marks_partly_apart_are_all_put_apart() {
+        let s = settings("TCVN3 (ABC)", "Unicode tổ hợp");
+        let apart = convert("Cộng hoà xã hội chủ nghĩa", &settings("Unicode", "Unicode tổ hợp")).unwrap();
+        let mixed = "Cộng hoà xã hội chu\u{309} nghĩa";
+        assert_eq!(convert_copied(mixed, false, &s, None), converted(&apart, "Unicode tổ hợp"));
+        assert_eq!(convert_copied(&apart, false, &s, None), Copied::InTarget);
     }
 
     #[test]

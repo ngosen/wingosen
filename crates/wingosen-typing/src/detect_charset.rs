@@ -41,7 +41,9 @@ pub fn detect_charset(text: &str, chosen: &str) -> Option<String> {
     let ((best, name, well), (second, _, also)) = (&read[0], &read[1]);
     // The same one again and again, as Swedish "på", is no more evidence than once. Unicode has letters no
     // old charset has.
-    let telling: HashSet<char> = well.difference(also).flat_map(|w| w.chars()).filter(|c| !c.is_ascii()).collect();
+    let telling = letters(well.difference(also));
+    // Words that read well only in the other charset: a text pasted together from two.
+    let mixed = letters(also.difference(well)).len() >= 2;
     let enough = match (*name, chosen) {
         ("Unicode", _) => 1,
         // Swedish "än så": text the user takes for Unicode needs more to be taken for anything else.
@@ -49,9 +51,14 @@ pub fn detect_charset(text: &str, chosen: &str) -> Option<String> {
         _ => 2,
     };
     // Names and foreign words read badly in every charset.
-    let sure = best * 4 >= all * 3 && *best >= second + 2 && second * 5 <= best * 3 && telling.len() >= enough;
+    let sure = best * 4 >= all * 3 && *best >= second + 2 && second * 5 <= best * 3 && telling.len() >= enough && !mixed;
     let apart = *name == "Unicode" && text.contains(is_mark);
     sure.then(|| if apart { "Unicode tổ hợp" } else { *name }.to_owned())
+}
+
+/// The different letters beyond ASCII in `words`.
+fn letters<'a>(words: impl Iterator<Item = &'a &'a str>) -> HashSet<char> {
+    words.flat_map(|w| w.chars()).filter(|c| !c.is_ascii()).collect()
 }
 
 /// The old charsets put letters on signs such as "µ", "¸" and the soft hyphen.
@@ -200,6 +207,11 @@ mod tests {
         for text in ["", "plan A-101", "có", "chó ý", "déjà vu", "Größe", "naïve café", "25 °C ± 2", "© 2026", "så er det på på på", "4 · 2 × 6 ÷ 3 = 16"] {
             assert_eq!(detect_charset(text, "TCVN3 (ABC)"), None, "{text}");
         }
+    }
+
+    #[test]
+    fn is_not_sure_of_a_text_in_two_charsets() {
+        assert_eq!(detect_charset("Độc lập tự do hạnh phúc — TiÕng ViÖt", "TCVN3 (ABC)"), None);
     }
 
     #[test]
