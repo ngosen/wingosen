@@ -65,7 +65,7 @@ Linux; `ui/` places, draws and answers for it.
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none; not a saved setting, it changes Windows' keys aside. Or a chord of the user's own, Alt+Z ready-made or one pressed in a box that opens under the row: the box says what the chord costs before it is used, refuses chords every app needs, names well-known clashes and asks Windows whether another program holds it. The chord is SwitchHotkey, held by the tray program, which writes the one Windows gave it to SwitchHotkeyHeld; Windows' own key is then none), "Cách chuyển Anh/Việt" (Theo Windows or Kiểu UniKey; where Windows lists the keyboard, so not a saved setting either), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none; not a saved setting, it changes Windows' keys aside. Or a chord of the user's own, Alt+Z ready-made or one pressed in a box that opens under the row: the box says what the chord costs before it is used, refuses chords every app needs, names well-known clashes and asks Windows whether another program holds it. The chord is SwitchHotkey, held by the tray program, which writes the one Windows gave it to SwitchHotkeyHeld; Windows' own key is then none), "Cách chuyển Anh/Việt" (Theo Windows or Kiểu UniKey; where Windows lists the keyboard, so not a saved setting either), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa lỗi trượt phím" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -81,7 +81,7 @@ Linux; `ui/` places, draws and answers for it.
 - Nâng cao: groups that open, "Sửa chữ" open at first; which are open is kept while
   the window is.
   - Sửa chữ: "Sửa lỗi hỏi, ngã" (FixMisspellings, on by default as on Linux), "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
-    lần; disabled while not learning), "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), "Ưu tiên từ tiếng Anh trùng phím" (PreferEnglish, off as on Linux;
+    lần; disabled while not learning), "Giữ nguyên từ không phải tiếng Việt" (AutoNonVnRestore, on as on Linux), "Ưu tiên từ tiếng Anh trùng phím" (PreferEnglish, off as on Linux;
     disabled without Telex or restoring, and its line says so), and Phím chốt chữ.
     With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
     from its sentence, as the core does not tie its guesses to this switch, so the line says so.
@@ -95,10 +95,10 @@ Linux; `ui/` places, draws and answers for it.
   DictionaryWords, are a REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a
   newer built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
   One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
-  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it, nor does Đoán dấu add marks to
+  Vietnamese, so it keeps its marks, and "Sửa lỗi trượt phím" never changes it, nor does Đoán dấu add marks to
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
-  list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
-  khôi phục từ gõ sai" is off.
+  list. A line says when the switch is off while there are words, or that only guessing uses them while "Giữ
+  nguyên từ không phải tiếng Việt" is off.
 - Theo từng app: settings of single apps, on a page of its own rather than under Nâng cao, laid out as on Linux. A list
   of the apps that have some, each a row with its name and what differs ("VNI · TCVN3 (ABC)", "Luôn tắt tiếng Việt").
   A row opens in place, in a frame with what it opens to, one at a time, to three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with
@@ -263,7 +263,7 @@ there meanwhile, it shows the input method's own V button, unless the icon is hi
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", no longer in the window), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
-"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Chữ của tôi" (EnableDictionary). A submenu
+"Giữ nguyên từ không phải tiếng Việt" (AutoNonVnRestore) and "Chữ của tôi" (EnableDictionary). A submenu
 "Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
 field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.

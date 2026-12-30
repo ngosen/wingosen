@@ -2679,7 +2679,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(menu, if capitals { MF_STRING | MF_CHECKED } else { MF_STRING }, MENU_CAPITALS, w!("Tự viết hoa"));
         // Unset means on, as the DLL reads it.
         let restore = if sys::dword(w!("AutoNonVnRestore")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let _ = AppendMenuW(menu, restore, MENU_RESTORE, w!("Tự khôi phục từ gõ sai"));
+        let _ = AppendMenuW(menu, restore, MENU_RESTORE, w!("Giữ nguyên từ không phải tiếng Việt"));
         // On only at 1, as the DLL reads it.
         let dictionary = if sys::dword(w!("EnableDictionary")) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY, w!("Chữ của tôi"));

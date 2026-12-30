@@ -179,11 +179,11 @@ def save():
     """Every setting of the two pages: written, told, undone."""
     reset(FixTypos=1)
     start()
-    for page, switches in (('Gõ chữ', [('Sửa chữ gõ sai', 'FixTypos', '1 0 1'),
+    for page, switches in (('Gõ chữ', [('Sửa lỗi trượt phím', 'FixTypos', '1 0 1'),
                                        ('Học từ chữ bạn gõ', 'LearnDiacritics', 'unset 0 unset')]),
                            ('Nâng cao', [('Sửa lỗi hỏi, ngã', 'FixMisspellings', 'unset 0 unset'),
                                          ('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
-                                         ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
+                                         ('Giữ nguyên từ không phải tiếng Việt', 'AutoNonVnRestore', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
         u(f"Go '{page}'; $x=Pat 'Bảng mã và cách bỏ dấu' $E; if($x){{$x.Expand()}}")
@@ -199,13 +199,13 @@ def save():
                                   f"Start-Sleep -m 200; $b=Val {name}; $s=(Pat '{label}' $V).Current.Value; "
                                   f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$b | $s | $(Val {name})\""),
               f'{want} | {item} | unset')
-    check('the message goes by itself', u("(Pat 'Tự khôi phục từ gõ sai' $T).Toggle(); $a=Told 'Hoàn tác'; "
+    check('the message goes by itself', u("(Pat 'Giữ nguyên từ không phải tiếng Việt' $T).Toggle(); $a=Told 'Hoàn tác'; "
                                           "Start-Sleep 7; \"$a $(Told 'Hoàn tác')\""), '1 0')
     check('a change made elsewhere shows on coming back', u(
         "Set-ItemProperty $K AutoNonVnRestore 1 -Type DWord; [void](New-Object -ComObject WScript.Shell).AppActivate('Program Manager'); "
         "$n=Start-Process charmap -PassThru; Start-Sleep 2; Stop-Process $n; Start-Sleep -m 300; "
         "[void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep 1; "
-        "(Pat 'Tự khôi phục từ gõ sai' $T).Current.ToggleState"), 'On')
+        "(Pat 'Giữ nguyên từ không phải tiếng Việt' $T).Current.ToggleState"), 'On')
     front()
     keys('CTRL+z')
     check('no undo over a newer value', u('Val AutoNonVnRestore'), '1')
@@ -544,7 +544,7 @@ def keyboard():
     check('tab order', ' > '.join(seen), ' > '.join([
         'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Phím chuyển Anh/Việt [ComboBox]',
         'Cách chuyển Anh/Việt [ComboBox]', 'Khởi động cùng Windows [Button]',
-        'Sửa chữ gõ sai [Button]',
+        'Sửa lỗi trượt phím [Button]',
         'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ thử [Edit]', 'Gõ chữ [TabItem]']))
     shot('focus')
     keys('TAB', 'TAB', ' ')

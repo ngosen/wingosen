@@ -238,7 +238,7 @@ impl ModeButton {
                 let capitals = if config::capital_options().any() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, capitals, MENU_CAPITALS as usize, w!("Tự viết hoa"));
                 let restore = if config::restore_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
-                let _ = AppendMenuW(menu, restore, MENU_RESTORE as usize, w!("Tự khôi phục từ gõ sai"));
+                let _ = AppendMenuW(menu, restore, MENU_RESTORE as usize, w!("Giữ nguyên từ không phải tiếng Việt"));
                 let dictionary = if config::dictionary_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY as usize, w!("Chữ của tôi"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -403,7 +403,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 add(MENU_MACROS, if config::macros_on() { TF_LBMENUF_CHECKED } else { 0 }, "Gõ tắt")?;
                 add(MENU_CAP_MACROS, if config::capitalize_macros_on() { TF_LBMENUF_CHECKED } else { 0 }, "Viết hoa theo chữ tắt")?;
                 add(MENU_CAPITALS, if config::capital_options().any() { TF_LBMENUF_CHECKED } else { 0 }, "Tự viết hoa")?;
-                add(MENU_RESTORE, if config::restore_on() { TF_LBMENUF_CHECKED } else { 0 }, "Tự khôi phục từ gõ sai")?;
+                add(MENU_RESTORE, if config::restore_on() { TF_LBMENUF_CHECKED } else { 0 }, "Giữ nguyên từ không phải tiếng Việt")?;
                 add(MENU_DICTIONARY, if config::dictionary_on() { TF_LBMENUF_CHECKED } else { 0 }, "Chữ của tôi")?;
                 add(0, TF_LBMENUF_SEPARATOR, "")?;
                 add(MENU_SETTINGS, 0, "Cài đặt…")?;
