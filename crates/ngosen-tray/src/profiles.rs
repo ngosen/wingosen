@@ -40,14 +40,18 @@ pub fn activate_ngosen(home: u16) -> Result<()> {
 }
 
 /// Whether Ngo Sen is under English with no plain keyboard on in that language: it types both, and
-/// Windows' key between keyboards has nowhere to go.
-pub fn alone(home: u16) -> bool {
+/// Windows' key between keyboards has nowhere to go. None when Windows does not tell.
+pub fn alone(home: u16) -> Option<bool> {
+    if home == LANG_VI {
+        return Some(false);
+    }
     let read = || -> Result<bool> {
         let profiles = unsafe { manager()?.EnumProfiles(0)? };
         loop {
             let mut p = [TF_INPUTPROCESSORPROFILE::default()];
             let mut got = 0u32;
-            if unsafe { profiles.Next(&mut p, &mut got) }.is_err() || got == 0 {
+            unsafe { profiles.Next(&mut p, &mut got) }?;
+            if got == 0 {
                 return Ok(true);
             }
             let p = p[0];
@@ -57,7 +61,7 @@ pub fn alone(home: u16) -> bool {
             }
         }
     };
-    home != LANG_VI && read().unwrap_or(false)
+    read().inspect_err(|e| crate::sys::log(&format!("tray: keyboards not read: {e}"))).ok()
 }
 
 /// Switches to the user's first keyboard in another language, US English

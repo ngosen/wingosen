@@ -1816,7 +1816,7 @@ pub fn open(what: Open) {
         assert!(!hwnd.is_null(), "no window");
         let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
         let zero: RECT = std::mem::zeroed();
-        let state = State { open: [FIRST_GROUP].into(), windows10: sys::windows10(), ..State::default() };
+        let state = State { open: [FIRST_GROUP].into(), windows10: sys::windows10(), vietnamese_windows: crate::checks::vietnamese_windows(), ..State::default() };
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 state,
