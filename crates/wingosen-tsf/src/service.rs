@@ -449,6 +449,8 @@ struct Inner {
     /// Macro keys with symbols: the keys since a word start, the clicks seen
     /// at the last key, and the replacement planned for this Space.
     symbols: SymbolRun,
+    /// See `window_feed`.
+    late: wingosen_typing::LateText,
     symbol_presses: Option<u32>,
     /// Cứu chữ, see `retype`.
     rescue: Rescue,
@@ -683,6 +685,7 @@ impl TextService {
                 quick: QuickPunct::default(),
                 quick_presses: None,
                 symbols: SymbolRun::default(),
+                late: Default::default(),
                 symbol_presses: None,
                 rescue: Rescue::default(),
                 symbol_at: 0,
@@ -1861,7 +1864,7 @@ impl TextService_Impl {
                 return None;
             }
             let hwnd = imm::focus()?;
-            let feed = imm::document_feed(hwnd)?;
+            let feed = self.window_feed(hwnd)?;
             if !self.window_takes_symbol(hwnd, &feed) {
                 return None;
             }
@@ -2206,8 +2209,8 @@ impl TextService_Impl {
         }
         if is_imm_emulated(ctx) {
             return self.wants_window(ctx)
-                && imm::focus().and_then(|hwnd| Some((hwnd, imm::document_feed(hwnd)?))).is_some_and(|(hwnd, feed)| {
-                    (feed.is_edit_control() || imm_end_safe(&self.inner.borrow(), &feed, hwnd))
+                && imm::focus().and_then(|hwnd| Some((hwnd, self.window_feed(hwnd)?))).is_some_and(|(hwnd, feed)| {
+                    (feed.is_edit_control() || self.window_takes_symbol(hwnd, &feed))
                         && feed.before().chars().next_back().is_none_or(wingosen_typing::breaks_word)
                 });
         }
@@ -2486,7 +2489,8 @@ impl TextService_Impl {
         if feed.is_edit_control() {
             return !feed.has_selection() && imm::edit_takes_back(hwnd);
         }
-        imm_end_safe(&self.inner.borrow(), feed, hwnd)
+        let inner = self.inner.borrow();
+        imm_end_safe(&inner, feed, hwnd) || drawn_macro_safe(&inner, feed, hwnd)
     }
 
     /// `symbol_write` through the app's window: false leaves the key to it.
@@ -2494,9 +2498,17 @@ impl TextService_Impl {
         let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
-        let Some(feed) = imm::document_feed(hwnd) else { return false };
+        let Some(feed) = self.window_feed(hwnd) else { return false };
         if !self.window_takes_symbol(hwnd, &feed) || !wingosen_typing::at_word_start(&feed.before(), &edit.run) {
             return false;
+        }
+        if draws_own_field(&feed, hwnd) {
+            self.write_drawn(hwnd, &edit.key, edit.key.chars().count(), &edit.written());
+            if edit.end.is_none() {
+                self.inner.borrow_mut().late.forget();
+            }
+            self.symbol_written(edit.end);
+            return true;
         }
         if !feed.is_edit_control() {
             let chars = edit.key.chars().count();
@@ -2607,7 +2619,7 @@ impl TextService_Impl {
                 return None;
             }
             let hwnd = imm::focus()?;
-            let feed = imm::document_feed(hwnd)?;
+            let feed = self.window_feed(hwnd)?;
             if !feed.is_edit_control() || feed.has_selection() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
                 return None;
             }
@@ -2659,7 +2671,7 @@ impl TextService_Impl {
     fn window_quick(&self, edit: QuickEdit, planned: usize) -> bool {
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
-        let Some(feed) = imm::document_feed(hwnd) else { return false };
+        let Some(feed) = self.window_feed(hwnd) else { return false };
         if !feed.is_edit_control() || feed.has_selection() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
             return false;
         }
@@ -2842,6 +2854,19 @@ impl TextService_Impl {
             && imm::focus().is_some_and(|hwnd| imm::is_scintilla(hwnd) || imm::is_edit_class(hwnd))
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
+        {
+            return plan;
+        }
+        // A window that draws its own fields: only a macro is written there,
+        // as letters are. Its text is not read for it when there is none.
+        if !composing
+            && !pending
+            && !self.has_queue(ctx)
+            && !modifier_down()
+            && wingosen_typing::word_macros_on()
+            && !self.uses_composition(ctx)
+            && self.wants_window(ctx)
+            && let Some(plan) = self.plan_drawn_macro(vk)
         {
             return plan;
         }
@@ -3906,7 +3931,7 @@ impl TextService_Impl {
         if !imm::edit_takes_back(hwnd) {
             return None;
         }
-        let feed = imm::document_feed(hwnd).filter(|f| f.is_edit_control() && !f.has_selection())?;
+        let feed = self.window_feed(hwnd).filter(|f| f.is_edit_control() && !f.has_selection())?;
         let inner = self.inner.borrow();
         let last = inner.retoned.as_ref().filter(|l| {
             l.ctx == ctx_id(ctx)
@@ -4155,7 +4180,7 @@ impl TextService_Impl {
     /// keeps the keys of the letters left.
     fn follow_window_backspace(&self) {
         let Some(hwnd) = imm::focus() else { return };
-        let Some(feed) = imm::document_feed(hwnd) else { return };
+        let Some(feed) = self.window_feed(hwnd) else { return };
         // A SendInput rewrite's Backspaces come back as keys, and nothing
         // tells them from the user's (another key may arrive first). Edit
         // controls rewrite without keys, so theirs are the user's.
@@ -4167,6 +4192,53 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         check_document(&mut inner, hwnd);
         sync_word(&mut inner, &before);
+    }
+
+    /// The window's document feed, brought up to the last key where the window
+    /// draws its own field and may answer with what an earlier frame showed.
+    /// Waiting for it does not help: Opencode's text follows once it is done
+    /// with the key in hand.
+    fn window_feed(&self, hwnd: HWND) -> Option<imm::Feed> {
+        let feed = imm::document_feed(hwnd)?;
+        // Another way of writing gives the app its own answer back.
+        if !draws_own_field(&feed, hwnd) || self.inner.borrow().transitory != Transitory::MessageChars {
+            return Some(feed);
+        }
+        let seen = feed.before();
+        let place = clickwatch::start().then(|| (hwnd.0 as usize, clickwatch::presses()));
+        let text = self.inner.borrow_mut().late.read(place, now_ms(), seen.clone());
+        if text == seen {
+            return Some(feed);
+        }
+        config::detail("feed: a frame late, text taken from the keys");
+        Some(feed.with_before(&text))
+    }
+
+    /// Learns from the first edits whether the window's answers are late.
+    fn ask_if_late(&self, hwnd: HWND, feed: &imm::Feed) {
+        if draws_own_field(feed, hwnd) && self.inner.borrow().late.asks() && self.window_feed(hwnd).is_some() {
+            self.inner.borrow_mut().late.asked();
+        }
+    }
+
+    /// Tells `window_feed` what a key does to the text: `passed` to the app,
+    /// or written by us, which the writer tells.
+    fn note_late(&self, vk: usize, passed: bool) {
+        if is_toggle_or_shift(vk) {
+            return;
+        }
+        let typed = letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()).filter(|_| !modifier_down());
+        // Shift+Space may be an editor command.
+        let typed = typed.filter(|c| *c != ' ' || !key_down(VK_SHIFT.0));
+        let mut inner = self.inner.borrow_mut();
+        match typed {
+            Some(c) if passed => inner.late.wrote(now_ms(), 0, c.encode_utf8(&mut [0; 4])),
+            Some(_) => {}
+            // Enter with a word to write first: forgotten once it is written.
+            None if !passed && vk == VK_RETURN.0 as usize => {}
+            None if passed && vk == VK_BACK.0 as usize && !modifier_down() => inner.late.wrote(now_ms(), 1, ""),
+            None => inner.late.forget(),
+        }
     }
 
     fn wants_window(&self, ctx: &ITfContext) -> bool {
@@ -4182,7 +4254,7 @@ impl TextService_Impl {
     /// not report its text (Edge): the context then takes the TSF path.
     fn plan_imm(&self, ctx: &ITfContext, ch: char) -> Option<Plan> {
         let hwnd = imm::focus()?;
-        let Some(feed) = imm::document_feed(hwnd) else {
+        let Some(feed) = self.window_feed(hwnd) else {
             config::detail("imm: no document feed, TSF path");
             return None;
         };
@@ -4205,7 +4277,7 @@ impl TextService_Impl {
     /// word when ending it changes it. None as in `plan_imm`.
     fn plan_imm_end(&self, ctx: &ITfContext, c: char) -> Option<Plan> {
         let hwnd = imm::focus()?;
-        let feed = imm::document_feed(hwnd)?;
+        let feed = self.window_feed(hwnd)?;
         let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         inner.via_window.insert(ctx_id(ctx));
@@ -4225,11 +4297,32 @@ impl TextService_Impl {
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
+    /// Plans a word end, or Enter, that expands a macro in a window that
+    /// draws its own fields. None leaves the key to the other routes.
+    fn plan_drawn_macro(&self, vk: usize) -> Option<Plan> {
+        let end = match vk {
+            _ if vk == VK_RETURN.0 as usize => None,
+            // Shift+Space may be an editor command.
+            0x20 if key_down(VK_SHIFT.0) => return None,
+            _ => Some(word_end_char(vk)?),
+        };
+        let hwnd = imm::focus().filter(|h| !imm::is_scintilla(*h) && !imm::is_edit_class(*h))?;
+        let feed = self.window_feed(hwnd)?;
+        let before = feed.before();
+        let mut inner = self.inner.borrow_mut();
+        if trailing_word(&before).is_none_or(str::is_empty) || !check_clicks(&mut inner) || !drawn_macro_safe(&inner, &feed, hwnd) {
+            return None;
+        }
+        sync_word(&mut inner, &before);
+        inner.word.set_guess_writes(false);
+        inner.word.end_expands(end).then_some(end.map_or(Plan::ImmLine, Plan::Imm))
+    }
+
     /// Plans Enter through the app's window: the word is rewritten first
     /// when Enter changes it. None as in `plan_imm`.
     fn plan_imm_line(&self, ctx: &ITfContext) -> Option<Plan> {
         let hwnd = imm::focus()?;
-        let feed = imm::document_feed(hwnd)?;
+        let feed = self.window_feed(hwnd)?;
         let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         inner.via_window.insert(ctx_id(ctx));
@@ -4252,13 +4345,22 @@ impl TextService_Impl {
         inner.word.set_guess_writes(writes);
     }
 
+    /// Puts `insert` in place of the last `del_chars` characters of `word` in
+    /// a window that draws its own field, as keys the window handles before
+    /// this returns.
+    fn write_drawn(&self, hwnd: HWND, word: &str, del_chars: usize, insert: &str) {
+        imm::send_backspaces(hwnd, utf16_len_of_last_chars(word, del_chars));
+        imm::send_chars(hwnd, insert);
+        self.inner.borrow_mut().late.wrote(now_ms(), del_chars, insert);
+    }
+
     /// Enter through the app's window: the word is rewritten as Enter ends
     /// it, if it still is one that changes. The key itself is left to the
     /// app either way.
     fn end_line_in_window(&self) {
         let done = (|| {
             let hwnd = imm::focus()?;
-            let feed = imm::document_feed(hwnd)?;
+            let feed = self.window_feed(hwnd)?;
             let text = feed.before();
             let before = trailing_word(&text)?;
             let new = {
@@ -4266,10 +4368,13 @@ impl TextService_Impl {
                 // Enter changes.
                 let mut inner = self.inner.borrow_mut();
                 check_document(&mut inner, hwnd);
-                let safe = check_clicks(&mut inner) && imm_end_safe(&inner, &feed, hwnd);
+                let drawn = draws_own_field(&feed, hwnd);
+                let safe = check_clicks(&mut inner) && if drawn { drawn_macro_safe(&inner, &feed, hwnd) } else { imm_end_safe(&inner, &feed, hwnd) };
                 sync_word(&mut inner, &text);
-                Self::set_line_end_flags(&mut inner, &feed, hwnd);
-                if !safe || !inner.word.line_end_changes() {
+                if !drawn {
+                    Self::set_line_end_flags(&mut inner, &feed, hwnd);
+                }
+                if !safe || !(if drawn { inner.word.end_expands(None) } else { inner.word.line_end_changes() }) {
                     return None;
                 }
                 // Previewed: typed into the engine only once the edit is
@@ -4282,6 +4387,9 @@ impl TextService_Impl {
                 // Room for the line break too: Enter must still type it.
                 imm::edit_fits(hwnd, &feed, delete, &format!("{insert}\r\n"))
                     && imm::replace_in_edit(hwnd, &feed, delete, insert)
+            } else if draws_own_field(&feed, hwnd) {
+                self.write_drawn(hwnd, before, del_chars, insert);
+                true
             } else if imm::scintilla_changeable(hwnd, del_chars) {
                 imm::scintilla_undo_group(hwnd, true);
                 imm::scintilla_replace_before(hwnd, del_chars, insert);
@@ -4316,7 +4424,7 @@ impl TextService_Impl {
         let routed = self.wants_window(ctx)
             && self.inner.borrow().transitory == Transitory::MessageChars
             && (imm::is_scintilla(hwnd) || (imm::is_edit_class(hwnd) && imm::edit_takes_back(hwnd)));
-        let feed = if routed { imm::document_feed(hwnd) } else { None };
+        let feed = if routed { self.window_feed(hwnd) } else { None };
         let mut inner = self.inner.borrow_mut();
         let here = feed.as_ref().is_some_and(|feed| {
             window_back_here(&inner, hwnd, feed) && imm_end_safe(&inner, feed, hwnd)
@@ -4333,7 +4441,7 @@ impl TextService_Impl {
     /// False leaves the Backspace to the app.
     fn take_back_in_window(&self, hwnd: HWND) -> bool {
         let edit = Some(hwnd).and_then(|hwnd| {
-            let feed = imm::document_feed(hwnd)?;
+            let feed = self.window_feed(hwnd)?;
             // Checked again: a plugin may have moved the caret, or added a
             // selection or another caret, since the plan.
             {
@@ -4406,7 +4514,7 @@ impl TextService_Impl {
         let start = std::time::Instant::now();
         let Some(hwnd) = imm::focus() else { return false };
         let separator = self.inner.borrow_mut().word.is_word_end(ch);
-        let feed = imm::document_feed(hwnd);
+        let feed = self.window_feed(hwnd);
         let before = feed.as_ref().map(|f| f.before()).unwrap_or_default();
         let (Some(feed), Some(word)) = (feed.as_ref(), trailing_word(&before)) else {
             // Claimed, a separator must still arrive: IMM32 apps may not
@@ -4422,7 +4530,8 @@ impl TextService_Impl {
                 // ending changes. Else the key is sent as it is: once claimed,
                 // IMM32 apps may not get it back.
                 check_document(&mut inner, hwnd);
-                let safe = check_clicks(&mut inner) && imm_end_safe(&inner, feed, hwnd);
+                let drawn = draws_own_field(feed, hwnd);
+                let safe = check_clicks(&mut inner) && if drawn { drawn_macro_safe(&inner, feed, hwnd) } else { imm_end_safe(&inner, feed, hwnd) };
                 sync_word(&mut inner, &before);
                 // Text styled as protected refuses deletion: previewed first,
                 // so a word left alone keeps its keys.
@@ -4432,11 +4541,14 @@ impl TextService_Impl {
                     let (del_chars, insert) = suffix_edit(word, new);
                     if feed.is_edit_control() {
                         imm::edit_fits(hwnd, feed, utf16_len_of_last_chars(word, del_chars), insert)
+                    } else if drawn {
+                        true
                     } else {
                         imm::scintilla_changeable(hwnd, del_chars)
                     }
                 };
-                if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
+                let changes = if drawn { inner.word.end_expands(Some(ch)) } else { inner.word.end_changes(ch) };
+                if safe && changes && fits(&inner.word.end_word(ch)) {
                     rewrite = true;
                     inner.word.type_key(ch, word).to_owned()
                 } else {
@@ -4504,6 +4616,11 @@ impl TextService_Impl {
             }
             Transitory::SendInput => imm::send_input(delete, insert),
         };
+        {
+            let mut inner = self.inner.borrow_mut();
+            if done { inner.late.wrote(now_ms(), del_chars, insert) } else { inner.late.forget() }
+        }
+        self.ask_if_late(hwnd, feed);
         // Where the Space dropped keys or a letter broke a short word, the
         // Backspace right after brings them back if the text before the caret
         // still ends the same.
@@ -4512,7 +4629,7 @@ impl TextService_Impl {
             && self.inner.borrow().word.can_take_back()
             && caret_after.is_some()
             && imm::window_caret(hwnd) == caret_after)
-            .then(|| imm::document_feed(hwnd))
+            .then(|| self.window_feed(hwnd))
             .flatten()
             .map(|feed| {
                 let before = feed.before();
@@ -4654,8 +4771,19 @@ impl TextService_Impl {
         if let Some(ctx) = ctx {
             if !self.english_macros_here(ctx) {
                 self.inner.borrow_mut().symbols.forget();
-            } else if let Some(plan) = self.plan_symbol(ctx, vk) {
-                return if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { plan };
+            } else {
+                // Letters are followed from a text read before them.
+                if letter_for(vk).is_some()
+                    && self.inner.borrow().late.is_empty()
+                    && is_imm_emulated(ctx)
+                    && self.wants_window(ctx)
+                    && let Some(hwnd) = imm::focus().filter(|h| !imm::is_scintilla(*h) && !imm::is_edit_class(*h))
+                {
+                    let _ = self.window_feed(hwnd);
+                }
+                if let Some(plan) = self.plan_symbol(ctx, vk) {
+                    return if self.plan_paste(ctx, vk, plan) { Plan::Paste } else { plan };
+                }
             }
         }
         self.english_plan(ctx, vk)
@@ -5222,6 +5350,7 @@ impl TextService_Impl {
     /// A key left to the app (Backspace, arrows, Home/End) may move the
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
+        self.note_late(vk, plan == Plan::Pass);
         self.note_slash_key(vk);
         // VK_PROCESSKEY and VK_PACKET carry text, ours included (SendInput).
         let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
@@ -6569,6 +6698,7 @@ impl TextService_Impl {
             inner.slash.moved();
             inner.queued = None;
             inner.terminal.focus();
+            inner.late.forget();
             // A word kept for its window is checked at the next key instead.
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
@@ -6717,6 +6847,28 @@ fn imm_edit_rewrites() -> bool {
     imm::focus().is_some_and(|hwnd| {
         imm::document_feed(hwnd).is_some_and(|feed| feed.is_edit_control()) && imm::edit_takes_rewrites(hwnd)
     })
+}
+
+/// Whether the window draws the field itself: neither an Edit control nor
+/// Scintilla.
+fn draws_own_field(feed: &imm::Feed, hwnd: HWND) -> bool {
+    !feed.is_edit_control() && !imm::is_scintilla(hwnd)
+}
+
+/// Whether a macro may be written in a window that draws its own field. Such
+/// a window cannot say whether it holds a selection or several carets, but
+/// the word was typed whole just now: Backspaces and characters do to it what
+/// the letters did. Not where the keys go another way, nor when the text read
+/// may lack the last of them.
+fn drawn_macro_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
+    inner.transitory == Transitory::MessageChars
+        && !inner.as_keys
+        && !inner.console
+        && !inner.sent_keys
+        && !config::excel()
+        && draws_own_field(feed, hwnd)
+        && !inner.late.unsure()
+        && !feed.char_after().is_some_and(is_word_char)
 }
 
 fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
@@ -7173,6 +7325,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.inner.borrow().english {
                 self.tap_down(wparam.0);
                 let plan = self.plan_english_all(pic.as_ref(), wparam.0);
+                self.note_late(wparam.0, plan == Plan::Pass);
                 self.inner.borrow_mut().tested = Some((wparam.0, plan));
                 self.follow_english_key(pic.as_ref(), wparam.0, lparam.0, plan == Plan::Pass, true);
                 return Ok((plan != Plan::Pass).into());
@@ -7221,7 +7374,14 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 // Ctrl and Shift come here without OnTestKeyDown.
                 self.tap_down(wparam.0);
                 let tested = self.inner.borrow_mut().tested.take().filter(|(vk, _)| *vk == wparam.0);
-                let plan = tested.map_or_else(|| self.plan_english_all(pic.as_ref(), wparam.0), |(_, plan)| plan);
+                let plan = tested.map_or_else(
+                    || {
+                        let plan = self.plan_english_all(pic.as_ref(), wparam.0);
+                        self.note_late(wparam.0, plan == Plan::Pass);
+                        plan
+                    },
+                    |(_, plan)| plan,
+                );
                 self.follow_english_key(pic.as_ref(), wparam.0, lparam.0, plan == Plan::Pass, false);
                 let Some(ctx) = pic.as_ref() else {
                     return Ok(matches!(plan, Plan::Behind(c) if self.queue_keys(0, &c.to_string())).into());
@@ -7349,6 +7509,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // app move focus (EN_CHANGE), and Enter belongs here.
                     let target = imm::focus();
                     self.end_line_in_window();
+                    self.inner.borrow_mut().late.forget();
                     // Enter goes on to the app, behind the word: sent again,
                     // as an IMM32 app drops a key claimed and handed back.
                     is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam))
@@ -7571,6 +7732,7 @@ fn firefox_drops(vk: usize) -> bool {
 /// What new typing settings make stale: words and keys kept for the
 /// caret's place, which were typed for the old settings.
 fn forget_kept_words(inner: &mut Inner) {
+    inner.late.forget();
     inner.word.moved();
     // A tone taken back with the old settings' keys.
     inner.retoned = None;
@@ -8234,7 +8396,7 @@ impl TextService_Impl {
         }
         if self.wants_window(ctx)
             && let Some(hwnd) = imm::focus()
-            && let Some(feed) = imm::document_feed(hwnd)
+            && let Some(feed) = self.window_feed(hwnd)
             && !feed.has_selection()
         {
             let mut inner = self.inner.borrow_mut();
