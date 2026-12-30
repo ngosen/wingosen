@@ -38,10 +38,10 @@ fn settings() -> ConvertSettings {
     )
 }
 
-/// The menu's item, which names the charsets as they are chosen on another page.
+/// The menu's item, which names the target as it is chosen on another page. The source is told
+/// afterwards, as the text may be in another than the chosen one.
 pub fn label() -> String {
-    let s = settings();
-    format!("Chuyển mã clipboard: {} → {}", s.from, s.to)
+    format!("Chuyển mã clipboard sang {}", settings().to)
 }
 
 /// Closes the clipboard on every way out.
@@ -231,12 +231,13 @@ fn convert(owner: HWND) -> Said {
     let ours = unsafe { GetClipboardOwner() }.is_ok_and(|w| w == owner);
     let mut last = LAST.lock().unwrap();
     let copied = convert_copied(&text, ours, &s, last.as_ref());
+    let read_in = if let Copied::Converted { from, .. } = &copied { from.clone() } else { s.from.clone() };
     let (said, title, more) = match copied {
-        Copied::Converted(new) => {
+        Copied::Converted { text: new, from } => {
             let done = write(&open, &new, &s.to);
             *last = done.then(|| Written::new(&new, &s));
             if done {
-                ("converted", "Đã chuyển mã clipboard", format!("{} → {}. Giờ chỉ cần dán; đậm, nghiêng và font không giữ lại.", s.from, s.to))
+                ("converted", "Đã chuyển mã clipboard", format!("{} → {}. Giờ chỉ cần dán; đậm, nghiêng và font không giữ lại.", from, s.to))
             } else {
                 ("not written", "Chưa chuyển mã được", "Windows không cho ghi vào clipboard. Chép lại rồi thử lần nữa.".into())
             }
@@ -252,6 +253,11 @@ fn convert(owner: HWND) -> Said {
             "Chưa chuyển mã",
             format!("Đoạn này có chữ không thuộc {}. Chọn lại bảng mã gốc ở Cài đặt, trang Chuyển mã.", s.from),
         ),
+        Copied::InTarget => (
+            "in the target charset",
+            "Không cần chuyển mã",
+            format!("Đoạn này đã là {} rồi: chỉ cần dán.", s.to),
+        ),
         Copied::AlreadyConverted => (
             "already converted",
             "Đoạn này vừa chuyển mã xong",
@@ -259,6 +265,6 @@ fn convert(owner: HWND) -> Said {
         ),
     };
     // Never the text itself.
-    sys::log(&format!("tray: clipboard {} -> {}: {said}", s.from, s.to));
+    sys::log(&format!("tray: clipboard {read_in} -> {}: {said}", s.to));
     (title, more)
 }

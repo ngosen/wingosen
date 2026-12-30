@@ -1,6 +1,7 @@
 //! Converting the text in the clipboard: what one press of the tray menu's item does with it.
 
 use crate::convert::{ConvertSettings, convert, not_in_source};
+use crate::detect_charset::detect_charset;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The clipboard as the last conversion left it. A second press would read its result as text in the
@@ -36,7 +37,11 @@ fn hash(text: &str) -> u64 {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Copied {
-    Converted(String),
+    Converted {
+        text: String,
+        /// The charset it was read in: the chosen one, or another it surely is in.
+        from: String,
+    },
     NoText,
     /// The same in both charsets.
     Same,
@@ -44,6 +49,8 @@ pub enum Copied {
     NotInSource,
     /// The last conversion's result, picked again.
     AlreadyConverted,
+    /// It is in the target charset as it is.
+    InTarget,
 }
 
 /// What to put in the clipboard for `text`. `ours`: nothing was copied since `last` was written. The
@@ -55,11 +62,22 @@ pub fn convert_copied(text: &str, ours: bool, settings: &ConvertSettings, last: 
     if last.is_some_and(|l| ours && l.repeats(settings) && l.is_still(text)) {
         return Copied::AlreadyConverted;
     }
-    if not_in_source(text, settings) {
+    let mut settings = settings.clone();
+    if settings.from != settings.to
+        && let Some(found) = detect_charset(text, &settings.from)
+        // Letters followed by marks are found as "Unicode" too.
+        && !(found == "Unicode" && settings.from.starts_with("Unicode"))
+    {
+        if found == settings.to {
+            return Copied::InTarget;
+        }
+        settings.from = found;
+    }
+    if not_in_source(text, &settings) {
         return Copied::NotInSource;
     }
-    match convert(text, settings) {
-        Some(new) if new != text => Copied::Converted(new),
+    match convert(text, &settings) {
+        Some(new) if new != text => Copied::Converted { text: new, from: settings.from },
         _ => Copied::Same,
     }
 }
@@ -73,12 +91,37 @@ mod tests {
         convert_settings(Some(from), Some(to), None, None)
     }
 
+    fn converted(text: &str, from: &str) -> Copied {
+        Copied::Converted { text: text.into(), from: from.into() }
+    }
+
+    #[test]
+    fn a_text_surely_in_another_charset_is_read_in_it() {
+        let s = settings("TCVN3 (ABC)", "Unicode");
+        assert_eq!(convert_copied("Coäng hoaø xaõ hoäi", false, &s, None), converted("Cộng hoà xã hội", "VNI Windows"));
+        // "có" in VNI, "cú" in TCVN3: as chosen.
+        assert_eq!(convert_copied("có", false, &s, None), converted("cú", "TCVN3 (ABC)"));
+    }
+
+    #[test]
+    fn a_text_already_in_the_target_is_left_alone() {
+        let s = settings("Unicode", "TCVN3 (ABC)");
+        assert_eq!(convert_copied("Céng hoµ x· héi", false, &s, None), Copied::InTarget);
+    }
+
+    #[test]
+    fn unicode_letters_followed_by_marks_are_joined() {
+        let s = settings("Unicode tổ hợp", "Unicode");
+        let apart = convert("Cộng hoà xã hội", &settings("Unicode", "Unicode tổ hợp")).unwrap();
+        assert_eq!(convert_copied(&apart, false, &s, None), converted("Cộng hoà xã hội", "Unicode tổ hợp"));
+    }
+
     #[test]
     fn converts_from_the_chosen_charset() {
         let s = settings("TCVN3 (ABC)", "Unicode");
-        assert_eq!(convert_copied("Céng hoµ x· héi", false, &s, None), Copied::Converted("Cộng hoà xã hội".into()));
+        assert_eq!(convert_copied("Céng hoµ x· héi", false, &s, None), converted("Cộng hoà xã hội", "TCVN3 (ABC)"));
         let s = settings("Unicode", "TCVN3 (ABC)");
-        assert_eq!(convert_copied("Cộng hoà xã hội", false, &s, None), Copied::Converted("Céng hoµ x· héi".into()));
+        assert_eq!(convert_copied("Cộng hoà xã hội", false, &s, None), converted("Céng hoµ x· héi", "Unicode"));
     }
 
     #[test]
@@ -86,7 +129,8 @@ mod tests {
         let s = settings("TCVN3 (ABC)", "Unicode");
         assert_eq!(convert_copied("", false, &s, None), Copied::NoText);
         assert_eq!(convert_copied("plan A-101", false, &s, None), Copied::Same);
-        assert_eq!(convert_copied("Cộng hoà xã hội", false, &s, None), Copied::NotInSource);
+        assert_eq!(convert_copied("Cộng hoà xã hội", false, &s, None), Copied::InTarget);
+        assert_eq!(convert_copied("Phở 24", false, &s, None), Copied::NotInSource);
     }
 
     #[test]
@@ -94,7 +138,7 @@ mod tests {
         let s = settings("Unicode", "TCVN3 (ABC)");
         let last = Written::new("cã", &s);
         // Read as Unicode once more it would change again.
-        assert!(matches!(convert_copied("cã", true, &s, None), Copied::Converted(_)));
+        assert!(matches!(convert_copied("cã", true, &s, None), Copied::Converted { .. }));
         assert_eq!(convert_copied("cã", true, &s, Some(&last)), Copied::AlreadyConverted);
     }
 
@@ -102,24 +146,24 @@ mod tests {
     fn a_new_copy_is_converted_even_with_the_same_text() {
         let s = settings("Unicode", "TCVN3 (ABC)");
         let last = Written::new("cã", &s);
-        assert!(matches!(convert_copied("cã", false, &s, Some(&last)), Copied::Converted(_)));
-        assert!(matches!(convert_copied("có", true, &s, Some(&last)), Copied::Converted(_)));
+        assert!(matches!(convert_copied("cã", false, &s, Some(&last)), Copied::Converted { .. }));
+        assert!(matches!(convert_copied("có", true, &s, Some(&last)), Copied::Converted { .. }));
     }
 
     #[test]
     fn a_change_of_case_is_not_repeated() {
         let s = ConvertSettings { from: "Unicode".into(), to: "Unicode".into(), case: 4, strip_diacritics: false };
         let last = Written::new("SSeta", &s);
-        assert!(matches!(convert_copied("SSeta", true, &s, None), Copied::Converted(_)));
+        assert!(matches!(convert_copied("SSeta", true, &s, None), Copied::Converted { .. }));
         assert_eq!(convert_copied("SSeta", true, &s, Some(&last)), Copied::AlreadyConverted);
         let upper = ConvertSettings { case: 1, ..s };
-        assert_eq!(convert_copied("SSeta", true, &upper, Some(&last)), Copied::Converted("SSETA".into()));
+        assert_eq!(convert_copied("SSeta", true, &upper, Some(&last)), converted("SSETA", "Unicode"));
     }
 
     #[test]
     fn the_result_can_be_turned_back() {
         let last = Written::new("cã", &settings("Unicode", "TCVN3 (ABC)"));
         let back = settings("TCVN3 (ABC)", "Unicode");
-        assert_eq!(convert_copied("cã", true, &back, Some(&last)), Copied::Converted("có".into()));
+        assert_eq!(convert_copied("cã", true, &back, Some(&last)), converted("có", "TCVN3 (ABC)"));
     }
 }

@@ -63,17 +63,18 @@ fn vietnamese_letters() -> impl Iterator<Item = char> {
 /// charsets, Windows 1258 included, read as text never hold one. False for
 /// a Unicode source.
 pub fn not_in_source(text: &str, settings: &ConvertSettings) -> bool {
-    if settings.from.starts_with("Unicode") {
-        return false;
-    }
-    if text.chars().any(|c| MARKS.contains(&c)) {
-        return true;
+    let never = never_written(&settings.from);
+    text.chars().any(|c| never.contains(&c))
+}
+
+/// The Vietnamese letters and marks that text in `charset` never holds.
+pub(crate) fn never_written(charset: &str) -> Vec<char> {
+    if charset.starts_with("Unicode") {
+        return Vec::new();
     }
     let letters: String = vietnamese_letters().collect();
-    let Some(written) = convert_text(&letters, "Unicode", &settings.from, LetterCase::Keep, false) else {
-        return false;
-    };
-    text.chars().any(|c| letters.contains(c) && !written.contains(c))
+    let Some(written) = convert_plain(&letters, "Unicode", charset) else { return Vec::new() };
+    letters.chars().filter(|c| !written.contains(*c)).chain(MARKS).collect()
 }
 
 /// The combining marks of Vietnamese: the five tones (grave and acute also
@@ -86,6 +87,11 @@ const MARKS: [char; 10] =
 pub fn convert(text: &str, settings: &ConvertSettings) -> Option<String> {
     let case = LetterCase::from_index(settings.case as i32)?;
     convert_text(text, &settings.from, &settings.to, case, settings.strip_diacritics)
+}
+
+/// `text` in another charset, with its letter case and diacritics kept.
+pub(crate) fn convert_plain(text: &str, from: &str, to: &str) -> Option<String> {
+    convert_text(text, from, to, LetterCase::Keep, false)
 }
 
 /// One change to make in the text, in UTF-16 units from its start.
