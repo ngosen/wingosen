@@ -1775,8 +1775,9 @@ function Register-SignInTask {
         $action = New-ScheduledTaskAction -Execute (Join-Path $Dest $TrayExe) -Argument '--sign-in'
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
-        # Priority 4 is an app's; a task's own 7 is below that.
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+        # Priority 4 is an app's; a task's own 7 is below that. One run for each user signed in: the
+        # program itself keeps to one copy a session.
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel -Priority 4
         Register-ScheduledTask -TaskName $SignInTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     } catch {
         # The Run entry still starts it, later.
@@ -1784,7 +1785,12 @@ function Register-SignInTask {
     }
 }
 function Unregister-SignInTask {
-    try { Unregister-ScheduledTask -TaskName $SignInTask -Confirm:$false -ErrorAction Stop } catch {}
+    if (-not (Get-ScheduledTask -TaskName $SignInTask -ErrorAction SilentlyContinue)) { return }
+    try {
+        Unregister-ScheduledTask -TaskName $SignInTask -Confirm:$false -ErrorAction Stop
+    } catch {
+        Write-Host "The task '$SignInTask' in Task Scheduler is left; remove it by hand: $_" -ForegroundColor Yellow
+    }
 }
 
 function Test-TrayStartsAtSignIn {

@@ -290,7 +290,10 @@ pub fn starts_at_sign_in() -> bool {
     const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
     let mut record = [0u8; 32];
     let first = read(HKEY_CURRENT_USER, APPROVED, w!("NgoSen"), RRF_RT_REG_BINARY, &mut record).filter(|n| *n > 0).map(|_| record[0]);
-    crate::state::starts_at_sign_in(string_at(HKEY_CURRENT_USER, RUN, w!("NgoSen")).is_some(), first)
+    // DisableCurrentUserRun, for the user or the machine.
+    const POLICY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer");
+    let barred = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().any(|root| dword_at(root, POLICY, w!("DisableCurrentUserRun")) == Some(1));
+    crate::state::starts_at_sign_in(string_at(HKEY_CURRENT_USER, RUN, w!("NgoSen")).is_some(), first, barred)
 }
 
 /// A string from HKCU\Software\NgoSen.

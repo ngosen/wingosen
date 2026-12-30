@@ -539,8 +539,9 @@ impl<B> Clicks<B> {
 /// Whether Windows runs the Run entry at a sign-in: it is there, and the record Task Manager's Startup
 /// list keeps beside it is none or starts with an even byte. The task that starts this program ahead
 /// of that entry goes by it too.
-pub fn starts_at_sign_in(entry: bool, record: Option<u8>) -> bool {
-    entry && record.is_none_or(|b| b.is_multiple_of(2))
+/// `barred`: a policy keeps Windows from running the user's Run entries at all.
+pub fn starts_at_sign_in(entry: bool, record: Option<u8>, barred: bool) -> bool {
+    entry && !barred && record.is_none_or(|b| b.is_multiple_of(2))
 }
 
 pub const ICON_LOOK_MS: u32 = 3000;
@@ -1035,10 +1036,11 @@ mod tests {
 
     #[test]
     fn the_early_start_goes_by_the_switch_of_the_run_entry() {
-        assert!(starts_at_sign_in(true, None));
-        assert!(starts_at_sign_in(true, Some(2)) && starts_at_sign_in(true, Some(6)));
-        assert!(!starts_at_sign_in(true, Some(3)) && !starts_at_sign_in(true, Some(7)), "switched off in Task Manager or the settings");
-        assert!(!starts_at_sign_in(false, None), "the entry was removed");
+        assert!(starts_at_sign_in(true, None, false));
+        assert!(starts_at_sign_in(true, Some(2), false) && starts_at_sign_in(true, Some(6), false));
+        assert!(!starts_at_sign_in(true, Some(3), false) && !starts_at_sign_in(true, Some(7), false), "switched off in Task Manager or the settings");
+        assert!(!starts_at_sign_in(false, None, false), "the entry was removed");
+        assert!(!starts_at_sign_in(true, None, true), "a managed PC that runs no Run entries");
     }
 
     #[test]
