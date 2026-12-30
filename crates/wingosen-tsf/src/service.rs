@@ -355,10 +355,10 @@ struct Inner {
     /// The last key's context guesses, see `set_guess_here`.
     guess_here: bool,
     mode: EditMode,
-    /// `mode` was switched to Composition for Chromium web content
+    /// `mode` was switched to Composition for Chromium or Firefox content
     /// (`compose_in_chromium`), not set by the user.
     chromium_composes: bool,
-    /// Whether each Chromium context was a URL field at its last word start
+    /// Whether each browser context was a URL field at its last word start
     /// (`compose_in_chromium`).
     url_fields: HashMap<usize, bool>,
     transitory: Transitory,
@@ -1074,6 +1074,10 @@ impl TextService_Impl {
     /// `<input type=url>` edits in place too), and bars in popups of their
     /// own such as the find bar. Electron and WebView2 apps, which have
     /// neither, always compose.
+    /// Firefox pages compose for the same reason: a letter passed to the page
+    /// is not in the text it reports until about 5 to 20 ms later, and an
+    /// edit made before that put the word's end inside it (#367). Its address
+    /// bar, told by its URL scope alone, edits in place around suggestions.
     /// Checked per key: the focus window may not exist yet when the service
     /// activates, and one browser thread holds both.
     fn compose_in_chromium(&self, ctx: &ITfContext) {
@@ -1085,9 +1089,15 @@ impl TextService_Impl {
                 return;
             }
         }
-        let Some(focus) = imm::focus().filter(|h| imm::is_chromium(*h)) else { return };
-        let browser = config::browser_process();
-        let popup = browser && imm::is_owned_popup(focus);
+        let Some(focus) = imm::focus() else { return };
+        let mozilla = imm::is_mozilla(focus);
+        if !mozilla && !imm::is_chromium(focus) {
+            return;
+        }
+        let browser = mozilla || config::browser_process();
+        // Firefox's find bar is in the main window, and its popups draw a
+        // composition plain.
+        let popup = browser && !mozilla && imm::is_owned_popup(focus);
         // Read again at each word's first key: Chromium shares a context
         // between fields of one kind and gives the scope of the focused one.
         let id = ctx_id(ctx);
@@ -1112,12 +1122,17 @@ impl TextService_Impl {
             inner.chromium_composes = true;
             drop(inner);
             start_composition_mode();
-            config::log("chromium window: composition mode");
+            config::log(if mozilla { "firefox page: composition mode" } else { "chromium window: composition mode" });
         } else if own_field && inner.chromium_composes {
             inner.mode = EditMode::Auto;
             inner.chromium_composes = false;
-            config::log(if popup { "chromium popup bar: in place" } else { "chromium url field: in place" });
+            config::log(if popup { "chromium popup bar: in place" } else { "browser url field: in place" });
         }
+    }
+
+    /// Whether this is a Firefox page, which composes (`compose_in_chromium`).
+    fn firefox_composes(&self) -> bool {
+        self.inner.borrow().chromium_composes && imm::focus().is_some_and(imm::is_mozilla)
     }
 
     fn uses_composition(&self, ctx: &ITfContext) -> bool {
@@ -3943,7 +3958,9 @@ impl TextService_Impl {
     /// Shift is held there, which would make the keys sent select and cut.
     fn retones_composed(&self, ctx: &ITfContext) -> bool {
         self.rewrites_committed(ctx)
-            || (config::browser_process() && self.inner.borrow().chromium_composes && !is_imm_emulated(ctx) && !key_down(VK_SHIFT.0))
+            || (((config::browser_process() && self.inner.borrow().chromium_composes) || self.firefox_composes())
+                && !is_imm_emulated(ctx)
+                && !key_down(VK_SHIFT.0))
     }
 
     /// Writes a planned retone on a composition route, with no composition
@@ -5252,6 +5269,9 @@ impl TextService_Impl {
             self.inner.borrow_mut().word.moved();
         }
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
+            // A Firefox page shows the new line only after a letter typed
+            // right behind Enter: that letter must not join the word before.
+            let new_line = vk == VK_RETURN.0 as usize && self.firefox_composes();
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
             inner.set_lock_boundary(false);
@@ -5261,7 +5281,7 @@ impl TextService_Impl {
                 inner.expect = sep.then(String::new);
                 // An app may show it only after the next letter came (Teams
                 // after a paste): that letter must not join the word before.
-                inner.after_commit = sep;
+                inner.after_commit = sep || new_line;
             }
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
@@ -6138,9 +6158,9 @@ impl TextService_Impl {
 
 
     /// Whether Backspace right after a word end could take it back here,
-    /// so Space may drop keys: Chromium fields (transitory, not IMM32),
-    /// where a composition can be started again over the word to bring
-    /// them back. Not in fields that hide their text, nor in IMM32 windows
+    /// so Space may drop keys: Chromium fields (transitory, not IMM32) and
+    /// Firefox pages, where a composition can be started again over the word
+    /// to bring them back. Not in fields that hide their text, nor in IMM32 windows
     /// (Excel's cell editor). Shift is the caller's: only Shift+Space is
     /// left to the app.
     fn composition_gives_back(&self, ctx: &ITfContext) -> bool {
@@ -6159,9 +6179,9 @@ impl TextService_Impl {
             // As-keys apps take nothing back (`plan_take_back`).
             && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
-            // Chromium composes over the text before the caret; Word keeps a
-            // direct edit there (`rewrites_committed`).
-            && (is_transitory(ctx) || self.rewrites_committed(ctx))
+            // Chromium and Firefox compose over the text before the caret;
+            // Word keeps a direct edit there (`rewrites_committed`).
+            && (is_transitory(ctx) || self.firefox_composes() || self.rewrites_committed(ctx))
             && !is_imm_emulated(ctx)
             // Without the click watch Backspace cannot tell the caret stayed:
             // keys dropped could not come back.
@@ -7404,9 +7424,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         self.end_composition_at_line_end(ctx);
                     }
                     // Enter always goes on to the app, behind the word: sent
-                    // again where an IMM32 app drops a key claimed and handed
-                    // back, as for `EndComposition`.
-                    is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
+                    // again where an IMM32 app or Firefox drops a key claimed
+                    // and handed back, as for `EndComposition`.
+                    (is_imm_emulated(ctx) || firefox_drops(wparam.0))
+                        && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
                 }
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so
@@ -7426,10 +7447,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word
-                    // (Java). Word drops some keys too (`word_drops`). Send the
-                    // key again behind the word; it comes back here with no
-                    // composition and goes through.
-                    let sent = (emulated || word_drops(wparam.0)) && target.is_some_and(|h| repost::key(h, wparam, lparam));
+                    // (Java). Firefox drops keys as well (`firefox_drops`), and
+                    // Word some (`word_drops`). Send the key again behind the
+                    // word; it comes back here with no composition and goes
+                    // through.
+                    let drops = emulated || firefox_drops(wparam.0) || word_drops(wparam.0);
+                    let sent = drops && target.is_some_and(|h| repost::key(h, wparam, lparam));
                     if left && !(sent && emulated) {
                         // The key goes to the app unseen: the caret is lost.
                         self.inner.borrow_mut().recall = None;
@@ -7537,6 +7560,12 @@ const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae2
 /// as WM_KEYDOWN.
 fn word_drops(vk: usize) -> bool {
     matches!(vk, 0x21..=0x28 | 0x2E | 0x70..=0x78 | 0x7A..=0x87) && !key_down(VK_MENU.0) && config::drops_returned_key()
+}
+
+/// Whether Firefox loses `vk` when it is claimed and handed back: every key
+/// but those Windows does not send as WM_KEYDOWN, F10 and keys with Alt.
+fn firefox_drops(vk: usize) -> bool {
+    vk != 0x79 && !key_down(VK_MENU.0) && imm::focus().is_some_and(imm::is_mozilla)
 }
 
 /// What new typing settings make stale: words and keys kept for the
