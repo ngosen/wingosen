@@ -4236,6 +4236,7 @@ impl TextService_Impl {
             Some(_) => {}
             // Enter with a word to write first: forgotten once it is written.
             None if !passed && vk == VK_RETURN.0 as usize => {}
+            None if passed && vk == VK_BACK.0 as usize && !modifier_down() => inner.late.wrote(now_ms(), 1, ""),
             None => inner.late.forget(),
         }
     }

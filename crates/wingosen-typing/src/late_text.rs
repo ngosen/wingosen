@@ -163,6 +163,17 @@ mod tests {
     }
 
     #[test]
+    fn a_text_from_before_a_backspace_is_not_sure() {
+        let mut t = LateText::default();
+        read(&mut t, 0, "x vn");
+        t.wrote(0, 1, "");
+        read(&mut t, 20, "x vn");
+        assert!(t.unsure());
+        assert_eq!(read(&mut t, 40, "x v"), "x v");
+        assert!(!t.unsure());
+    }
+
+    #[test]
     fn a_field_that_refuses_keys_is_taken_as_read() {
         let mut t = LateText::default();
         read(&mut t, 0, "x ");
