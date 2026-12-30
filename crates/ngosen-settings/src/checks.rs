@@ -387,7 +387,9 @@ try {
             Set-WinUserLanguageList $list -Force
         } catch { Set-WinUserLanguageList $was -Force; throw }
     } else { Set-WinUserLanguageList $list -Force }
-    Remove-ItemProperty 'HKCU:\Software\NgoSen' 'RemovedVietnamese' -ErrorAction SilentlyContinue
+    if (@(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -icontains $ours) {
+        Remove-ItemProperty 'HKCU:\Software\NgoSen' 'RemovedVietnamese' -ErrorAction SilentlyContinue
+    }
     exit $code
 } catch { exit 1 }";
 const ADDED_VIETNAMESE: i32 = 3;
@@ -452,7 +454,8 @@ try {
         if ($to -eq 'alone' -and $vi -and -not $display) {
             $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
             # Windows adds the US layout beside Ngo Sen by itself.
-            $theirs = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' -and $_ -inotlike ('*' + $suffix) -and ($_ -ine '042A:00000409' -or $_ -ieq $default) })
+            $beside = @($vi.InputMethodTips | Where-Object { $_ -ilike ('*' + $suffix) }).Count -gt 0
+            $theirs = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' -and $_ -inotlike ('*' + $suffix) -and (-not $beside -or $_ -ine '042A:00000409' -or $_ -ieq $default) })
             $all = $saved + @($theirs | Where-Object { $saved -inotcontains $_ })
             foreach ($o in @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' })) { [void]$vi.InputMethodTips.Remove($o) }
             if ($all.Count -gt 0) {
@@ -559,14 +562,17 @@ try {
                 $code = 3
             }
         }
+        $fewer = @($was | Where-Object { @($list | ForEach-Object { $_.LanguageTag }) -inotcontains $_.LanguageTag }).Count -gt 0
         foreach ($try in 1..3) {
+            # Windows 11 puts a language taken off back within 200 ms, once.
+            if ($fewer) { Start-Sleep -Milliseconds 700 }
             $now = Get-WinUserLanguageList
             $there = @($now | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -ieq $tip }).Count -gt 0
             $left = @($now | Where-Object { $_.InputMethodTips -icontains $tip } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
             $all = @($now | ForEach-Object { $_.InputMethodTips })
             $lost = @($want | Where-Object { $all -inotcontains $_ })
             $listed = $there -and $(if ($to -eq 'alone') { $left.Count -eq 0 } else { $lost.Count -eq 0 })
-            # Windows 11 kept Vietnamese, empty, and gave it Telex later; a second write takes it off.
+            # It comes back empty and gets Windows' Telex later; a second write takes it off for good.
             $extra = @($now | Where-Object { @($list | ForEach-Object { $_.LanguageTag }) -inotcontains $_.LanguageTag })
             if ($listed -and ($extra.Count -eq 0 -or $try -eq 3)) { break }
             if ($try -eq 3) { throw 'not kept' }

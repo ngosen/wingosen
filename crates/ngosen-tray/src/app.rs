@@ -1199,8 +1199,10 @@ impl App {
     /// Windows keeps one for each window: then only a field given Ngo Sen by this program is.
     fn on_ours(&self, tid: u32, report: Option<state::Report>, hkl: u32) -> bool {
         if self.home != state::LANG_VI && report.is_none() {
-            let given = self.given_to == Some(tid);
-            return !self.removed && state::unreported_on(hkl, self.home, given, self.ours && sys::one_keyboard_for_all());
+            // One keyboard for all windows: a field's own past says nothing.
+            let one = sys::one_keyboard_for_all();
+            let given = !one && self.given_to == Some(tid);
+            return !self.removed && state::unreported_on(hkl, self.home, given, one && self.ours);
         }
         types_ngosen(report, hkl, !self.removed, self.home)
     }
