@@ -27,6 +27,8 @@ pub struct State {
     /// None while the tray program, which does the switching, is not there.
     pub vietnamese: Option<bool>,
     pub windows10: bool,
+    /// Windows is displayed in Vietnamese, and keeps a keyboard of its own for it.
+    pub vietnamese_windows: bool,
     /// The tray program starts at sign-in.
     pub starts: bool,
     /// Where the keyboard is listed, None when in no language, and the key of Windows that switches.
@@ -520,6 +522,9 @@ fn typing(s: &State) -> Vec<Block> {
         Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
         Some(Style::English) => {
             "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
+        Some(Style::Alone) if s.vietnamese_windows => {
+            "Như Kiểu UniKey, và bỏ bàn phím Anh của Windows. Windows đang hiển thị tiếng Việt nên giữ lại bàn phím Việt của nó: Win+Space vẫn chuyển sang đó được."
         }
         Some(Style::Alone) => {
             "Như Kiểu UniKey, và bỏ bàn phím Anh, Việt của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì chúng trở lại."
@@ -1211,6 +1216,8 @@ mod tests {
         );
         assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím Anh, Việt"));
+        s.vietnamese_windows = true;
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("giữ lại bàn phím Việt"));
         s.style = Some(Style::English);
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.

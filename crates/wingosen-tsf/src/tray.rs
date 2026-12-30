@@ -174,6 +174,12 @@ fn alone() -> windows_core::Result<bool> {
     }
 }
 
+/// Whether windows of other programs can be found from here: the taskbar runs with the same rights as
+/// the program.
+fn sees_windows() -> bool {
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null())
+}
+
 /// What decides where a tap of Ctrl+Shift goes.
 pub fn tapped() -> wingosen_typing::own_mode::Tapped {
     let window = window();
@@ -182,8 +188,8 @@ pub fn tapped() -> wingosen_typing::own_mode::Tapped {
         tray,
         tray_asks: window.is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ASKS_FOR_TAPS) }.0.is_null()),
         elevated: crate::config::elevated(),
-        sandboxed: crate::langbar::sandboxed(),
-        taken: crate::config::ctrl_shift_taken(),
+        blind: !tray && crate::langbar::sandboxed() && !sees_windows(),
+        taken: crate::config::switch_key_taken() && (tray || !crate::config::windows_has_ctrl_shift()),
         alone: !tray && !crate::config::windows_has_ctrl_shift() && alone().unwrap_or(false),
     }
 }

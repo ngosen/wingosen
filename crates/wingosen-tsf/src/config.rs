@@ -729,9 +729,10 @@ pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
 }
 
-/// Whether ngosen-tray turned Windows' Ctrl+Shift off, to switch itself.
-pub fn ctrl_shift_taken() -> bool {
-    string_value(&w!("SwitchTapTaken")).as_deref() == Some(wingosen_typing::own_mode::CTRL_SHIFT_TAKEN)
+/// Whether ngosen-tray turned Windows' key off, to switch itself. Alt+Shift too: without the program
+/// Ctrl+Shift stands in for it, as Alt is not seen here.
+pub fn switch_key_taken() -> bool {
+    string_value(&w!("SwitchTapTaken")).is_some_and(|k| !k.is_empty())
 }
 
 /// Whether Windows switches between languages with Ctrl+Shift.

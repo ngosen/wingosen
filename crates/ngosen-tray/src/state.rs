@@ -536,6 +536,17 @@ impl<B> Clicks<B> {
     }
 }
 
+pub const ICON_LOOK_MS: u32 = 3000;
+/// What decides on the icon is looked at anew for half a minute after a start.
+const ICON_LOOKS: u32 = 10;
+/// An icon Windows did not take is tried for three minutes.
+const ICON_TRIES: u32 = 60;
+
+/// Whether the icon is looked at again after so many looks. `missing`: it should be there and is not.
+pub fn look_again(looks: u32, missing: bool) -> bool {
+    looks < if missing { ICON_TRIES } else { ICON_LOOKS }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1013,5 +1024,13 @@ mod tests {
         l.unlock();
         assert!(l.give_back(false, 0x0409_0409, 0x0409));
         assert!(!l.give_back(false, 0x0409_0409, 0x0409));
+    }
+
+    #[test]
+    fn an_icon_not_taken_is_tried_for_longer_than_a_slow_sign_in() {
+        assert!(look_again(1, false) && look_again(1, true));
+        assert!(!look_again(ICON_LOOKS, false));
+        assert!(look_again(ICON_LOOKS, true));
+        assert!(!look_again(ICON_TRIES, true));
     }
 }

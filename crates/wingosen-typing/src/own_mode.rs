@@ -148,9 +148,9 @@ pub struct Tapped {
     pub tray_asks: bool,
     /// This app runs as administrator.
     pub elevated: bool,
-    /// This app runs in a container, which may not see the program's window.
-    pub sandboxed: bool,
-    /// Windows' own Ctrl+Shift is off, held by the program.
+    /// This app runs in a container that sees no window of others: the program may well be there.
+    pub blind: bool,
+    /// Windows' own key is off, held by the program, and Windows does nothing with Ctrl+Shift.
     pub taken: bool,
     /// No plain keyboard is on in the same language, and Ctrl+Shift does not switch languages: Windows does
     /// nothing with it.
@@ -170,7 +170,7 @@ pub fn tap_goes(t: Tapped) -> TapGoes {
     if t.tray {
         return if t.tray_asks && t.elevated { TapGoes::ToTray } else { TapGoes::Nowhere };
     }
-    if (t.taken || t.alone) && !t.sandboxed { TapGoes::ToMode } else { TapGoes::Nowhere }
+    if (t.taken || t.alone) && !t.blind { TapGoes::ToMode } else { TapGoes::Nowhere }
 }
 
 #[cfg(test)]
@@ -286,11 +286,11 @@ mod tests {
         let t = Tapped { alone: true, ..Default::default() };
         assert_eq!(tap_goes(t), TapGoes::ToMode);
         assert_eq!(tap_goes(Tapped { tray: true, ..t }), TapGoes::Nowhere);
-        assert_eq!(tap_goes(Tapped { sandboxed: true, ..t }), TapGoes::Nowhere);
+        assert_eq!(tap_goes(Tapped { blind: true, ..t }), TapGoes::Nowhere);
     }
 
     #[test]
     fn a_container_never_takes_an_unseen_program_for_a_missing_one() {
-        assert_eq!(tap_goes(Tapped { taken: true, sandboxed: true, ..Default::default() }), TapGoes::Nowhere);
+        assert_eq!(tap_goes(Tapped { taken: true, blind: true, ..Default::default() }), TapGoes::Nowhere);
     }
 }

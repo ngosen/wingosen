@@ -40,6 +40,12 @@ const SIGN_IN: &str = r"Software\NgoSen\SignInPending";
 /// installer/common.ps1); the tray program opens the question while it is there.
 const ASKED: &str = "AskSwitching";
 
+/// Windows keeps the keyboard of the language it is displayed in.
+pub fn vietnamese_windows() -> bool {
+    let language = unsafe { GetUserDefaultUILanguage() };
+    language & 0x3FF == 0x2A
+}
+
 pub fn sign_in_pending() -> bool {
     registry::user_key_exists(SIGN_IN)
 }
@@ -274,7 +280,12 @@ fn tray() -> Check {
         let detail = "Bạn đã tắt Khởi động cùng Windows nên chương trình nền không tự chạy khi mở máy. Bật lại ở trang Gõ chữ, hoặc mở Ngó Sen từ menu Start khi cần.";
         Check { by_hand: true, ..Check::new(title, false, detail, "tray not started at sign-in") }
     } else {
-        let detail = "Chương trình nền chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.";
+        // Without it the input method itself switches, with Ctrl+Shift only.
+        let detail = if switching::style(&languages()).is_some_and(Style::own_mode) {
+            "Chương trình nền chưa chạy. Mở Ngó Sen từ menu Start để chạy lại; nếu không được thì cài lại Ngó Sen. Trong lúc đó Ctrl+Shift vẫn đổi được V / E trong hầu hết app."
+        } else {
+            "Chương trình nền chưa chạy. Mở Ngó Sen từ menu Start để chạy lại; nếu không được thì cài lại Ngó Sen."
+        };
         Check::new(title, false, detail, "tray not running")
     }
 }
@@ -612,6 +623,8 @@ try {
         $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
         if ($to -eq 'alone') {
             if ($marked -and $default -ilike '042A:*') { $gone = $true }
+            # Windows' own Vietnamese keyboard stays there and may be the first: not the one to sign in with.
+            if ($display -and (-not $default -or $default -ilike '042A:*')) { $gone = $true }
             if ($default -and @($off -ilike ('*=' + $default + '=*')).Count -gt 0) {
                 Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
                 $gone = $true

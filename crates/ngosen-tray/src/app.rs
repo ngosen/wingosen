@@ -146,6 +146,8 @@ const TIMER_NOTICE_ICON: usize = 11;
 /// an app just come to may be out of date, and not every switch is reported.
 const TIMER_SETTLED: usize = 12;
 const SETTLE_MS: u32 = 150;
+/// After a start, of this program or of the taskbar, `icon_watch` asks for what may not be there yet.
+const TIMER_ICON: usize = 13;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -263,6 +265,10 @@ struct App {
     hidden: bool,
     /// Ngo Sen is the only keyboard of the English language it is listed under.
     alone: bool,
+    /// Windows took the icon.
+    icon_there: bool,
+    /// Looks since the last start (TIMER_ICON).
+    icon_looks: u32,
     /// The input method's button in the input indicator is the one V / E: no icon here either.
     button_only: bool,
     /// What the icon shows: V when true, and the charset its tip names.
@@ -473,13 +479,15 @@ pub fn main() {
         sys::set_dword(LAST_LISTED, 0);
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
-    let alone = profiles::alone(home);
+    let alone = profiles::try_alone(home).unwrap_or(false);
     let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
             win10,
             place_tries: 0,
+            icon_there: false,
+            icon_looks: 0,
             threads: Threads::default(),
             icons: None,
             hidden: button_only || icon_hidden(home),
@@ -574,6 +582,7 @@ pub fn main() {
     }
     with(|app| {
         app.add_icon();
+        app.watch_icon();
         app.watch_lock();
         app.follow_hotkey();
         app.enter_style(true);
@@ -889,6 +898,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_ICON => {
+                    with(|app| app.icon_look());
+                }
                 TIMER_NOTICE_ICON => {
                     with(|app| app.end_notice());
                 }
@@ -989,8 +1001,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // Explorer restarted and forgot the icon.
                 with(|app| {
                     app.shown = None;
+                    app.icon_there = false;
                     app.add_icon();
                     app.follow_hidden();
+                    app.watch_icon();
                 });
                 return LRESULT(0);
             }
@@ -1033,7 +1047,9 @@ impl App {
         let mut data = self.data();
         data.uFlags = NIF_MESSAGE;
         data.uCallbackMessage = MSG_ICON;
-        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
+        // A busy taskbar can add it and still answer too late: then it is there to be changed.
+        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() };
+        self.icon_there = added;
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         unsafe {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
@@ -1046,6 +1062,28 @@ impl App {
         // has no other icon there: shown once, then left to the user.
         if added && !self.win10 && sys::dword(PLACED).is_none() {
             unsafe { SetTimer(Some(self.hwnd), TIMER_PLACE, PLACE_EVERY_MS, None) };
+        }
+    }
+
+    fn watch_icon(&mut self) {
+        self.icon_looks = 0;
+        unsafe { SetTimer(Some(self.hwnd), TIMER_ICON, state::ICON_LOOK_MS, None) };
+    }
+
+    /// At sign-in the taskbar may be too busy to take the icon, its input indicator not shown yet, and
+    /// the keyboards not known.
+    fn icon_look(&mut self) {
+        self.icon_looks += 1;
+        if !self.removed && let Some(alone) = profiles::try_alone(self.home) {
+            self.alone = alone;
+        }
+        self.follow_hidden();
+        let missing = !self.hidden && !self.icon_there;
+        if missing {
+            self.add_icon();
+        }
+        if !state::look_again(self.icon_looks, !self.hidden && !self.icon_there) {
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_ICON) };
         }
     }
 
@@ -1067,6 +1105,7 @@ impl App {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
             let _ = KillTimer(Some(self.hwnd), TIMER_PLACE);
         }
+        self.icon_there = false;
         self.shown = None;
     }
 
@@ -1857,7 +1896,7 @@ impl App {
         }
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
-        self.alone = profiles::alone(self.home);
+        self.alone = profiles::try_alone(self.home).unwrap_or(self.alone && self.home != state::LANG_VI);
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
