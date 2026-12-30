@@ -283,6 +283,16 @@ pub fn dword(name: PCWSTR) -> Option<u32> {
     dword_at(HKEY_CURRENT_USER, OURS, name)
 }
 
+/// `state::starts_at_sign_in`, from the Run entry the installer wrote and Windows' record beside it.
+pub fn starts_at_sign_in() -> bool {
+    use windows::Win32::System::Registry::RRF_RT_REG_BINARY;
+    const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+    let mut record = [0u8; 32];
+    let first = read(HKEY_CURRENT_USER, APPROVED, w!("NgoSen"), RRF_RT_REG_BINARY, &mut record).filter(|n| *n > 0).map(|_| record[0]);
+    crate::state::starts_at_sign_in(string_at(HKEY_CURRENT_USER, RUN, w!("NgoSen")).is_some(), first)
+}
+
 /// A string from HKCU\Software\NgoSen.
 pub fn string(name: PCWSTR) -> Option<String> {
     string_at(HKEY_CURRENT_USER, OURS, name)

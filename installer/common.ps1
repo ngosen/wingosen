@@ -1765,6 +1765,28 @@ function New-SettingsShortcut {
     }
 }
 
+# Windows runs the Run key's entries some seconds after the desktop is up. Until then no app has the
+# keyboard, and the taskbar shows an X where V / E goes. This task starts the same program at once.
+# The Run entry stays, and stays the switch: started at a sign-in, the program leaves when Windows
+# would skip that entry. For any user (the Users group), with the user's own rights.
+$SignInTask = 'NgoSen'
+function Register-SignInTask {
+    try {
+        $action = New-ScheduledTaskAction -Execute (Join-Path $Dest $TrayExe) -Argument '--sign-in'
+        $trigger = New-ScheduledTaskTrigger -AtLogOn
+        $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        # Priority 4 is an app's; a task's own 7 is below that.
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+        Register-ScheduledTask -TaskName $SignInTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    } catch {
+        # The Run entry still starts it, later.
+        Write-Host "No early start at sign-in: $_" -ForegroundColor Yellow
+    }
+}
+function Unregister-SignInTask {
+    try { Unregister-ScheduledTask -TaskName $SignInTask -Confirm:$false -ErrorAction Stop } catch {}
+}
+
 function Test-TrayStartsAtSignIn {
     $record = (Get-ItemProperty $ApprovedKey -ErrorAction SilentlyContinue).$RunValue
     -not ($record -and ($record[0] % 2 -eq 1))
