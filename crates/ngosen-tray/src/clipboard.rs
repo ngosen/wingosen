@@ -132,13 +132,15 @@ fn read(open: &Open, from: &str) -> Option<String> {
     Some(if made { text_of(&old, 1252) } else { text })
 }
 
-/// What the copying app asked of clipboard history and the cloud clipboard, to be asked again for the
+/// What the copying app asked of clipboard history, the cloud clipboard and clipboard managers, to be asked again for the
 /// result.
 fn wishes(open: &Open) -> Vec<(u32, Vec<u8>)> {
     [
         w!("ExcludeClipboardContentFromMonitorProcessing"),
         w!("CanIncludeInClipboardHistory"),
         w!("CanUploadToCloudClipboard"),
+        // Older than the three above; Ditto and KeePass still use it.
+        w!("Clipboard Viewer Ignore"),
     ]
     .into_iter()
     .map(|name| unsafe { RegisterClipboardFormatW(name) })
