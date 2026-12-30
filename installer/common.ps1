@@ -1770,8 +1770,14 @@ function New-SettingsShortcut {
 # The Run entry stays, and stays the switch: started at a sign-in, the program leaves when Windows
 # would skip that entry. For any user (the Users group), with the user's own rights.
 $SignInTask = 'NgoSen'
+# A task of that name with another program is someone else's.
+function Test-SignInTaskOurs {
+    $task = Get-ScheduledTask -TaskName $SignInTask -TaskPath '\' -ErrorAction SilentlyContinue
+    -not $task -or @($task.Actions | Where-Object { $_.Execute -and (Split-Path $_.Execute -Leaf) -ieq $TrayExe }).Count -gt 0
+}
 function Register-SignInTask {
     try {
+        if (-not (Test-SignInTaskOurs)) { throw "another task is named '$SignInTask'" }
         $action = New-ScheduledTaskAction -Execute (Join-Path $Dest $TrayExe) -Argument '--sign-in'
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
@@ -1785,7 +1791,7 @@ function Register-SignInTask {
     }
 }
 function Unregister-SignInTask {
-    if (-not (Get-ScheduledTask -TaskName $SignInTask -ErrorAction SilentlyContinue)) { return }
+    if (-not (Get-ScheduledTask -TaskName $SignInTask -TaskPath '\' -ErrorAction SilentlyContinue) -or -not (Test-SignInTaskOurs)) { return }
     try {
         Unregister-ScheduledTask -TaskName $SignInTask -Confirm:$false -ErrorAction Stop
     } catch {
