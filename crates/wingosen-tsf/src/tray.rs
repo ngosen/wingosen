@@ -10,7 +10,7 @@ use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
     TF_IPP_FLAG_ENABLED, TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetPropW, PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetPropW, GetWindowThreadProcessId, PostMessageW, WM_APP};
 use windows_core::{PCWSTR, w};
 
 /// The program's hidden window. Must match ngosen-tray's `WINDOW_CLASS`.
@@ -43,6 +43,18 @@ const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
 /// `ASKS_FOR_TAPS`.
 const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
 
+/// Property of the program's window while the button in the input indicator is the one V / E. Must
+/// match ngosen-tray's `BUTTON_ONLY`.
+const BUTTON_ONLY: PCWSTR = w!("NgoSenButtonOnly");
+/// That button was clicked; wParam: 1 with the right button. Must match ngosen-tray's `MSG_BUTTON`.
+const MSG_BUTTON: u32 = WM_APP + 0x109;
+/// An item of the button's menu that is the program's to do; wParam: a `Command`. Must match
+/// ngosen-tray's `MSG_COMMAND`.
+const MSG_COMMAND: u32 = WM_APP + 0x10A;
+/// Property of the program's window: a newer version, as `wingosen_typing::pack_version`. Must match ngosen-tray's
+/// `NEWER`.
+const NEWER: PCWSTR = w!("NgoSenNewer");
+
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
 }
@@ -50,6 +62,45 @@ fn window() -> Option<HWND> {
 /// Whether the program is there and Windows took its icon.
 pub fn icon_shown() -> bool {
     window().is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ICON_SHOWN) }.0.is_null())
+}
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    Exit = 1,
+    Update = 2,
+}
+
+/// The program's window while the button is the one V / E.
+fn button_only() -> Option<HWND> {
+    window().filter(|&h| !unsafe { GetPropW(h, BUTTON_ONLY) }.0.is_null())
+}
+
+/// Whether the button's menu has the program's own items, and the newer version it knows of.
+pub fn menu_items() -> Option<Option<String>> {
+    let newer = unsafe { GetPropW(button_only()?, NEWER) }.0 as usize;
+    Some((newer != 0).then(|| wingosen_typing::unpack_version(newer)))
+}
+
+pub fn tell_command(command: Command) {
+    if let Some(hwnd) = button_only() {
+        send(hwnd, MSG_COMMAND, command as usize);
+    }
+}
+
+/// Hands a click on the button to the program; false when it is not running or shows its own icon.
+pub fn tell_click(right: bool) -> bool {
+    button_only().is_some_and(|hwnd| send(hwnd, MSG_BUTTON, right as usize))
+}
+
+fn send(hwnd: HWND, msg: u32, what: usize) -> bool {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        // Its menu closes on a click elsewhere only from the front.
+        let allowed = AllowSetForegroundWindow(pid).is_ok();
+        crate::config::detail(&format!("button: {msg:#x} {what} handed over, may come to the front {allowed}"));
+        PostMessageW(Some(hwnd), msg, WPARAM(what), LPARAM(0)).is_ok()
+    }
 }
 
 /// Asks the program to save the typing log; false when it is not running or
