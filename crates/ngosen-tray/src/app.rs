@@ -17,7 +17,7 @@ use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-use windows::Win32::UI::Input::Ime::ImmDisableIME;
+use windows::Win32::UI::Input::Ime::{ImmDisableIME, ImmGetDefaultIMEWnd};
 use wingosen_typing::hotkey::Hotkey;
 use wingosen_typing::own_mode::{self, NO_KEY, SwitchKey};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -291,6 +291,8 @@ struct App {
     english: bool,
     /// Whether the keyboard typed with is Ngo Sen, whatever the mode; `on` in the Windows style.
     ours: bool,
+    /// The field's thread when this program last switched it to Ngo Sen.
+    given_to: Option<u32>,
     /// Listens for the switch key taken from Windows, in the UniKey style.
     keys: Option<keywatch::KeyWatch>,
     /// Windows' value when it refused to let go of the key: not asked again until it changes.
@@ -496,6 +498,7 @@ pub fn main() {
             home,
             english: false,
             ours: false,
+            given_to: None,
             keys: None,
             refused: None,
             front_since: Instant::now(),
@@ -1148,11 +1151,11 @@ impl App {
             front
         };
         let mut pid = 0u32;
-        let fg_tid = unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+        let fg_tid = input_thread(fg, &mut pid);
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         let mut tid = fg_tid;
         if unsafe { GetGUIThreadInfo(fg_tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+            tid = input_thread(info.hwndFocus, &mut pid);
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
         (tid, pid, hkl, fg)
@@ -1188,15 +1191,16 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
-        !self.english_in(tid, pid) && self.on_ours(report, hkl)
+        !self.english_in(tid, pid) && self.on_ours(tid, report, hkl)
     }
 
     /// Whether a field with this report and layout is on Ngo Sen, whatever the mode. Under English
     /// the layout does not tell: an app that has not reported yet is on the session's keyboard, unless
-    /// Windows keeps one for each window.
-    fn on_ours(&self, report: Option<state::Report>, hkl: u32) -> bool {
+    /// Windows keeps one for each window: then only a field given Ngo Sen by this program is.
+    fn on_ours(&self, tid: u32, report: Option<state::Report>, hkl: u32) -> bool {
         if self.home != state::LANG_VI && report.is_none() {
-            return !self.removed && (hkl & 0xFFFF) as u16 == self.home && self.ours && sys::one_keyboard_for_all();
+            let given = self.given_to == Some(tid);
+            return !self.removed && state::unreported_on(hkl, self.home, given, self.ours && sys::one_keyboard_for_all());
         }
         types_ngosen(report, hkl, !self.removed, self.home)
     }
@@ -1209,7 +1213,7 @@ impl App {
 
     /// As `typing_on_in`, whatever the mode.
     fn ours_in(&self, window: HWND) -> bool {
-        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| self.on_ours(self.threads.latest(tid, pid), hkl))
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| self.on_ours(tid, self.threads.latest(tid, pid), hkl))
     }
 
     /// Switches the session to Ngo Sen.
@@ -1346,13 +1350,13 @@ impl App {
     /// The thread, process and layout of a window's field.
     fn keyboard_in(&self, window: HWND) -> Option<(u32, u32, u32)> {
         let mut pid = 0u32;
-        let mut tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        let mut tid = input_thread(window, &mut pid);
         if tid == 0 {
             return None;
         }
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+            tid = input_thread(info.hwndFocus, &mut pid);
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
         Some((tid, pid, hkl))
@@ -1387,7 +1391,7 @@ impl App {
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
         let seen = state::shows_on(report, hkl, !self.removed, self.home);
-        self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(report, hkl) };
+        self.ours = if self.home == state::LANG_VI { seen } else { self.on_ours(tid, report, hkl) };
         let on = self.ours && !self.english_in(tid, pid);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         if self.on && !on {
@@ -2093,14 +2097,35 @@ fn shell_window(hwnd: HWND) -> bool {
     skip
 }
 
+/// The thread and process that take a window's keys. A console window counts as the program's that
+/// runs in it, while its host takes the keys and has the keyboard: the input method's window there is
+/// the host's own.
+fn input_thread(hwnd: HWND, pid: &mut u32) -> u32 {
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(pid)) };
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    if String::from_utf16_lossy(&buf[..n]) != "ConsoleWindowClass" {
+        return tid;
+    }
+    let ime = unsafe { ImmGetDefaultIMEWnd(hwnd) };
+    let mut host = 0u32;
+    match unsafe { GetWindowThreadProcessId(ime, Some(&mut host)) } {
+        0 => tid,
+        thread => {
+            *pid = host;
+            thread
+        }
+    }
+}
+
 /// The process typed in through `hwnd`: the one holding the focus in its
 /// thread, which for a Store app is the app, not its frame host.
 fn typing_process(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
-    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let tid = input_thread(hwnd, &mut pid);
     let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     if tid != 0 && unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-        unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+        input_thread(info.hwndFocus, &mut pid);
     }
     pid
 }
@@ -2370,6 +2395,7 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
         if vietnamese {
             app.asked_at = unsafe { GetTickCount64() };
             app.given = Some((Instant::now(), None));
+            app.given_to = Some(app.field().0);
         }
         app.tried = true;
         app.on = vietnamese;

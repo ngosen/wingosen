@@ -127,6 +127,12 @@ pub fn shows_on(known: Option<Report>, hkl: u32, listed: bool, home: u16) -> boo
     }
 }
 
+/// Whether a field no app reported for is on Ngo Sen under an English `home`, whose layout both
+/// keyboards have: when this program gave it Ngo Sen, or the whole session is on it.
+pub fn unreported_on(hkl: u32, home: u16, given: bool, session: bool) -> bool {
+    (hkl & 0xFFFF) as u16 == home && (given || session)
+}
+
 /// What to do once Windows' keyboard list was read again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ListNews {
@@ -771,6 +777,16 @@ mod tests {
         assert!(!l.settled());
         assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
         assert!(!l.unlock());
+    }
+
+    #[test]
+    fn a_silent_app_is_on_once_given_ngo_sen() {
+        // One keyboard for each window: without this every press turned Vietnamese on again.
+        assert!(!unreported_on(0x0409_0409, 0x0409, false, false));
+        assert!(unreported_on(0x0409_0409, 0x0409, true, false));
+        assert!(unreported_on(0x0409_0409, 0x0409, false, true));
+        // Moved to Windows' Vietnamese keyboard since.
+        assert!(!unreported_on(0x0409_042A, 0x0409, true, true));
     }
 
     #[test]
