@@ -45,7 +45,7 @@ use crate::icons::{Icons, Look};
 use crate::state::{self, Clicks, ListNews, Lock, PutBack, Selected, Threads};
 use crate::update::{self, Version};
 use crate::rivals::Why;
-use crate::{fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
+use crate::{clipboard, fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -99,6 +99,8 @@ const MSG_UPDATE: u32 = WM_APP + 3;
 const MSG_LANGUAGES: u32 = WM_APP + 4;
 /// From the switch key watch: Windows' own keys changed.
 const MSG_SWITCH_KEYS: u32 = WM_APP + 5;
+/// From the clipboard's thread: a conversion ended.
+const MSG_CONVERTED: u32 = WM_APP + 6;
 const ICON_ID: u32 = 1;
 /// Carries a notice while the user hides the icon: Windows shows none without
 /// an icon.
@@ -216,6 +218,7 @@ const MENU_RESTORE: usize = 8;
 const MENU_DICTIONARY: usize = 9;
 const MENU_UPDATE: usize = 10;
 const MENU_EXIT: usize = 11;
+const MENU_CONVERT: usize = 12;
 const MENU_METHOD: usize = 100;
 /// After the input methods, which run from MENU_METHOD.
 const MENU_CHARSET: usize = 200;
@@ -694,6 +697,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         MSG_SAVE_LOG => {
             save_log_soon();
+            LRESULT(0)
+        }
+        MSG_CONVERTED => {
+            converted();
             LRESULT(0)
         }
         MSG_ICON => {
@@ -2570,6 +2577,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let dictionary = if sys::dword(w!("EnableDictionary")) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY, w!("Chữ của tôi"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_CONVERT, &HSTRING::from(clipboard::label()));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("Giới thiệu Ngó Sen"));
@@ -2602,6 +2610,16 @@ fn select(id: usize) {
         ),
         MENU_SETTINGS => { run_settings(&[]); }
         MENU_SAVE_LOG => save_log_soon(),
+        MENU_CONVERT => {
+            if let Some((hwnd, last)) = with(|app| (app.hwnd, app.last_app)) {
+                // The menu took the focus: the next key is the paste.
+                let front = unsafe { GetForegroundWindow() };
+                if front == hwnd || front.0.is_null() || shell_window(front) {
+                    give_focus(last);
+                }
+                clipboard::start(hwnd, MSG_CONVERTED);
+            }
+        }
         MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => { run_settings(&["--menu-toggle", "Macros"]); }
@@ -2622,6 +2640,18 @@ fn select(id: usize) {
         }
         _ => {}
     }
+}
+
+/// The clipboard was converted, or not: tells which.
+fn converted() {
+    let Some((title, text)) = clipboard::said() else { return };
+    with(|app| {
+        if app.notify(title, &text, NIIF_NONE) {
+            // A click on this notice must not do what the one before it said.
+            app.balloon = Balloon::None;
+        }
+    });
+    sys::trim_memory();
 }
 
 /// A save asked for by the menu or a message, unless one was just made.

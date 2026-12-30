@@ -267,6 +267,10 @@ has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro
 "Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
 field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.
+"Chuyển mã clipboard: <from> → <to>" replaces the copied text by itself in the other charset, with the choices of the
+page "Chuyển mã", for apps where the key cannot change the selection. Only plain text is left. A notification says how it
+went. The result of the last conversion is not converted again, and text with letters the source charset lacks is refused.
+Only in this menu, not in the input method's own: the notice comes from the tray program.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.
 
