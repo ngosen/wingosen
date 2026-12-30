@@ -703,8 +703,8 @@ function Add-TipToUser {
         # Taken off for Ngo Sen alone, it left them to put back.
         $place = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedVietnamese
         if ($null -eq $place -and (Test-Path $SavedInputMethodsKey)) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
-        $list.Add('vi')
-        $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+        $vi = (New-WinUserLanguageList 'vi')[0]
+        $list.Insert($(if ($null -ne $place) { [Math]::Min([int]$place, $list.Count) } else { $list.Count }), $vi)
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.
         $vi.InputMethodTips.Clear()
         # Registering the 32-bit DLL makes Windows name the Vietnamese layout
@@ -817,7 +817,7 @@ function Remove-TipFromUser {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
     # Windows can drop a keyboard from a list written at once: checked before the record of it goes.
-    $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ })
+    $wanted = @($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $back -icontains $_ -or $restore -icontains $_ })
     $lost = @()
     if ($changed) {
         Save-LanguageList $list
@@ -840,9 +840,10 @@ function Remove-TipFromUser {
             Remove-ItemProperty $UserProfileKey 'InputMethodOverride' -ErrorAction SilentlyContinue
         }
     }
-    if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
-    Remove-ItemProperty $SettingsKey 'RemovedVietnamese' -ErrorAction SilentlyContinue
-    if ($lost.Count -eq 0) { Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault' -ErrorAction SilentlyContinue }
+    if ($lost.Count -eq 0) {
+        if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+        Remove-ItemProperty $SettingsKey 'RemovedEnglish', 'RemovedEnglishDefault', 'RemovedVietnamese' -ErrorAction SilentlyContinue
+    }
 }
 
 # Deletes a file now, or at the next restart when a running app still has it loaded.

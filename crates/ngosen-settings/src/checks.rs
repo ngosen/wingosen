@@ -372,8 +372,8 @@ try {
     if (-not $vi) {
         $place = (Get-ItemProperty 'HKCU:\Software\NgoSen' -ErrorAction SilentlyContinue).RemovedVietnamese
         if (-not '{lost}' -and $null -eq $place -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
-        $list.Add('vi')
-        $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+        $vi = (New-WinUserLanguageList 'vi')[0]
+        $list.Insert($(if ($null -ne $place) { [Math]::Min([int]$place, $list.Count) } else { $list.Count }), $vi)
         $vi.InputMethodTips.Clear()
         $code = 3
     }
@@ -447,14 +447,17 @@ try {
         # Where Vietnamese was in the list before Ngo Sen was alone.
         $place = (Get-ItemProperty $settings -ErrorAction SilentlyContinue).RemovedVietnamese
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
-        if ($to -eq 'alone' -and $vi -and (Get-UICulture).Name -notmatch '^vi(-|$)') {
-            $theirs = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' -and $_ -inotlike ('*' + $suffix) })
+        $display = (Get-UICulture).Name -match '^vi(-|$)'
+        if ($display -and $back.Count -eq 0) { $back = @((New-WinUserLanguageList 'vi')[0].InputMethodTips) }
+        if ($to -eq 'alone' -and $vi -and -not $display) {
+            $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
+            # Windows adds the US layout beside Ngo Sen by itself.
+            $theirs = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' -and $_ -inotlike ('*' + $suffix) -and ($_ -ine '042A:00000409' -or $_ -ieq $default) })
             $all = $saved + @($theirs | Where-Object { $saved -inotcontains $_ })
             foreach ($o in @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' })) { [void]$vi.InputMethodTips.Remove($o) }
             if ($all.Count -gt 0) {
                 if (-not (Test-Path $saveKey)) { New-Item $saveKey -Force | Out-Null }
                 Set-ItemProperty $saveKey 'Removed' ([string[]]$all) -Type MultiString
-                $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
                 if ($theirs -icontains $default) { Set-ItemProperty $saveKey 'Default' $default -Type String }
             }
             if ($vi.InputMethodTips.Count -eq 0) {
@@ -562,7 +565,10 @@ try {
             $left = @($now | Where-Object { $_.InputMethodTips -icontains $tip } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
             $all = @($now | ForEach-Object { $_.InputMethodTips })
             $lost = @($want | Where-Object { $all -inotcontains $_ })
-            if ($there -and $(if ($to -eq 'alone') { $left.Count -eq 0 } else { $lost.Count -eq 0 })) { break }
+            $listed = $there -and $(if ($to -eq 'alone') { $left.Count -eq 0 } else { $lost.Count -eq 0 })
+            # Windows 11 kept Vietnamese, empty, and gave it Telex later; a second write takes it off.
+            $extra = @($now | Where-Object { @($list | ForEach-Object { $_.LanguageTag }) -inotcontains $_.LanguageTag })
+            if ($listed -and ($extra.Count -eq 0 -or $try -eq 3)) { break }
             if ($try -eq 3) { throw 'not kept' }
             Set-WinUserLanguageList $list -Force
         }
@@ -597,8 +603,6 @@ try {
                 }
             }
         }
-        # Back in the list now: the uninstaller has nothing left to restore.
-        if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
         $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
         if ($to -eq 'alone') {
@@ -643,6 +647,8 @@ try {
     if (-not (Test-Path 'HKCU:\Software\NgoSen')) { New-Item 'HKCU:\Software\NgoSen' -Force | Out-Null }
     Set-ItemProperty 'HKCU:\Software\NgoSen' 'SwitchKeyChosen' 1 -Type DWord
     # Last: a failure above puts the old list back, which still needs these.
+    # Back in the list now: the uninstaller has nothing left to restore.
+    if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
     if ($to -ne 'keep' -and $to -ne 'alone') { Remove-ItemProperty $settings 'RemovedEnglish', 'RemovedEnglishDefault', 'RemovedVietnamese' -ErrorAction SilentlyContinue }
     exit $code
 } catch {
