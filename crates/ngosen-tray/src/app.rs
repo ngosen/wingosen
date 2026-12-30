@@ -2470,6 +2470,9 @@ fn switch_keyboard(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.tried = true;
             app.on = !on;
             app.ours = !on;
+            if on {
+                app.given_to = None;
+            }
             app.set_icon(!on);
             app.tell_settings(0);
         });

@@ -356,7 +356,7 @@ fn run_script(script: &str) -> Option<i32> {
 }
 
 /// As Add-TipToUser in installer/common.ps1 where Vietnamese is gone: the keyboards saved for the
-/// uninstaller went with it, and a new language comes with Windows' own keyboard. That one is listed and
+/// uninstaller went with it, unless Ngo Sen alone took it off, and a new language comes with Windows' own keyboard. That one is listed and
 /// taken off again, or it could stay loaded; when that fails the list goes back to what it was, or the
 /// next repair would take that keyboard for the user's own. Other keyboards stay as they are, unlike at
 /// install. No double quotes: it goes on a command line.
@@ -370,7 +370,8 @@ try {
     if ('{lost}' -and ($list | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -like '*{suffix}' })) { exit 0 }
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     if (-not $vi) {
-        if (-not '{lost}' -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
+        $place = (Get-ItemProperty 'HKCU:\Software\NgoSen' -ErrorAction SilentlyContinue).RemovedVietnamese
+        if (-not '{lost}' -and $null -eq $place -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         $vi.InputMethodTips.Clear()
@@ -386,6 +387,7 @@ try {
             Set-WinUserLanguageList $list -Force
         } catch { Set-WinUserLanguageList $was -Force; throw }
     } else { Set-WinUserLanguageList $list -Force }
+    Remove-ItemProperty 'HKCU:\Software\NgoSen' 'RemovedVietnamese' -ErrorAction SilentlyContinue
     exit $code
 } catch { exit 1 }";
 const ADDED_VIETNAMESE: i32 = 3;
@@ -416,6 +418,7 @@ try {
     $off = @()
     $restored = $false
     $marked = $false
+    $viDefault = ''
     $code = 0
     if ($to -ne 'keep') {
         $was = Get-WinUserLanguageList
@@ -451,17 +454,23 @@ try {
             if ($all.Count -gt 0) {
                 if (-not (Test-Path $saveKey)) { New-Item $saveKey -Force | Out-Null }
                 Set-ItemProperty $saveKey 'Removed' ([string[]]$all) -Type MultiString
+                $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
+                if ($theirs -icontains $default) { Set-ItemProperty $saveKey 'Default' $default -Type String }
             }
             if ($vi.InputMethodTips.Count -eq 0) {
                 Set-ItemProperty $settings 'RemovedVietnamese' ([Array]::IndexOf(@($list | ForEach-Object { $_.LanguageTag }), 'vi')) -Type DWord
                 $marked = $true
                 [void]$list.Remove($vi)
             }
-        } elseif ($to -eq 'en' -and -not $vi -and $null -ne $place -and $back.Count -gt 0) {
-            $vi = (New-WinUserLanguageList 'vi')[0]
-            $vi.InputMethodTips.Clear()
-            foreach ($b in $back) { $vi.InputMethodTips.Add($b) }
-            $list.Insert([Math]::Min([int]$place, $list.Count), $vi)
+        } elseif ($to -eq 'en' -and $null -ne $place -and $back.Count -gt 0) {
+            if (-not $vi) {
+                $vi = (New-WinUserLanguageList 'vi')[0]
+                $vi.InputMethodTips.Clear()
+                $list.Insert([Math]::Min([int]$place, $list.Count), $vi)
+            }
+            foreach ($b in $back) { if ($vi.InputMethodTips -inotcontains $b) { $vi.InputMethodTips.Add($b) } }
+            $viDefault = [string](Get-ItemProperty $saveKey -ErrorAction SilentlyContinue).Default
+            $want += $back
             $restored = $true
         }
         foreach ($lang in @($list)) {
@@ -482,6 +491,7 @@ try {
             # put them later. With none saved, the language goes.
             if ($back.Count -eq 0) { [void]$list.Remove($lang); continue }
             foreach ($b in $back) { $lang.InputMethodTips.Add($b) }
+            $want += $back
             $restored = $true
         }
         if ($to -ne 'vi') {
@@ -597,6 +607,9 @@ try {
                 Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
                 $gone = $true
             }
+        } elseif ($viDefault -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $viDefault) {
+            Set-WinDefaultInputMethodOverride -InputTip $viDefault
+            $default = ''
         } elseif ($before -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $before) {
             # The default from before Ngo Sen was alone, unless the user picked one since.
             Set-WinDefaultInputMethodOverride -InputTip $before

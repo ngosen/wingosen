@@ -700,7 +700,9 @@ function Add-TipToUser {
         # Keyboards saved by an earlier install went with the Vietnamese
         # language the user removed since: they are not put back.
         # The backup and this list belong to the same account, whoever runs this.
-        if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+        # Taken off for Ngo Sen alone, it left them to put back.
+        $place = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).RemovedVietnamese
+        if ($null -eq $place -and (Test-Path $SavedInputMethodsKey)) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.
@@ -737,6 +739,7 @@ function Add-TipToUser {
         Write-Host 'English (US keyboard) was added to your languages, to type English with.'
     }
     Save-LanguageList $list
+    Remove-ItemProperty $SettingsKey 'RemovedVietnamese' -ErrorAction SilentlyContinue
     Repair-HiddenLayout
     if ($signedIn) { Repair-LoadedLayout }
     # A default that is one of the removed keyboards becomes Ngo Sen, also
@@ -760,7 +763,10 @@ function Remove-TipFromUser {
     if (-not $vi -and $null -ne $place -and $restore.Count -gt 0) {
         $vi = (New-WinUserLanguageList 'vi')[0]
         $vi.InputMethodTips.Clear()
+        # With its keyboards: the English added at the install goes only beside one.
+        foreach ($r in $restore) { $vi.InputMethodTips.Add($r) }
         $list.Insert([Math]::Min([int]$place, $list.Count), $vi)
+        $changed = $true
     }
     if (-not $vi) { $restore = @() }
     # The English keyboards the settings window took off for Ngo Sen alone,

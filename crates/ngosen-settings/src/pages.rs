@@ -1210,7 +1210,7 @@ mod tests {
             ("Chỉ bấm biểu tượng V / E", "Chỉ Ngó Sen")
         );
         assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
-        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím tiếng Anh"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím Anh, Việt"));
         s.style = Some(Style::English);
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.
