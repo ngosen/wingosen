@@ -1275,13 +1275,15 @@ impl App {
     /// The UniKey style begins: the mode as it was left, on Ngo Sen's keyboard. Nothing to do in
     /// the Windows style.
     fn enter_style(&mut self, starting: bool) {
+        // Read before the key is taken below.
+        let stood_in = own_mode::stands_in(None, Some(&sys::windows_layout_key()), sys::string(TAKEN).as_deref());
         self.follow_switch_key();
         if self.home == state::LANG_VI || self.removed {
             return;
         }
         self.english = sys::dword(ENGLISH) == Some(1);
-        // Alone, the input method went on switching while this program was away.
-        if starting && self.is_alone() {
+        // The input method went on switching while this program was away.
+        if starting && (stood_in || self.is_alone()) {
             self.english = mode::english().unwrap_or(self.english);
             sys::set_dword(ENGLISH, self.english as u32);
         }
@@ -1902,7 +1904,11 @@ impl App {
         }
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
-        self.alone = self.is_alone();
+        match profiles::alone(self.home) {
+            Some(alone) => self.alone = alone,
+            // Asked again soon: nothing else may change the list for a long time.
+            None => self.watch_icon(),
+        }
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
