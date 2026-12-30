@@ -729,17 +729,21 @@ pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
 }
 
-/// Whether ngosen-tray turned Windows' key off, to switch itself. Alt+Shift too: without the program
-/// Ctrl+Shift stands in for it, as Alt is not seen here.
-pub fn switch_key_taken() -> bool {
-    string_value(&w!("SwitchTapTaken")).is_some_and(|k| !k.is_empty())
+/// Whether Ctrl+Shift is the input method's to act on while ngosen-tray is gone.
+pub fn ctrl_shift_stands_in() -> bool {
+    let layout = string_at(w!("Keyboard Layout\\Toggle"), w!("Layout Hotkey"));
+    let taken = string_value(&w!("SwitchTapTaken"));
+    wingosen_typing::own_mode::stands_in(language_key().as_deref(), layout.as_deref(), taken.as_deref())
+}
+
+fn language_key() -> Option<String> {
+    let key = w!("Keyboard Layout\\Toggle");
+    string_at(key, w!("Language Hotkey")).or_else(|| string_at(key, w!("Hotkey")))
 }
 
 /// Whether Windows switches between languages with Ctrl+Shift.
 pub fn windows_has_ctrl_shift() -> bool {
-    let key = w!("Keyboard Layout\\Toggle");
-    let value = string_at(key, w!("Language Hotkey")).or_else(|| string_at(key, w!("Hotkey")));
-    value.as_deref() == Some("2")
+    language_key().as_deref() == Some("2")
 }
 
 /// TrayIcon=hidden: neither the background program's icon nor the V button.

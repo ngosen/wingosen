@@ -55,7 +55,8 @@ pub fn try_alone(home: u16) -> Option<bool> {
         loop {
             let mut p = [TF_INPUTPROCESSORPROFILE::default()];
             let mut got = 0u32;
-            if unsafe { profiles.Next(&mut p, &mut got) }.is_err() || got == 0 {
+            unsafe { profiles.Next(&mut p, &mut got) }?;
+            if got == 0 {
                 return Ok(true);
             }
             let p = p[0];

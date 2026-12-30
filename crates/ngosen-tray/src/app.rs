@@ -1078,11 +1078,12 @@ impl App {
             self.alone = alone;
         }
         self.follow_hidden();
-        let missing = !self.hidden && !self.icon_there;
-        if missing {
-            self.add_icon();
+        // `shown`: its picture is taken apart from it.
+        let missing = |app: &Self| !app.hidden && (!app.icon_there || app.shown.is_none());
+        if missing(self) {
+            if self.icon_there { self.show(true) } else { self.add_icon() }
         }
-        if !state::look_again(self.icon_looks, !self.hidden && !self.icon_there) {
+        if !state::look_again(self.icon_looks, missing(self)) {
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_ICON) };
         }
     }

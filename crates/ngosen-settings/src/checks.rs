@@ -281,7 +281,11 @@ fn tray() -> Check {
         Check { by_hand: true, ..Check::new(title, false, detail, "tray not started at sign-in") }
     } else {
         // Without it the input method itself switches, with Ctrl+Shift only.
-        let detail = if switching::style(&languages()).is_some_and(Style::own_mode) {
+        let get = |name| user_value(TOGGLE, name).and_then(|v| v.as_text());
+        let (language, layout) = (get("Language Hotkey").or_else(|| get("Hotkey")), get("Layout Hotkey"));
+        let taken = user_value(NGOSEN, "SwitchTapTaken").and_then(|v| v.as_text());
+        let stands_in = own_mode::stands_in(language.as_deref(), layout.as_deref(), taken.as_deref());
+        let detail = if stands_in && switching::style(&languages()).is_some_and(Style::own_mode) {
             "Chương trình nền chưa chạy. Mở Ngó Sen từ menu Start để chạy lại; nếu không được thì cài lại Ngó Sen. Trong lúc đó Ctrl+Shift vẫn đổi được V / E trong hầu hết app."
         } else {
             "Chương trình nền chưa chạy. Mở Ngó Sen từ menu Start để chạy lại; nếu không được thì cài lại Ngó Sen."
@@ -624,13 +628,19 @@ try {
         if ($to -eq 'alone') {
             if ($marked -and $default -ilike '042A:*') { $gone = $true }
             # Windows' own Vietnamese keyboard stays there and may be the first: not the one to sign in with.
-            if ($display -and (-not $default -or $default -ilike '042A:*')) { $gone = $true }
+            if ($display -and (-not $default -or $default -ilike '042A:*')) {
+                Set-ItemProperty $settings 'RemovedEnglishDefault' $(if ($default) { $default } else { 'none' }) -Type String
+                $gone = $true
+            }
             if ($default -and @($off -ilike ('*=' + $default + '=*')).Count -gt 0) {
                 Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
                 $gone = $true
             }
         } elseif ($viDefault -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $viDefault) {
             Set-WinDefaultInputMethodOverride -InputTip $viDefault
+            $default = ''
+        } elseif ($before -eq 'none' -and $default -ilike ('*' + $suffix)) {
+            Set-WinDefaultInputMethodOverride
             $default = ''
         } elseif ($before -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $before) {
             # The default from before Ngo Sen was alone, unless the user picked one since.
