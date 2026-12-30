@@ -25,7 +25,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     UnregisterHotKey,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFY_ICON_INFOTIP_FLAGS, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -148,6 +148,12 @@ const TIMER_SETTLED: usize = 12;
 const SETTLE_MS: u32 = 150;
 /// After a start, of this program or of the taskbar, `icon_watch` asks for what may not be there yet.
 const TIMER_ICON: usize = 13;
+/// Once, MERGE_MS after a start: a list left beside Windows' US keyboard, a style no longer offered,
+/// goes to Ngo Sen alone. Not at once: Windows is still bringing the desktop up.
+const TIMER_MERGE: usize = 14;
+const MERGE_MS: u32 = 10_000;
+/// 1 once that was tried: a user who puts the US keyboard back keeps it.
+const ONE_STYLE: PCWSTR = w!("OneStyle");
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -291,6 +297,8 @@ struct App {
     went_off: Option<Instant>,
     /// The last repair of the list, which may still run.
     repair: Option<std::process::Child>,
+    /// The move to Ngo Sen alone was started and the user not told yet.
+    merging: bool,
     /// The language Ngo Sen is listed under; Vietnamese while it is in none.
     home: u16,
     /// The UniKey style's own mode is English; the keyboard says nothing of it.
@@ -503,6 +511,7 @@ pub fn main() {
             on_before_loss: None,
             went_off: None,
             repair: None,
+            merging: false,
             home,
             english: false,
             ours: false,
@@ -583,6 +592,7 @@ pub fn main() {
     with(|app| {
         app.add_icon();
         app.watch_icon();
+        app.merge_styles_later();
         app.watch_lock();
         app.follow_hotkey();
         app.enter_style(true);
@@ -898,6 +908,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_MERGE => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_MERGE);
+                    }
+                    with(|app| app.merge_styles());
+                }
                 TIMER_ICON => {
                     with(|app| app.icon_look());
                 }
@@ -1068,6 +1084,29 @@ impl App {
     /// Asked now; as last known when Windows does not tell.
     fn is_alone(&self) -> bool {
         profiles::alone(self.home).unwrap_or(self.alone)
+    }
+
+    /// Whether the list is in the style no longer offered.
+    fn beside_windows(&self) -> bool {
+        self.home != state::LANG_VI && !self.removed && !self.is_alone()
+    }
+
+    fn merge_styles_later(&self) {
+        if self.beside_windows() && sys::dword(ONE_STYLE).is_none() {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_MS, None) };
+        }
+    }
+
+    fn merge_styles(&mut self) {
+        // Two at once would write the whole list from different readings.
+        let busy = self.repair.as_mut().is_some_and(|r| matches!(r.try_wait(), Ok(None)));
+        if busy || !self.beside_windows() || sys::dword(ONE_STYLE).is_some() {
+            return;
+        }
+        sys::set_dword(ONE_STYLE, 1);
+        self.repair = start_settings(&["--one-style"]).ok();
+        self.merging = self.repair.is_some();
+        sys::log(&format!("tray: moving to Ngo Sen alone, started {}", self.merging));
     }
 
     fn watch_icon(&mut self) {
@@ -1906,6 +1945,15 @@ impl App {
             Some(alone) => self.alone = alone,
             // Asked again soon: nothing else may change the list for a long time.
             None => self.watch_icon(),
+        }
+        if self.merging && self.alone {
+            self.merging = false;
+            let shown = self.notify(
+                "Ngó Sen: còn một chữ V / E cạnh đồng hồ",
+                "“Kiểu UniKey” nay là “Chỉ Ngó Sen”: bàn phím tiếng Anh của Windows đã được cất đi. Đổi lại ở Cài đặt › Gõ chữ.",
+                NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+            );
+            sys::log(&format!("tray: told of the move to Ngo Sen alone: {shown}"));
         }
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));

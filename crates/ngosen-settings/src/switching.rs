@@ -29,6 +29,20 @@ impl Style {
     /// In the order of the box's items.
     pub const ALL: [Style; 3] = [Style::Windows, Style::English, Style::Alone];
 
+    /// The box's items. Beside Windows' own keyboard is no longer offered: the taskbar shows ENG and an
+    /// empty place next to V / E there. It stays in the list while it is how the keyboards are.
+    pub fn offered(now: Option<Style>) -> Vec<Style> {
+        Style::ALL.into_iter().filter(|s| *s != Style::English || now == Some(Style::English)).collect()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Windows => "Theo Windows",
+            Style::English => "Kiểu UniKey",
+            Style::Alone => "Chỉ Ngó Sen",
+        }
+    }
+
     /// Whether Ngó Sen switches V / E itself instead of Windows switching keyboards.
     pub fn own_mode(self) -> bool {
         self != Style::Windows
@@ -63,6 +77,14 @@ pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
     } else {
         Some(Style::Alone)
     }
+}
+
+/// Whether the only keyboard beside Ngó Sen in its English language is the US one, which Ngó Sen types
+/// on anyway: taking it off loses nothing. Another layout there is one the user types with.
+pub fn us_beside(languages: &[(String, Vec<String>)]) -> bool {
+    let Some(language) = languages.iter().find(|l| our_tip(&l.1).is_some()) else { return false };
+    let beside: Vec<&String> = language.1.iter().filter(|t| plain(t)).collect();
+    !beside.is_empty() && beside.iter().all(|t| t.len() == 13 && t[4..].eq_ignore_ascii_case(":00000409"))
 }
 
 /// Whether, besides Ngó Sen's own entry, the list is the US keyboard of an English that Ngó Sen can be
@@ -157,6 +179,27 @@ pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_offers_two_styles_and_keeps_the_old_one_while_chosen() {
+        assert_eq!(Style::offered(Some(Style::Alone)), [Style::Windows, Style::Alone]);
+        assert_eq!(Style::offered(Some(Style::Windows)), [Style::Windows, Style::Alone]);
+        assert_eq!(Style::offered(None), [Style::Windows, Style::Alone]);
+        assert_eq!(Style::offered(Some(Style::English)), Style::ALL);
+    }
+
+    #[test]
+    fn only_the_us_keyboard_beside_ngo_sen_goes_by_itself() {
+        let ours = |id: &str| format!("{id}{TIP_SUFFIX}");
+        let list = |tips: &[&str]| vec![("en-US".to_string(), tips.iter().map(|t| t.to_string()).collect::<Vec<_>>())];
+        assert!(us_beside(&list(&["0409:00000409", &ours("0409")])));
+        assert!(!us_beside(&list(&["0409:00000409", "0409:00010409", &ours("0409")])), "Dvorak is typed with");
+        assert!(!us_beside(&list(&["0809:00000809", &ours("0809")])), "the UK layout is typed with");
+        assert!(!us_beside(&list(&[&ours("0409")])), "alone already");
+        let mut two = list(&[&ours("0409"), "0409:00000409"]);
+        two.push(("vi".to_string(), vec!["042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}".to_string()]));
+        assert!(us_beside(&two), "Windows' Telex in another language does not count");
+    }
 
     #[test]
     fn alone_is_offered_first_only_beside_one_plain_english_keyboard() {

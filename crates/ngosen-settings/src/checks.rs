@@ -753,6 +753,18 @@ pub fn put_keyboard_back() -> bool {
 }
 
 /// The same under English, in the style it was in: only `Alone` has the user's plain keyboards saved.
+/// Moves a keyboard list left in the style that is no longer offered, beside Windows' US keyboard, to
+/// Ngó Sen alone. Left as it is beside another layout, which the user types with. Whether nothing is
+/// left to do.
+pub fn merge_styles() -> bool {
+    let languages = languages();
+    if switching::style(&languages) != Some(Style::English) || !switching::us_beside(&languages) {
+        return true;
+    }
+    let (language, layout) = toggles();
+    set_switching(Style::English, Some(Style::Alone), switching::key(Style::English, &language, &layout))
+}
+
 pub fn put_back_under_english() -> bool {
     if in_user_list() {
         return true;
@@ -917,6 +929,16 @@ pub fn report() -> String {
         let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");
         format!("  {}: off {}, method {}, charset {}", r.exe, r.off, or_all(r.method), or_all(r.charset))
     }));
+    // What the switch key check goes by: enough to tell a wrong state from a report.
+    lines.push("[Keyboards]".into());
+    let get = |name| user_value(TOGGLE, name).and_then(|v| v.as_text()).unwrap_or_else(|| "-".into());
+    lines.push(format!("  Windows keys: language {}, layout {}, old {}", get("Language Hotkey"), get("Layout Hotkey"), get("Hotkey")));
+    let ours = |name| user_value(NGOSEN, name).and_then(|v| v.as_text()).filter(|v| !v.is_empty()).unwrap_or_else(|| "-".into());
+    lines.push(format!("  Ngó Sen keys: taken {}, own {}", ours("SwitchTapTaken"), ours("SwitchHotkey")));
+    for (language, tips) in languages() {
+        let tips: Vec<String> = tips.iter().map(|t| if switching::our_tip(&[t.clone()]).is_some() { format!("{}:Ngó Sen", &t[..4]) } else { t.clone() }).collect();
+        lines.push(format!("  {language}: {}", tips.join(", ")));
+    }
     lines.push("[Apps, from the log]".into());
     match app_lines() {
         None => lines.push("  (no log)".into()),
