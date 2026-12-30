@@ -562,19 +562,18 @@ try {
                 $code = 3
             }
         }
-        $fewer = @($was | Where-Object { @($list | ForEach-Object { $_.LanguageTag }) -inotcontains $_.LanguageTag }).Count -gt 0
+        $dropped = @($was | ForEach-Object { $_.LanguageTag } | Where-Object { @($list | ForEach-Object { $_.LanguageTag }) -inotcontains $_ })
         foreach ($try in 1..3) {
-            # Windows 11 puts a language taken off back within 200 ms, once.
-            if ($fewer) { Start-Sleep -Milliseconds 700 }
+            if ($dropped.Count -gt 0) { Start-Sleep -Milliseconds 700 }
             $now = Get-WinUserLanguageList
             $there = @($now | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -ieq $tip }).Count -gt 0
             $left = @($now | Where-Object { $_.InputMethodTips -icontains $tip } | ForEach-Object { $_.InputMethodTips } | Where-Object { $_ -match $plain })
             $all = @($now | ForEach-Object { $_.InputMethodTips })
             $lost = @($want | Where-Object { $all -inotcontains $_ })
             $listed = $there -and $(if ($to -eq 'alone') { $left.Count -eq 0 } else { $lost.Count -eq 0 })
-            # It comes back empty and gets Windows' Telex later; a second write takes it off for good.
-            $extra = @($now | Where-Object { @($list | ForEach-Object { $_.LanguageTag }) -inotcontains $_.LanguageTag })
-            if ($listed -and ($extra.Count -eq 0 -or $try -eq 3)) { break }
+            # Vietnamese left behind empty gets Windows' Telex later.
+            $stayed = @($now | Where-Object { $dropped -icontains $_.LanguageTag })
+            if ($listed -and $stayed.Count -eq 0) { break }
             if ($try -eq 3) { throw 'not kept' }
             Set-WinUserLanguageList $list -Force
         }
