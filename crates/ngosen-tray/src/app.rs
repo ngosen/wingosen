@@ -515,7 +515,9 @@ pub fn main() {
         sys::set_dword(LAST_LISTED, 0);
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
-    let alone = profiles::alone(home).unwrap_or(false);
+    // Started ahead of the desktop, Windows does not tell yet: what the settings window saved when
+    // it took the English keyboards off stands in until it does.
+    let alone = profiles::alone(home).unwrap_or_else(|| home != state::LANG_VI && sys::has(w!("RemovedEnglish")));
     let button_only = false;
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
