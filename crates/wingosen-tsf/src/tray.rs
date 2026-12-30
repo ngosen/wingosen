@@ -10,7 +10,7 @@ use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
     TF_IPP_FLAG_ENABLED, TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetPropW, PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetPropW, GetWindowThreadProcessId, PostMessageW, WM_APP};
 use windows_core::{PCWSTR, w};
 
 /// The program's hidden window. Must match ngosen-tray's `WINDOW_CLASS`.
@@ -43,6 +43,18 @@ const MSG_FOLLOWS_MODE: u32 = WM_APP + 0x108;
 /// `ASKS_FOR_TAPS`.
 const ASKS_FOR_TAPS: PCWSTR = w!("NgoSenAsksForTaps");
 
+/// Property of the program's window while the button in the input indicator is the one V / E. Must
+/// match ngosen-tray's `BUTTON_ONLY`.
+const BUTTON_ONLY: PCWSTR = w!("NgoSenButtonOnly");
+/// That button was clicked, to switch V / E. Must match ngosen-tray's `MSG_BUTTON`.
+const MSG_BUTTON: u32 = WM_APP + 0x109;
+/// An item of the button's menu that is the program's to do; wParam: a `Command`. Must match
+/// ngosen-tray's `MSG_COMMAND`.
+const MSG_COMMAND: u32 = WM_APP + 0x10A;
+/// Property of the program's window: a newer version, as `wingosen_typing::pack_version`. Must match ngosen-tray's
+/// `NEWER`.
+const NEWER: PCWSTR = w!("NgoSenNewer");
+
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
 }
@@ -50,6 +62,39 @@ fn window() -> Option<HWND> {
 /// Whether the program is there and Windows took its icon.
 pub fn icon_shown() -> bool {
     window().is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ICON_SHOWN) }.0.is_null())
+}
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    Exit = 1,
+    Update = 2,
+}
+
+/// The program's window while the button is the one V / E.
+fn button_only() -> Option<HWND> {
+    window().filter(|&h| !unsafe { GetPropW(h, BUTTON_ONLY) }.0.is_null())
+}
+
+/// Whether the button's menu has the program's own items, and the newer version it knows of.
+pub fn menu_items() -> Option<Option<String>> {
+    let newer = unsafe { GetPropW(button_only()?, NEWER) }.0 as usize;
+    Some((newer != 0).then(|| wingosen_typing::unpack_version(newer)))
+}
+
+pub fn tell_command(command: Command) {
+    let Some(hwnd) = button_only() else { return };
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        // For the browser or the message it may show.
+        let _ = AllowSetForegroundWindow(pid);
+        let _ = PostMessageW(Some(hwnd), MSG_COMMAND, WPARAM(command as usize), LPARAM(0));
+    }
+}
+
+/// Hands a click on the button to the program, which keeps the mode too; false when it is not running.
+pub fn tell_click() -> bool {
+    window().is_some_and(|hwnd| unsafe { PostMessageW(Some(hwnd), MSG_BUTTON, WPARAM(0), LPARAM(0)) }.is_ok())
 }
 
 /// Asks the program to save the typing log; false when it is not running or
@@ -129,6 +174,12 @@ fn alone() -> windows_core::Result<bool> {
     }
 }
 
+/// Whether windows of other programs can be found from here: the taskbar runs with the same rights as
+/// the program.
+fn sees_windows() -> bool {
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null())
+}
+
 /// What decides where a tap of Ctrl+Shift goes.
 pub fn tapped() -> wingosen_typing::own_mode::Tapped {
     let window = window();
@@ -137,8 +188,8 @@ pub fn tapped() -> wingosen_typing::own_mode::Tapped {
         tray,
         tray_asks: window.is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ASKS_FOR_TAPS) }.0.is_null()),
         elevated: crate::config::elevated(),
-        sandboxed: crate::langbar::sandboxed(),
-        taken: crate::config::ctrl_shift_taken(),
+        blind: !tray && crate::langbar::sandboxed() && !sees_windows(),
+        taken: crate::config::ctrl_shift_stands_in(),
         alone: !tray && !crate::config::windows_has_ctrl_shift() && alone().unwrap_or(false),
     }
 }

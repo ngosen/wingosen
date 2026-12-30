@@ -227,7 +227,7 @@ KEYS = [
     ('end', 'ban', ' ', 'ban '),
     # Đoán dấu gives the word its marks at the Space (GuessDiacritics=1).
     ('end-guess', 'toi di', ' ', 'toi đi '),
-    # Sửa chữ gõ sai fixes the word at the Space (the defaults).
+    # Sửa lỗi trượt phím fixes the word at the Space (the defaults).
     ('end-fix', 'xem phmi', ' ', 'xem phim '),
     # A chat abbreviation: the Space reads the shared counts file.
     ('end-shorthand', 'ko', ' ', 'không '),
@@ -273,7 +273,7 @@ GUESS_SENTENCES = [(k, g) for k, g, _ in _GUESS]
 # With GuessDiacritics=0 and FixTypos=0: as typed everywhere.
 GUESS_OFF_SENTENCES = [(k, p) for k, _, p in _GUESS]
 
-# Sửa chữ gõ sai alone, the default: mistyped words are fixed, no marks are
+# Sửa lỗi trượt phím alone, the default: mistyped words are fixed, no marks are
 # added. Expected text from the shipped table through the typing layer on
 # Linux. Fixing is at its strongest, with wide fixing (Telex words two or
 # three keys off), as on Linux since ngosen/ngosen#1421.

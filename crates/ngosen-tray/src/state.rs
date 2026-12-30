@@ -127,6 +127,12 @@ pub fn shows_on(known: Option<Report>, hkl: u32, listed: bool, home: u16) -> boo
     }
 }
 
+/// Whether a field no app reported for is on Ngo Sen under an English `home`, whose layout both
+/// keyboards have: when this program gave it Ngo Sen, or the whole session is on it.
+pub fn unreported_on(hkl: u32, home: u16, given: bool, session: bool) -> bool {
+    (hkl & 0xFFFF) as u16 == home && (given || session)
+}
+
 /// What to do once Windows' keyboard list was read again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ListNews {
@@ -530,6 +536,17 @@ impl<B> Clicks<B> {
     }
 }
 
+pub const ICON_LOOK_MS: u32 = 3000;
+/// What decides on the icon is looked at anew for half a minute after a start.
+const ICON_LOOKS: u32 = 10;
+/// An icon Windows did not take is tried for three minutes.
+const ICON_TRIES: u32 = 60;
+
+/// Whether the icon is looked at again after so many looks. `missing`: it should be there and is not.
+pub fn look_again(looks: u32, missing: bool) -> bool {
+    looks < if missing { ICON_TRIES } else { ICON_LOOKS }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,6 +791,16 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_app_is_on_once_given_ngo_sen() {
+        // One keyboard for each window: without this every press turned Vietnamese on again.
+        assert!(!unreported_on(0x0409_0409, 0x0409, false, false));
+        assert!(unreported_on(0x0409_0409, 0x0409, true, false));
+        assert!(unreported_on(0x0409_0409, 0x0409, false, true));
+        // Moved to Windows' Vietnamese keyboard since.
+        assert!(!unreported_on(0x0409_042A, 0x0409, true, true));
+    }
+
+    #[test]
     fn latest_says_whose_report() {
         let mut t = Threads::default();
         t.set(10, 1, true);
@@ -997,5 +1024,13 @@ mod tests {
         l.unlock();
         assert!(l.give_back(false, 0x0409_0409, 0x0409));
         assert!(!l.give_back(false, 0x0409_0409, 0x0409));
+    }
+
+    #[test]
+    fn an_icon_not_taken_is_tried_for_longer_than_a_slow_sign_in() {
+        assert!(look_again(1, false) && look_again(1, true));
+        assert!(!look_again(ICON_LOOKS, false));
+        assert!(look_again(ICON_LOOKS, true));
+        assert!(!look_again(ICON_TRIES, true));
     }
 }

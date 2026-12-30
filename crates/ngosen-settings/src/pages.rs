@@ -27,6 +27,8 @@ pub struct State {
     /// None while the tray program, which does the switching, is not there.
     pub vietnamese: Option<bool>,
     pub windows10: bool,
+    /// Windows is displayed in Vietnamese, and keeps a keyboard of its own for it.
+    pub vietnamese_windows: bool,
     /// The tray program starts at sign-in.
     pub starts: bool,
     /// Where the keyboard is listed, None when in no language, and the key of Windows that switches.
@@ -493,7 +495,7 @@ fn typing(s: &State) -> Vec<Block> {
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
     } else {
-        "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao."
+        "Chỉ học khi bật Sửa lỗi trượt phím ở trên, hoặc Đoán dấu ở trang Nâng cao."
     };
     // On, which is how it is installed, one line is enough: what turning
     // it off costs is told once it is off, and the page fits the window.
@@ -521,8 +523,11 @@ fn typing(s: &State) -> Vec<Block> {
         Some(Style::English) => {
             "Đổi V / E ngay trong Ngó Sen, bàn phím Windows đứng yên ở ENG. Xem chữ V / E cạnh đồng hồ để biết đang gõ tiếng gì."
         }
+        Some(Style::Alone) if s.vietnamese_windows => {
+            "Như Kiểu UniKey, và bỏ bàn phím Anh của Windows. Windows đang hiển thị tiếng Việt nên giữ lại bàn phím Việt của nó: Win+Space vẫn chuyển sang đó được."
+        }
         Some(Style::Alone) => {
-            "Như Kiểu UniKey, và bỏ bàn phím tiếng Anh của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì bàn phím đó trở lại."
+            "Như Kiểu UniKey, và bỏ bàn phím Anh, Việt của Windows: Ngó Sen gõ cả hai thứ tiếng. Chọn cách khác thì chúng trở lại."
         }
         Some(Style::Windows) => "Đổi giữa hai bàn phím VIE và ENG của Windows.",
     };
@@ -530,7 +535,7 @@ fn typing(s: &State) -> Vec<Block> {
         row("Cách chuyển Anh/Việt", switch_style, "", Side::Choice(SWITCH_STYLE)),
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
-            "Sửa chữ gõ sai",
+            "Sửa lỗi trượt phím",
             "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
@@ -620,12 +625,12 @@ fn advanced(s: &State) -> Vec<Block> {
     let prefer_english = if s.enabled("PreferEnglish") {
         "is, of giữ tiếng Anh. Tắt thì ra í, ò trước."
     } else {
-        "Chỉ dùng khi gõ Telex và bật Tự khôi phục từ gõ sai."
+        "Chỉ dùng khi gõ Telex và bật “Giữ nguyên từ không phải tiếng Việt”."
     };
     group(
         FIRST_GROUP,
         "Sửa chữ",
-        "Sửa lỗi hỏi ngã, đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
+        "Sửa lỗi hỏi ngã, đoán dấu, giữ nguyên từ không phải tiếng Việt, phím chốt chữ",
         vec![
             row(
                 "Sửa lỗi hỏi, ngã",
@@ -641,7 +646,7 @@ fn advanced(s: &State) -> Vec<Block> {
             ),
             row("Giữ chữ như đã gõ khi trả về", keep, "", Side::Choice("KeepAfter")),
             row(
-                "Tự khôi phục từ gõ sai",
+                "Giữ nguyên từ không phải tiếng Việt",
                 "Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này.",
                 "windows → windows    rose → rose",
                 Side::Toggle("AutoNonVnRestore"),
@@ -1062,7 +1067,7 @@ fn learned(s: &State) -> Vec<Block> {
             "Học những chữ có dấu đã vào ô: chữ bạn tự gõ có dấu, chữ Đoán dấu thêm dấu mà bạn để yên, và chữ bạn bấm Backspace trả lại như đã gõ đủ số lần đã chọn. Chữ bạn hay gõ không dấu và để yên cũng được học, để Đoán dấu thôi thêm dấu vào nó. Không học chữ bung ra từ gõ tắt.",
             "Lưu các cụm 1, 2 và 3 chữ liền nhau kèm số lần gặp, cả chỗ bắt đầu và kết thúc một đoạn gõ. Ghép các cụm lại có thể đọc ra những câu ngắn bạn đã gõ.",
             "Học khi một đoạn gõ kết thúc: bạn rời ô, bấm chuột, nhấn Enter, hoặc gõ một đoạn rất dài. Chữ gõ rồi xoá bằng Backspace vẫn có thể đã được học.",
-            "Không học trong ô mật khẩu; trong VS Code và các trình soạn làm từ VS Code (Cursor, Windsurf, Antigravity…), nơi bạn gõ tên biến và lệnh; trong app chạy cách ly như ô tìm kiếm của Start; và ở những app chưa đoán và sửa chữ được. Không học khi tắt cả Đoán dấu lẫn Sửa chữ gõ sai, hoặc khi tắt học; tắt học có hiệu lực ngay. Tắt học thì những gì đã học vẫn được dùng; muốn bỏ thì bấm Quên hết.",
+            "Không học trong ô mật khẩu; trong VS Code và các trình soạn làm từ VS Code (Cursor, Windsurf, Antigravity…), nơi bạn gõ tên biến và lệnh; trong app chạy cách ly như ô tìm kiếm của Start; và ở những app chưa đoán và sửa chữ được. Không học khi tắt cả Đoán dấu lẫn Sửa lỗi trượt phím, hoặc khi tắt học; tắt học có hiệu lực ngay. Tắt học thì những gì đã học vẫn được dùng; muốn bỏ thì bấm Quên hết.",
             r"Lưu ở %LOCALAPPDATA%\NgoSen\learned-diacritics và vài tệp đi kèm, dạng văn bản thường, trong thư mục riêng của tài khoản Windows của bạn. Ghi khi bạn chuyển sang app khác, khi đóng app, và 5 phút một lần khi đang gõ. Không gửi đi đâu. Gỡ Ngó Sen thì các tệp này bị xoá.",
             "Chữ viết tắt khi chat không được học. Những chữ bạn chọn để nguyên ở trang Gõ nhanh vẫn giữ khi bấm Quên hết.",
         ].map(note));
@@ -1089,7 +1094,7 @@ fn my_words(s: &State) -> Vec<Block> {
             all.push(note("“Chữ của tôi” đang tắt ở trang Nâng cao nên những chữ bên dưới chưa có tác dụng."));
         }
     } else if !s.is_on("AutoNonVnRestore") {
-        all.push(note("“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."));
+        all.push(note("“Giữ nguyên từ không phải tiếng Việt” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."));
     }
     if !s.entries("mine").is_empty() {
         all.extend([Block::Gap(8), Block::List("mine")]);
@@ -1210,7 +1215,9 @@ mod tests {
             ("Chỉ bấm biểu tượng V / E", "Chỉ Ngó Sen")
         );
         assert!(!help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Win+Space"));
-        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím tiếng Anh"));
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("bỏ bàn phím Anh, Việt"));
+        s.vietnamese_windows = true;
+        assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("giữ lại bàn phím Việt"));
         s.style = Some(Style::English);
         assert!(help(&page(&s, 0, None), "Cách chuyển Anh/Việt").contains("đứng yên ở ENG"));
         // While Windows changes its list, neither box answers.

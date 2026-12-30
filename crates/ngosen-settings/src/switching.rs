@@ -128,6 +128,16 @@ pub fn key(style: Style, language: &str, layout: &str) -> Key {
     }
 }
 
+/// The key to switch with once the style moves from `now` to `to`. UniKey users press Ctrl+Shift, and
+/// the key between languages is often Alt+Shift only because Windows starts with it. `own` is a key
+/// of the user's own beside it: then nothing needs to change.
+pub fn key_after(now: Style, to: Style, key: Key, own: bool) -> Key {
+    let first = now == Style::Windows && to.own_mode();
+    // Win+Space alone would leave no key: there is no other keyboard to go to.
+    let none = to == Style::Alone && key == Key::None;
+    if !own && (first || none) { Key::CtrlShift } else { key }
+}
+
 /// The two values to write, language then layout, for `key` to switch. The other of the two keeps the
 /// user's value unless it is the same key: then, between languages it moves to the other of the two
 /// keys, as someone with a third language still needs one, and between keyboards it goes off.
@@ -198,6 +208,21 @@ mod tests {
         assert_eq!(key(Style::English, "1", "2"), Key::CtrlShift);
         assert_eq!(key(Style::English, "2", "3"), Key::None);
         assert_eq!(key(Style::Windows, "4", "2"), Key::None);
+    }
+
+    #[test]
+    fn leaving_the_windows_style_brings_ctrl_shift() {
+        for key in Key::ALL {
+            for to in [Style::English, Style::Alone] {
+                assert_eq!(key_after(Style::Windows, to, key, false), Key::CtrlShift, "{to:?} {key:?}");
+                assert_eq!(key_after(Style::Windows, to, key, true), key);
+            }
+            assert_eq!(key_after(Style::English, Style::Windows, key, false), key);
+            assert_eq!(key_after(Style::Alone, Style::English, key, false), key);
+        }
+        // Chosen in one of the two, it stays in the other.
+        assert_eq!(key_after(Style::English, Style::Alone, Key::AltShift, false), Key::AltShift);
+        assert_eq!(key_after(Style::English, Style::Alone, Key::None, false), Key::CtrlShift);
     }
 
     #[test]

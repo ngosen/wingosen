@@ -225,8 +225,8 @@ fn told(p: &mut Pen, pick: Style, restart: bool) {
     let text = p.c.text(how, body, k.ink, 0, 0, p.x + p.w - left, false);
     p.say(how, body, k.ink, left, mid - text / 2, p.x + p.w - left);
     p.y += tall + p.px(12);
-    if pick == Style::Alone && sys::windows10() {
-        let place = "Biểu tượng V / E nằm trong mũi tên ^ cạnh đồng hồ. Kéo nó ra ngoài thì lúc nào cũng thấy.";
+    if pick == Style::Alone {
+        let place = "Biểu tượng V / E nằm cạnh đồng hồ. Bấm vào để đổi, bấm chuột phải để mở menu.";
         p.y += p.say(place, body, k.ink, p.x, p.y, p.w) + p.px(12);
     }
     let note = if restart {
