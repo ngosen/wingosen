@@ -758,17 +758,23 @@ pub fn put_keyboard_back() -> bool {
 /// left to do.
 pub fn merge_styles() -> bool {
     let languages = languages();
-    let done = if switching::style(&languages) != Some(Style::English) || !switching::us_beside(&languages) {
-        true
-    } else {
-        let (language, layout) = toggles();
-        let key = switching::key(Style::English, &language, &layout);
-        // As when the user picks it: Win+Space alone would leave no key.
-        let key = switching::key_after(Style::English, Style::Alone, key, own_key().0.is_some());
-        set_switching(Style::English, Some(Style::Alone), key)
-    };
-    // Not after a failure: the next sign-in tries again.
-    done && registry::set_user_value(NGOSEN, "OneStyle", &Value::dword(1)).is_ok()
+    let said = |n| registry::set_user_value(NGOSEN, "OneStyle", &Value::dword(n)).is_ok();
+    if switching::style(&languages) != Some(Style::English) || !switching::merges(&languages) {
+        return said(1);
+    }
+    let (language, layout) = toggles();
+    let key = switching::key(Style::English, &language, &layout);
+    // As when the user picks it: Win+Space alone would leave no key. A key of the user's own that
+    // another program holds is no key.
+    let (own, lost) = own_key();
+    let key = switching::key_after(Style::English, Style::Alone, key, own.is_some() && !lost);
+    // 2 before the list changes: the tray tells of the move as soon as it sees it.
+    let done = said(2) && set_switching(Style::English, Some(Style::Alone), key);
+    if !done {
+        // 0: the next sign-in tries again.
+        said(0);
+    }
+    done
 }
 
 pub fn put_back_under_english() -> bool {

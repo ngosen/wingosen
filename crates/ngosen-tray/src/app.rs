@@ -154,7 +154,7 @@ const TIMER_MERGE: usize = 14;
 const MERGE_MS: u32 = 10_000;
 const MERGE_TOLD: Duration = Duration::from_secs(60);
 /// 1 once the settings program did it or left the list as it was on purpose: a user who puts the
-/// US keyboard back keeps it.
+/// US keyboard back keeps it. 2 while the move is not told yet, 0 after a failure.
 const ONE_STYLE: PCWSTR = w!("OneStyle");
 /// How often it was started: Windows may refuse the new list every time.
 const ONE_STYLE_TRIES: PCWSTR = w!("OneStyleTries");
@@ -1119,7 +1119,7 @@ impl App {
     }
 
     fn merge_styles_later(&self) {
-        if self.beside_windows() && sys::dword(ONE_STYLE).is_none() {
+        if self.beside_windows() && sys::dword(ONE_STYLE).is_none_or(|done| done == 0) {
             unsafe { SetTimer(Some(self.hwnd), TIMER_MERGE, MERGE_MS, None) };
         }
     }
@@ -1130,7 +1130,7 @@ impl App {
         // The settings window writes the list too, when the user picks a style: the next start tries.
         let open = !self.settings.0.is_null() && unsafe { IsWindow(Some(self.settings)) }.as_bool();
         let tries = sys::dword(ONE_STYLE_TRIES).unwrap_or(0);
-        if busy || open || !self.beside_windows() || sys::dword(ONE_STYLE).is_some() || tries >= ONE_STYLE_MOST {
+        if busy || open || !self.beside_windows() || sys::dword(ONE_STYLE).is_some_and(|done| done != 0) || tries >= ONE_STYLE_MOST {
             return;
         }
         sys::set_dword(ONE_STYLE_TRIES, tries + 1);
@@ -1982,7 +1982,8 @@ impl App {
             None => self.watch_icon(),
         }
         // Left as it was beside another layout: a later move is the user's own.
-        if self.alone && self.merging.take().is_some_and(|at| at.elapsed() < MERGE_TOLD) {
+        if self.alone && sys::dword(ONE_STYLE) == Some(2) && self.merging.take().is_some_and(|at| at.elapsed() < MERGE_TOLD) {
+            sys::set_dword(ONE_STYLE, 1);
             // First: the notice goes with the icon it comes from.
             self.follow_hidden();
             let shown = self.notify(
