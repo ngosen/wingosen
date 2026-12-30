@@ -22,11 +22,6 @@ impl Written {
     fn is_still(&self, text: &str) -> bool {
         self.length == text.len() && self.hash == hash(text)
     }
-
-    /// Changing only the letter case can go on changing its own result: "ßeta", "SSeta", "Sseta".
-    fn repeats(&self, settings: &ConvertSettings) -> bool {
-        self.settings.to != settings.from || self.settings == *settings
-    }
 }
 
 fn hash(text: &str) -> u64 {
@@ -59,19 +54,19 @@ pub fn convert_copied(text: &str, ours: bool, settings: &ConvertSettings, last: 
     if text.is_empty() {
         return Copied::NoText;
     }
-    if last.is_some_and(|l| ours && l.repeats(settings) && l.is_still(text)) {
-        return Copied::AlreadyConverted;
-    }
     let mut settings = settings.clone();
-    if settings.from != settings.to
+    if let Some(last) = last.filter(|l| ours && l.is_still(text)) {
+        if last.settings == settings || last.settings.to == settings.to && !settings.changes_letters() {
+            return Copied::AlreadyConverted;
+        }
+        settings.from = last.settings.to.clone();
+    } else if settings.from != settings.to
         && let Some(found) = detect_charset(text, &settings.from)
-        // Letters followed by marks are found as "Unicode" too.
-        && !(found == "Unicode" && settings.from.starts_with("Unicode"))
     {
-        if found == settings.to {
+        settings.from = found;
+        if settings.from == settings.to && !settings.changes_letters() {
             return Copied::InTarget;
         }
-        settings.from = found;
     }
     if not_in_source(text, &settings) {
         return Copied::NotInSource;
@@ -114,6 +109,8 @@ mod tests {
         let s = settings("Unicode tổ hợp", "Unicode");
         let apart = convert("Cộng hoà xã hội", &settings("Unicode", "Unicode tổ hợp")).unwrap();
         assert_eq!(convert_copied(&apart, false, &s, None), converted("Cộng hoà xã hội", "Unicode tổ hợp"));
+        let s = settings("TCVN3 (ABC)", "VNI Windows");
+        assert_eq!(convert_copied(&apart, false, &s, None), converted("Coäng hoaø xaõ hoäi", "Unicode tổ hợp"));
     }
 
     #[test]
@@ -158,6 +155,21 @@ mod tests {
         assert_eq!(convert_copied("SSeta", true, &s, Some(&last)), Copied::AlreadyConverted);
         let upper = ConvertSettings { case: 1, ..s };
         assert_eq!(convert_copied("SSeta", true, &upper, Some(&last)), converted("SSETA", "Unicode"));
+    }
+
+    #[test]
+    fn the_result_can_go_on_to_another_charset() {
+        let last = Written::new("Cộng hoà xã hội", &settings("TCVN3 (ABC)", "Unicode"));
+        let s = settings("TCVN3 (ABC)", "VNI Windows");
+        let copied = convert_copied("Cộng hoà xã hội", true, &s, Some(&last));
+        assert_eq!(copied, converted("Coäng hoaø xaõ hoäi", "Unicode"));
+    }
+
+    #[test]
+    fn a_text_in_the_target_still_changes_case() {
+        let s = ConvertSettings { case: 1, ..settings("TCVN3 (ABC)", "Unicode") };
+        assert_eq!(convert_copied("Cộng hoà xã hội", false, &s, None), converted("CỘNG HOÀ XÃ HỘI", "Unicode"));
+        assert_eq!(convert_copied("CỘNG HOÀ XÃ HỘI", false, &s, None), Copied::Same);
     }
 
     #[test]

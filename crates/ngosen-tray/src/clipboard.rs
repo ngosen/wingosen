@@ -13,7 +13,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_core::w;
-use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_settings};
+use wingosen_typing::{ConvertSettings, Copied, Written, convert_copied, convert_settings, detect_charset};
 
 const CF_TEXT: u32 = 1;
 const CF_UNICODETEXT: u32 = 13;
@@ -121,7 +121,7 @@ fn read(open: &Open, from: &str) -> Option<String> {
     let units: Vec<u16> =
         all.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect();
     let text = String::from_utf16_lossy(&units);
-    if from.starts_with("Unicode") || !bytes_first(open) {
+    if !bytes_first(open) {
         return Some(text);
     }
     // An old app gives bytes only, and Windows makes Unicode of them by the clipboard's language: under
@@ -129,7 +129,13 @@ fn read(open: &Open, from: &str) -> Option<String> {
     // text. An app that gave both may have put more in the Unicode text, which then differs.
     let old = bytes(open, CF_TEXT, MAX_UNITS)?;
     let made = codepage(open).is_some_and(|page| text_of(&old, page) == text);
-    Some(if made { text_of(&old, 1252) } else { text })
+    if !made {
+        return Some(text);
+    }
+    let western = text_of(&old, 1252);
+    // Chosen as Unicode, it is so unless its bytes surely are in an old charset.
+    let old_charset = || detect_charset(&western, from).is_some_and(|c| !c.starts_with("Unicode"));
+    Some(if !from.starts_with("Unicode") || old_charset() { western } else { text })
 }
 
 /// What the copying app asked of clipboard history, the cloud clipboard and clipboard managers, to be asked again for the

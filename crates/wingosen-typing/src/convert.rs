@@ -13,6 +13,13 @@ pub struct ConvertSettings {
     pub strip_diacritics: bool,
 }
 
+impl ConvertSettings {
+    /// Whether more than the charset changes.
+    pub(crate) fn changes_letters(&self) -> bool {
+        self.case != 0 || self.strip_diacritics
+    }
+}
+
 impl Default for ConvertSettings {
     fn default() -> Self {
         Self { from: "TCVN3 (ABC)".into(), to: "Unicode".into(), case: 0, strip_diacritics: false }

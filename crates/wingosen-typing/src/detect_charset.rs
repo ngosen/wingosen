@@ -10,7 +10,7 @@ const COMMON: [&str; 3] = ["Unicode", "TCVN3 (ABC)", "VNI Windows"];
 /// Letters are enough to tell long before this.
 const MOST_CHARS: usize = 1 << 16;
 
-/// The charset `text` is surely in, among the common ones and `chosen`; `None` when it could be in two,
+/// The charset `text` is surely in, "Unicode tổ hợp" when it writes marks apart from their letters, among the common ones and `chosen`; `None` when it could be in two,
 /// or is no Vietnamese text.
 pub fn detect_charset(text: &str, chosen: &str) -> Option<String> {
     let mut names = COMMON.to_vec();
@@ -40,15 +40,25 @@ pub fn detect_charset(text: &str, chosen: &str) -> Option<String> {
     // The same one again and again, as Swedish "på", is no more evidence than once. Unicode has letters no
     // old charset has.
     let telling: HashSet<char> = well.difference(also).flat_map(|w| w.chars()).filter(|c| !c.is_ascii()).collect();
-    let enough = if *name == "Unicode" { 1 } else { 2 };
+    let enough = match (*name, chosen) {
+        ("Unicode", _) => 1,
+        // Swedish "än så": text the user takes for Unicode needs more to be taken for anything else.
+        (_, "Unicode") => 3,
+        _ => 2,
+    };
     // Names and foreign words read badly in every charset.
     let sure = best * 4 >= all * 3 && *best >= second + 2 && second * 5 <= best * 3 && telling.len() >= enough;
-    sure.then(|| (*name).to_owned())
+    let apart = *name == "Unicode" && text.contains(is_mark);
+    sure.then(|| if apart { "Unicode tổ hợp" } else { *name }.to_owned())
 }
 
 /// The old charsets put letters on signs such as "µ", "¸" and the soft hyphen.
 fn in_word(c: char) -> bool {
-    c.is_ascii_alphabetic() || ('\u{A1}'..='\u{FF}').contains(&c) || c.is_alphabetic() || ('\u{300}'..='\u{36F}').contains(&c)
+    c.is_ascii_alphabetic() || ('\u{A1}'..='\u{FF}').contains(&c) || c.is_alphabetic() || is_mark(c)
+}
+
+fn is_mark(c: char) -> bool {
+    ('\u{300}'..='\u{36F}').contains(&c)
 }
 
 fn reads_well(word: &str, charset: &str) -> bool {
@@ -81,11 +91,12 @@ const RHYMES: &str = " a ac ach ai am an ang anh ao ap at au ay ăc ăm ăn ăng
     e ec em en eng eo ep et ê êch êm ên ênh êp êt êu i ia ich iêc iêm iên iêng iêp iêt iêu im in inh ip it iu \
     o oa oac oach oai oam oan oang oanh oao oap oat oay oăc oăm oăn oăng oăt oc oe oen oeo oet oi om on ong ooc oong op ot \
     ô ôc ôi ôm ôn ông ôp ôt ơ ơi ơm ơn ơp ơt u ua uân uâng uât uây uc uê uêch uênh ui um un ung uơ uôc uôi uôm uôn uông uôt \
-    up ut uy uya uych uyên uyêt uynh uyt uyu ư ưa ưc ưi ưm ưng ươc ươi ươm ươn ương ươp ươt ươu ưt ưu y yêm yên yêng yêt yêu ";
+    up ut uy uya uych uyên uyêt uynh uyp uyt uyu ư ưa ưc ưi ưm ưng ươc ươi ươm ươn ương ươp ươt ươu ưt ưu y yêm yên yêng yêt yêu ";
 
 const RHYMES_AFTER_QU: &str = " ych ynh yt yn yp ";
 
 /// Whether `word`, in lower case, is one correctly spelled syllable with its tone on the right letter.
+/// Stricter than the core's check, which lets "cuả" and "c¾c" pass: those tell a wrong charset.
 fn is_syllable(word: &str) -> bool {
     let mut plain = String::with_capacity(word.len());
     // Where the tone is, in letters, and whether it is one a syllable ending in c, ch, p, t can have.
@@ -167,9 +178,9 @@ mod tests {
     }
 
     #[test]
-    fn letters_followed_by_marks_are_unicode() {
+    fn tells_letters_followed_by_marks() {
         let text = convert_plain(LINES[0], "Unicode", "Unicode tổ hợp").unwrap();
-        assert_eq!(detect_charset(&text, "TCVN3 (ABC)").as_deref(), Some("Unicode"));
+        assert_eq!(detect_charset(&text, "TCVN3 (ABC)").as_deref(), Some("Unicode tổ hợp"));
     }
 
     #[test]
@@ -186,8 +197,15 @@ mod tests {
     }
 
     #[test]
+    fn text_chosen_as_unicode_needs_more() {
+        assert_eq!(detect_charset("Viktigare än så", "Unicode"), None);
+        let text = convert_plain(LINES[1], "Unicode", "TCVN3 (ABC)").unwrap();
+        assert_eq!(detect_charset(&text, "Unicode").as_deref(), Some("TCVN3 (ABC)"));
+    }
+
+    #[test]
     fn knows_syllables() {
-        for word in "gì giếng quý quyết quốc khuỷu ngoằn nghiêng hoà hòa thuỷ của mùa người yêu huỵch boong".split(' ') {
+        for word in "gì giếng quý quyết quốc khuỷu ngoằn nghiêng hoà hòa thuỷ của mùa người yêu huỵch boong tuýp".split(' ') {
             assert!(is_syllable(word), "{word}");
         }
         for word in "maù toaí cên ngi kặn hoc bàt qúy đ thêể".split(' ') {
