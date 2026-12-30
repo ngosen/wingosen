@@ -40,13 +40,8 @@ pub fn activate_ngosen(home: u16) -> Result<()> {
 }
 
 /// Whether Ngo Sen is under English with no plain keyboard on in that language: it types both, and
-/// Windows' key between keyboards has nowhere to go.
-pub fn alone(home: u16) -> bool {
-    try_alone(home).unwrap_or(false)
-}
-
-/// As `alone`; None when Windows does not tell.
-pub fn try_alone(home: u16) -> Option<bool> {
+/// Windows' key between keyboards has nowhere to go. None when Windows does not tell.
+pub fn alone(home: u16) -> Option<bool> {
     if home == LANG_VI {
         return Some(false);
     }

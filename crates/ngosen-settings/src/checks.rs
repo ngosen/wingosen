@@ -627,20 +627,12 @@ try {
         $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
         if ($to -eq 'alone') {
             if ($marked -and $default -ilike '042A:*') { $gone = $true }
-            # Windows' own Vietnamese keyboard stays there and may be the first: not the one to sign in with.
-            if ($display -and (-not $default -or $default -ilike '042A:*')) {
-                Set-ItemProperty $settings 'RemovedEnglishDefault' $(if ($default) { $default } else { 'none' }) -Type String
-                $gone = $true
-            }
             if ($default -and @($off -ilike ('*=' + $default + '=*')).Count -gt 0) {
                 Set-ItemProperty $settings 'RemovedEnglishDefault' $default -Type String
                 $gone = $true
             }
         } elseif ($viDefault -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $viDefault) {
             Set-WinDefaultInputMethodOverride -InputTip $viDefault
-            $default = ''
-        } elseif ($before -eq 'none' -and $default -ilike ('*' + $suffix)) {
-            Set-WinDefaultInputMethodOverride
             $default = ''
         } elseif ($before -and $default -ilike ('*' + $suffix) -and @($now | ForEach-Object { $_.InputMethodTips }) -icontains $before) {
             # The default from before Ngo Sen was alone, unless the user picked one since.

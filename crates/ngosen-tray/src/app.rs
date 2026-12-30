@@ -479,7 +479,7 @@ pub fn main() {
         sys::set_dword(LAST_LISTED, 0);
     }
     let removed = sys::ngosen_listed() == Some(false) && overwritten.is_none();
-    let alone = profiles::try_alone(home).unwrap_or(false);
+    let alone = profiles::alone(home).unwrap_or(false);
     let button_only = wingosen_typing::button_only(alone, removed, sys::input_indicator());
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
@@ -1050,6 +1050,8 @@ impl App {
         // A busy taskbar can add it and still answer too late: then it is there to be changed.
         let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() };
         self.icon_there = added;
+        // With ICON_SHOWN below: a picture it already has is given once more.
+        self.shown = None;
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         unsafe {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
@@ -1065,6 +1067,11 @@ impl App {
         }
     }
 
+    /// Asked now; as last known when Windows does not tell.
+    fn is_alone(&self) -> bool {
+        profiles::alone(self.home).unwrap_or(self.alone)
+    }
+
     fn watch_icon(&mut self) {
         self.icon_looks = 0;
         unsafe { SetTimer(Some(self.hwnd), TIMER_ICON, state::ICON_LOOK_MS, None) };
@@ -1074,9 +1081,7 @@ impl App {
     /// the keyboards not known.
     fn icon_look(&mut self) {
         self.icon_looks += 1;
-        if !self.removed && let Some(alone) = profiles::try_alone(self.home) {
-            self.alone = alone;
-        }
+        self.alone = self.is_alone();
         self.follow_hidden();
         // `shown`: its picture is taken apart from it.
         let missing = |app: &Self| !app.hidden && (!app.icon_there || app.shown.is_none());
@@ -1276,7 +1281,7 @@ impl App {
         }
         self.english = sys::dword(ENGLISH) == Some(1);
         // Alone, the input method went on switching while this program was away.
-        if starting && profiles::alone(self.home) {
+        if starting && self.is_alone() {
             self.english = mode::english().unwrap_or(self.english);
             sys::set_dword(ENGLISH, self.english as u32);
         }
@@ -1292,7 +1297,7 @@ impl App {
     fn leave_style(&mut self, ending: bool) {
         // Alone, the input method goes on switching in the apps: the mode stays, and so does the key,
         // which Windows would otherwise swallow with nothing to switch to.
-        if ending && profiles::alone(self.home) {
+        if ending && self.is_alone() {
             self.keys = None;
             return;
         }
@@ -1806,7 +1811,7 @@ impl App {
         if ends {
             // The next sign-in may come without this program.
             self.session_over = true;
-            if !profiles::alone(self.home) {
+            if !self.is_alone() {
                 self.give_key_back();
             }
             sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
@@ -1897,7 +1902,7 @@ impl App {
         }
         // Tried without success: as if the user took it off.
         let removed = !listed && (put_back == PutBack::No || !still_typed);
-        self.alone = profiles::try_alone(self.home).unwrap_or(self.alone && self.home != state::LANG_VI);
+        self.alone = self.is_alone();
         if removed != self.removed {
             sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
             self.removed = removed;
@@ -2419,7 +2424,7 @@ fn switch_mode(last: HWND, vietnamese: bool) -> bool {
         && with(|app| app.deaf_in(last)).unwrap_or(false);
     if deaf {
         // Alone, another keyboard need not be an English one.
-        if with(|app| profiles::alone(app.home)) == Some(true) {
+        if with(|app| app.is_alone()) == Some(true) {
             message(REOPEN_APP, MB_ICONWARNING);
             return false;
         }
@@ -2545,7 +2550,7 @@ fn exit() {
     }) else {
         return;
     };
-    if with(|app| profiles::alone(app.home)) == Some(true) {
+    if with(|app| app.is_alone()) == Some(true) {
         // No keyboard to leave for: English is Ngo Sen's own, and every app knows it at once, but for
         // one still open since before an update.
         if with(|app| app.deaf_in(last)) == Some(true) {
