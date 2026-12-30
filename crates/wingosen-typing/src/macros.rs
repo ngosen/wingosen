@@ -447,6 +447,11 @@ fn look_up(
     })
 }
 
+/// Whether words have macros to expand.
+pub fn word_macros_on() -> bool {
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner).macros.is_some()
+}
+
 pub(crate) fn current() -> Option<Macros> {
     SHARED.lock().unwrap_or_else(PoisonError::into_inner).macros.clone()
 }
