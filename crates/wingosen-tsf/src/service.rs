@@ -6837,7 +6837,8 @@ fn draws_own_field(feed: &imm::Feed, hwnd: HWND) -> bool {
 /// Whether a macro may be written in a window that draws its own field. Such
 /// a window cannot say whether it holds a selection or several carets, but
 /// the word was typed whole just now: Backspaces and characters do to it what
-/// the letters did. Not where the keys go another way.
+/// the letters did. Not where the keys go another way, nor when the text read
+/// may lack the last of them.
 fn drawn_macro_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
     inner.transitory == Transitory::MessageChars
         && !inner.as_keys
@@ -6845,6 +6846,7 @@ fn drawn_macro_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
         && !inner.sent_keys
         && !config::excel()
         && draws_own_field(feed, hwnd)
+        && !inner.late.unsure()
         && !feed.char_after().is_some_and(is_word_char)
 }
 

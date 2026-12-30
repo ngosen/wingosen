@@ -47,6 +47,10 @@ impl LateText {
             return if self.proven { self.states[self.states.len() - 1].clone() } else { seen };
         }
         self.behind = false;
+        if self.place.is_some_and(|(window, _)| place.is_some_and(|(now, _)| now != window)) {
+            self.proven = false;
+            self.prompt = false;
+        }
         self.place = place;
         self.states.clear();
         if seen.len() <= MAX_BYTES {
@@ -70,6 +74,12 @@ impl LateText {
         if self.states.len() > MAX_STATES {
             self.states.remove(0);
         }
+    }
+
+    /// Whether the text last read may lack the last keys: the window answered
+    /// with an earlier one and is not known to be late.
+    pub fn unsure(&self) -> bool {
+        self.behind && !self.proven
     }
 
     /// Whether to ask the window right after an edit (`asked`): one that is
@@ -114,12 +124,19 @@ mod tests {
         read(&mut t, 0, "t");
         t.wrote(0, 0, "r");
         assert_eq!(read(&mut t, 20, "t"), "t");
+        assert!(t.unsure());
         t.wrote(20, 0, "u");
         assert_eq!(read(&mut t, 40, "tr"), "tru");
+        assert!(!t.unsure());
         t.forget();
         read(&mut t, 50, "a");
         t.wrote(50, 0, "b");
         assert_eq!(read(&mut t, 60, "a"), "ab");
+        // Another window is not known yet.
+        assert_eq!(t.read(Some((2, 0)), 70, "x".into()), "x");
+        t.wrote(70, 0, "y");
+        assert_eq!(t.read(Some((2, 0)), 80, "x".into()), "x");
+        assert!(t.unsure());
     }
 
     #[test]
