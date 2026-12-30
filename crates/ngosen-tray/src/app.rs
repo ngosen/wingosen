@@ -45,7 +45,7 @@ use crate::icons::{Icons, Look};
 use crate::state::{self, Clicks, ListNews, Lock, PutBack, Selected, Threads};
 use crate::update::{self, Version};
 use crate::rivals::Why;
-use crate::{fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
+use crate::{clipboard, fetch, keywatch, methods, mode, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -216,6 +216,7 @@ const MENU_RESTORE: usize = 8;
 const MENU_DICTIONARY: usize = 9;
 const MENU_UPDATE: usize = 10;
 const MENU_EXIT: usize = 11;
+const MENU_CONVERT: usize = 12;
 const MENU_METHOD: usize = 100;
 /// After the input methods, which run from MENU_METHOD.
 const MENU_CHARSET: usize = 200;
@@ -2570,6 +2571,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let dictionary = if sys::dword(w!("EnableDictionary")) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY, w!("Chữ của tôi"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_CONVERT, &HSTRING::from(clipboard::label()));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("Giới thiệu Ngó Sen"));
@@ -2602,6 +2604,7 @@ fn select(id: usize) {
         ),
         MENU_SETTINGS => { run_settings(&[]); }
         MENU_SAVE_LOG => save_log_soon(),
+        MENU_CONVERT => convert_clipboard(),
         MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => { run_settings(&["--menu-toggle", "Macros"]); }
@@ -2622,6 +2625,18 @@ fn select(id: usize) {
         }
         _ => {}
     }
+}
+
+fn convert_clipboard() {
+    let Some(hwnd) = with(|app| app.hwnd) else { return };
+    // Not inside `with`: opening the clipboard can send messages here.
+    let (title, text) = clipboard::convert(hwnd);
+    with(|app| {
+        if app.notify(title, &text, NIIF_NONE) {
+            // A click on this notice must not do what the one before it said.
+            app.balloon = Balloon::None;
+        }
+    });
 }
 
 /// A save asked for by the menu or a message, unless one was just made.
