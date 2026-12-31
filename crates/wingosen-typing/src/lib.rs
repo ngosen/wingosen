@@ -1110,6 +1110,17 @@ impl Word {
         self.reopened && self.shown == word
     }
 
+    /// The word the last key broke, when Backspace right after it should bring it back.
+    pub fn broken_word(&self) -> Option<&str> {
+        self.broken.as_deref()
+    }
+
+    /// The word was read back from the text after Backspace mended it: a stray key may break it
+    /// again, as one just taken up again with its keys.
+    pub fn restored(&mut self) {
+        self.reopened = !self.literal && !self.shown.is_empty() && self.keys.is_none();
+    }
+
     /// The word the tracker believes is before the caret.
     pub fn shown(&self) -> &str {
         &self.shown
@@ -1352,7 +1363,7 @@ impl Word {
     /// ("fairr") is a stray key like any other, as on Linux. A word read from
     /// the field has no keys to tell by and is left alone; for one just
     /// `reopened` the engine knows.
-    fn note_broken(&mut self, word: String, reopened: bool) {
+    fn note_broken(&mut self, word: String, reopened: bool, key: char) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
         if word.is_empty() || one_less == word || (self.keys.is_none() && !reopened) || self.legacy() {
             return;
@@ -1362,7 +1373,7 @@ impl Word {
             let same = peek.took && peek.commit.is_empty() && format!("{}{}", self.committed, peek.preedit) == word;
             Some(same && (reopened || self.was_short(&peek.preedit)))
         };
-        if self.is_stray_tone(&word) || gives_back() == Some(true) {
+        if self.is_stray_tone(&word, key) || gives_back() == Some(true) {
             self.broken = Some(word);
         }
     }
@@ -1370,8 +1381,7 @@ impl Word {
     /// Whether the last key is a tone other than the one `word` has, and the word lost its own to
     /// it. The engine's Backspace gives some of these words back as keys ("nguowifs"). Not where
     /// the keys were meant: an English word ("major") and capitals with digits ("AT12").
-    fn is_stray_tone(&self, word: &str) -> bool {
-        let Some(&Key::Char(key)) = self.keys.as_deref().and_then(<[Key]>::last) else { return false };
+    fn is_stray_tone(&self, word: &str, key: char) -> bool {
         // Its digits are other tones, and it is no longer offered.
         if self.built_with.as_ref().is_some_and(|s| s.input_method == "Microsoft layout") {
             return false;
@@ -1421,7 +1431,11 @@ impl Word {
                 Some(keys) => _ = keys.pop(),
                 None => self.reopened = true,
             }
-        } else if self.keys.is_none() || !self.back(&word) {
+        } else if self.keys.is_none() {
+            // A word brought back before has no keys: it is read from its letters once more.
+            self.resync(&word);
+            self.restored();
+        } else if !self.back(&word) {
             // The engine no longer holds what the field shows.
             self.resync(&shown);
             return None;
@@ -2125,7 +2139,7 @@ impl Word {
                 // what the next key's `before` will be.
                 let word = std::mem::replace(&mut self.shown, self.out.clone());
                 if commit.is_empty() && change.is_none() && !is_append(&word, &self.out, ch) && !ends {
-                    self.note_broken(word, reopened);
+                    self.note_broken(word, reopened, ch);
                 }
                 return &self.out;
             }
@@ -2302,6 +2316,21 @@ impl ConsoleTail {
         self.text.truncate(keep);
         self.text.push_str(new);
     }
+}
+
+/// Whether the caret is right behind a word a stray key broke. `shown` is the word as that key
+/// left it, which may end in the key itself (`hoc?` in VIQR). `late` is the word before the key,
+/// given while the keys that rewrite it may still be on their way: the field then shows either
+/// word, or a part of one, as they erase and type one character at a time.
+pub fn behind_broken_word(before: &str, shown: &str, late: Option<&str>) -> bool {
+    let behind = |word: &str| {
+        before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(joins_word))
+    };
+    let Some(word) = late else { return !shown.is_empty() && behind(shown) };
+    let kept = shown.chars().zip(word.chars()).take_while(|(a, b)| a == b).count();
+    [shown, word].into_iter().any(|w| {
+        w.char_indices().map(|(at, _)| at).chain([w.len()]).skip(kept).any(|end| behind(&w[..end]))
+    })
 }
 
 /// The character a console erases one character before the caret with.

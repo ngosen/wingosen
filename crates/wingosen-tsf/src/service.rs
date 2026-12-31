@@ -157,6 +157,9 @@ enum Plan {
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
+    /// Backspace right after a stray key that broke a word rewritten outside its composition:
+    /// the word comes back.
+    Mend,
     /// The same through this window and editor document (Notepad++ swaps
     /// documents in one window when its tab changes).
     WindowTakeBack(usize, isize),
@@ -188,6 +191,37 @@ struct PasteEdit {
 
 /// A focus change this soon after a letter is the app's doing, not the user's.
 const MOVED_LETTER_MS: u64 = 200;
+
+/// See `Inner::broken`.
+#[derive(Clone)]
+struct Broken {
+    ctx: usize,
+    /// What the stray key left before the caret, and the word it was.
+    shown: String,
+    word: String,
+    /// The click watch as the key was typed: a click since may have moved the caret.
+    clicks: (u32, u32),
+    /// When keys were sent to write it: the field may show the word unbroken for a moment. None
+    /// for a direct edit, which shows at once.
+    sent: Option<std::time::Instant>,
+}
+
+impl Broken {
+    /// The caret, when it is the only one, nothing is selected and it is right behind the word.
+    fn caret(&self, ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
+        // Other carets would be lost when this one is put back.
+        if edit::selection_count(ctx, ec)? != 1 {
+            return Ok(None);
+        }
+        let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+        if !edit::is_empty(&sel, ec)? {
+            return Ok(None);
+        }
+        let late = self.sent.is_some_and(|t| t.elapsed() < KEYS_SHOWN).then_some(self.word.as_str());
+        let text = edit::text_before(&sel, ec, READ_BACK).unwrap_or_default();
+        Ok(wingosen_typing::behind_broken_word(&text, &self.shown, late).then_some(sel))
+    }
+}
 
 /// A tone key planned for the word around the caret, see `Inner::retone_plan`.
 struct RetonePlan {
@@ -406,6 +440,11 @@ struct Inner {
     /// The word just rewritten before the caret, for the next composition:
     /// the app may not report the rewrite yet.
     seed_next: Option<String>,
+    /// The word a stray key broke as it was rewritten outside its composition, for Backspace
+    /// right after that key.
+    broken: Option<Broken>,
+    /// `seed_next` is a word Backspace brought back from a stray key: another one may break it.
+    seed_restored: bool,
     /// The last word was committed by a key and no key has moved the caret
     /// since: the word before it is not one to come back to, and the app
     /// may not report the committed key yet (Discord).
@@ -665,6 +704,8 @@ impl TextService {
                 marked: None,
                 prefix: String::new(),
                 seed_next: None,
+                broken: None,
+                seed_restored: false,
                 after_commit: false,
                 as_keys: config::listed_as_keys(),
                 own: None,
@@ -1408,7 +1449,11 @@ impl TextService_Impl {
             word.set_macros_here(macros);
         }
         if vk != VK_BACK.0 as usize {
-            self.inner.borrow_mut().word.forget_broken();
+            let mut inner = self.inner.borrow_mut();
+            inner.word.forget_broken();
+            if !is_toggle_or_shift(vk) {
+                inner.broken = None;
+            }
         }
         let in_formula = self.formula_key(ctx, vk);
         self.inner.borrow_mut().in_formula = in_formula;
@@ -2952,6 +2997,9 @@ impl TextService_Impl {
                         inner.terminal.typed(c);
                     }
                     let back = vk == VK_BACK.0 as usize;
+                    if back && self.plan_mend(ctx) {
+                        return Plan::Mend;
+                    }
                     let plan = if back && self.inner.borrow().back_at.is_some() { self.plan_take_back(ctx) } else { Plan::Pass };
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
@@ -5766,6 +5814,7 @@ impl TextService_Impl {
                     let letter_after = edit::char_after(&sel, ec).ok().map(|c| c.filter(|c| is_word_char(*c)));
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
+                    let restored = std::mem::take(&mut this.inner.borrow_mut().seed_restored) && next.is_some();
                     let mode = this.inner.borrow().mode;
                     let read_from_text = next.is_none();
                     let seed = match mode {
@@ -5854,6 +5903,9 @@ impl TextService_Impl {
                                     let n = w.chars().count();
                                     config::detail(&format!("composition: word of {n} chars before it"));
                                     inner.word.sync(&w);
+                                    if restored {
+                                        inner.word.restored();
+                                    }
                                     // Composed over, the word is part of the composition.
                                     inner.prefix = if over.is_some() { String::new() } else { w };
                                     // The keys typed do not spell this word.
@@ -5886,8 +5938,17 @@ impl TextService_Impl {
                 // app keeps where it drops edits to text outside it.
                 let typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
                 set_composition_text(&ctx2, ec, &comp, &typed)?;
+                let broken = this.inner.borrow().word.broken_word().map(str::to_owned);
+                let by_keys = is_imm_emulated(&ctx2) || is_transitory(&ctx2);
                 this.finish_composition(ec);
-                if is_imm_emulated(&ctx2) || is_transitory(&ctx2) {
+                this.inner.borrow_mut().broken = broken.filter(|_| clickwatch::start()).map(|word| Broken {
+                    ctx: ctx_id(&ctx2),
+                    shown: new.clone(),
+                    word,
+                    clicks: (clickwatch::starts(), clickwatch::presses()),
+                    sent: by_keys.then(std::time::Instant::now),
+                });
+                if by_keys {
                     *retype2.borrow_mut() = Some((shown, new));
                 } else if let Some(sel) = edit::selection(&ctx2, ec)? {
                     // A full text store (Word, PowerPoint) keeps edits outside
@@ -5921,6 +5982,78 @@ impl TextService_Impl {
             }
         }
         ran && eaten.get()
+    }
+
+    /// Whether this Backspace is right after a stray key that broke a word `type_in_composition`
+    /// rewrote, with the caret still behind it.
+    fn plan_mend(&self, ctx: &ITfContext) -> bool {
+        // One Backspace only: a later one deletes.
+        let broken = {
+            let mut inner = self.inner.borrow_mut();
+            let Some(b) = inner.broken.as_ref() else { return false };
+            let here = b.ctx == ctx_id(ctx)
+                && !inner.as_keys
+                // Gone once another key reached the app.
+                && inner.seed_next.as_deref() == Some(b.shown.as_str())
+                && clickwatch::start()
+                && b.clicks == (clickwatch::starts(), clickwatch::presses());
+            if !here {
+                inner.broken = None;
+                return false;
+            }
+            b.clone()
+        };
+        let there = !modifier_down() && !read_only(ctx) && !self.has_queue(ctx) && self.behind_broken(ctx, broken);
+        if !there {
+            config::detail("mend: caret not behind the broken word");
+            self.inner.borrow_mut().broken = None;
+        }
+        there
+    }
+
+    fn behind_broken(&self, ctx: &ITfContext, broken: Broken) -> bool {
+        let there = Rc::new(Cell::new(false));
+        let (ctx2, there2) = (ctx.clone(), there.clone());
+        self.edit(ctx, false, move |ec| {
+            there2.set(broken.caret(&ctx2, ec)?.is_some());
+            Ok(())
+        });
+        there.get()
+    }
+
+    /// Puts the word back the way the stray key was written. False leaves the Backspace to the app.
+    /// The app may have moved the caret since the key was planned, so it is looked up again.
+    fn mend(&self, ctx: &ITfContext) -> bool {
+        let Some(broken) = self.inner.borrow_mut().broken.take() else { return false };
+        let word = broken.word.clone();
+        let (del_chars, insert) = suffix_edit(&broken.shown, &word);
+        let delete = utf16_len_of_last_chars(&broken.shown, del_chars);
+        let insert = insert.to_owned();
+        let (done, placed) = if is_imm_emulated(ctx) || is_transitory(ctx) {
+            let hwnd = imm::focus().filter(|_| self.behind_broken(ctx, broken));
+            if let Some(hwnd) = hwnd {
+                imm::send_backspaces(hwnd, delete);
+                imm::send_chars(hwnd, &insert);
+            }
+            (hwnd.is_some(), true)
+        } else {
+            let done = Rc::new(Cell::new((false, false)));
+            let (ctx2, done2) = (ctx.clone(), done.clone());
+            self.edit(ctx, true, move |ec| {
+                let Some(sel) = broken.caret(&ctx2, ec)? else { return Ok(()) };
+                let end = edit::write_before(ec, &sel, delete, &insert, TF_ST_CORRECTION)?;
+                // Written: the Backspace is spent even if the caret stays put.
+                done2.set((true, end.is_some_and(|end| edit::set_caret(&ctx2, ec, &end).is_ok())));
+                Ok(())
+            });
+            done.get()
+        };
+        config::detail(&format!("mend: word brought back: {}", yes_no(done)));
+        let mut inner = self.inner.borrow_mut();
+        inner.after_commit = false;
+        inner.seed_restored = done && placed;
+        inner.seed_next = (done && placed).then_some(word);
+        done
     }
 
     fn composition_backspace(&self, ctx: &ITfContext) -> bool {
@@ -6713,6 +6846,11 @@ impl TextService_Impl {
                 }
             }
             inner.word.forget_take_back();
+            inner.broken = None;
+            // The word brought back is in the field left behind.
+            if std::mem::take(&mut inner.seed_restored) {
+                inner.seed_next = None;
+            }
             inner.back_at = None;
             inner.window_back_at = None;
             inner.retoned = None;
@@ -7348,6 +7486,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 // Backspace there deletes.
                 let mut inner = self.inner.borrow_mut();
                 inner.word.forget_take_back();
+                inner.broken = None;
                 inner.back_at = None;
                 inner.window_back_at = None;
                 inner.retoned = None;
@@ -7596,6 +7735,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                             false
                         }
                 }
+                Plan::Mend => {
+                    self.mend(ctx)
+                        || ((is_imm_emulated(ctx) || firefox_drops(wparam.0))
+                            && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
                     if !done {
@@ -7795,6 +7939,7 @@ fn forget_kept_words(inner: &mut Inner) {
     inner.recall = None;
     inner.replay = None;
     inner.seed_next = None;
+    inner.broken = None;
     inner.after_commit = false;
     inner.set_lock_boundary(false);
     inner.carry = None;
