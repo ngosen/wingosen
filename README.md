@@ -144,6 +144,7 @@ Ngó Sen tự chọn cách sửa chữ cho từng nhóm app:
 | **App IMM32 không báo văn bản** *(app Java, LibreOffice, WPS Office)* | Dùng composition. |
 | **Console** *(Windows Terminal, conhost, Alacritty)* | Sửa từ bằng các ký tự `DEL`. |
 | **Zalo** | Gửi `Backspace` và ký tự tới cửa sổ của app. |
+| **AutoCAD, UltraViewer, Telegram** | Nhớ từ theo phím đã gõ, sửa bằng `Backspace` và ký tự gửi qua hàng đợi phím. |
 
 <a id="go-cai-dat"></a>
 

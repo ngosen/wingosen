@@ -3618,9 +3618,13 @@ impl TextService_Impl {
 
     /// `sent_keys`: a queued key coming back is the app's. Counted once,
     /// also in an app that asks about a key before it hands it over.
-    fn sent_key_back(&self, lparam: LPARAM, asks: bool) -> bool {
+    /// Not one of the user's that waited for a paste and was sent on.
+    fn sent_key_back(&self, vk: usize, lparam: LPARAM, asks: bool) -> bool {
         let mut inner = self.inner.borrow_mut();
         if !inner.sent_keys || !imm::no_scan_code(lparam) {
+            return false;
+        }
+        if crate::convert_key::paste::sent_on(vk, inner.sent.on_the_way(now_ms())) {
             return false;
         }
         inner.asks_first |= asks;
@@ -5959,10 +5963,10 @@ impl TextService_Impl {
             }
         };
         let Some((key, text)) = found else { return false };
+        let kept = self.pastes_over_kept_word();
         // Also with typing in consoles turned off.
-        if self.inner.borrow().console
+        if (!kept && (self.inner.borrow().console || self.inner.borrow().sent_keys))
             || self.web_terminal_here()
-            || self.inner.borrow().sent_keys
             || self.known_game(ctx)
             || config::excel()
             || read_only(ctx)
@@ -5979,12 +5983,21 @@ impl TextService_Impl {
         true
     }
 
+    /// `sent_keys`: whether a macro's text may be pasted over the word kept
+    /// from the keys. In a chat, not where Enter runs a command.
+    fn pastes_over_kept_word(&self) -> bool {
+        self.inner.borrow().sent_keys && self.console_on() && config::telegram()
+    }
+
     /// Whether the word is whole: no letter before it, and shown where the
     /// field can be read.
     fn word_before_caret(&self, ctx: &ITfContext, word: &str) -> bool {
         let whole = |before: &str, word: &str| {
             before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(wingosen_typing::joins_word))
         };
+        if self.pastes_over_kept_word() {
+            return whole(self.inner.borrow().tail.text(), word);
+        }
         let composition = self.inner.borrow().composition.clone();
         if composition.is_none() && is_imm_emulated(ctx) {
             return imm::focus().and_then(imm::document_feed).is_some_and(|feed| !feed.has_selection() && whole(&feed.before(), word));
@@ -6050,6 +6063,8 @@ impl TextService_Impl {
             inner.symbols.forget();
             inner.recall = None;
             inner.word.moved();
+            // The keys held behind the paste are counted when they arrive.
+            inner.tail.reset();
             return None;
         }
         // Where the field does not show the key, only pasting replaces it.
@@ -7316,7 +7331,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
-            if imm::is_ours(wparam.0) || self.sent_key_back(lparam, true) {
+            if imm::is_ours(wparam.0) || self.sent_key_back(wparam.0, lparam, true) {
                 return Ok(false.into());
             }
             if let Some(eaten) = self.key_in_paste(wparam.0, lparam, false) {
@@ -7364,7 +7379,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
-            if imm::is_ours(wparam.0) || self.sent_key_back(lparam, false) {
+            if imm::is_ours(wparam.0) || self.sent_key_back(wparam.0, lparam, false) {
                 return Ok(false.into());
             }
             if let Some(eaten) = self.key_in_paste(wparam.0, lparam, true) {
