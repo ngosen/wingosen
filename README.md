@@ -62,7 +62,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 - **Đổi dấu thanh giữa từ:** đặt con trỏ vào giữa từ rồi bấm phím Telex `s`, `f`, `r`, `x`, `j` hoặc `z` (bỏ dấu) để đổi ngay dấu thanh của cả từ, giữ nguyên vị trí con trỏ mà không cần bôi đen. Bấm lại cùng phím để trả từ về như cũ và chèn chữ cái đó. Dùng được trong Notepad của Windows 11, Firefox, Word và trên các trang web mở bằng trình duyệt nhân Chromium (Chrome, Edge…). Trình soạn mã, terminal, ô mật khẩu, Notepad++ và các ứng dụng chat dùng Electron vẫn chèn chữ như thường.
 - **Xử lý khi kết thúc từ:**
   - `Space` và các dấu câu không tạo dấu sẽ trả lại từ tiếng Anh bị nhảy dấu (`issue`, không thành `isue`). Trong terminal, `Enter` cũng làm vậy (`less`, không thành `les`), không bung gõ tắt hay chữ viết tắt.
-  - Ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn), `Space` còn bỏ phím thừa (`dduowjcd` → `được `) và tách từ dính (`coongty` → `công ty `). Bấm `Backspace` ngay sau phím `Space` đó để trả lại từ như trước khi bấm (`đượcd`, `côngty`).
+  - Ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn), `Space` còn bỏ phím thừa (`dduowjcd` → `được `) và tách từ dính (`coongty` → `công ty `). Bấm `Backspace` ngay sau phím `Space` đó để trả lại từ như trước khi bấm (`đượcd`, `côngty`). Không thích thì tắt **Tự bỏ phím thừa và thêm dấu cách** ở trang **Nâng cao**.
 - **Đoán chữ:**
   - *Sửa lỗi trượt phím* (mặc định tắt): sửa chữ gõ trượt phím (`xem phmi` → `xem phim`); với Telex sửa được cả chữ trượt hai, ba phím (`rhyws` → `thứ`).
   - *Sửa lỗi hỏi, ngã* (bật sẵn): dấu hỏi, dấu ngã gõ nhầm được sửa khi bấm dấu cách (`chổ` → `chỗ`, `cũa` → `của`). Bấm Backspace ngay sau đó để lấy lại chữ đã gõ.
