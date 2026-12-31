@@ -1340,35 +1340,40 @@ impl Word {
 
     /// Remembers `word` as shown before the last key, when that key put the
     /// word's keys in its place and the engine's Backspace brings it back: a
-    /// stray key after a short word ("fairb"), not a letter the app would
-    /// delete just as well. Only a word short typing made: after "aass" the
+    /// stray key after a word ("dduowcjf"), not a letter the app would delete
+    /// just as well. Not a key the word already has: after "aass" the
     /// engine's Backspace gives "ấ" too, but the s was typed to undo it. After
-    /// a short word a repeated tone key ("fairr") is a stray key like any
-    /// other, as on Linux. A word read from the field has no keys to tell by
-    /// and is left alone. For a word just `reopened` the engine knows: a tone it
-    /// does not take ("được", then f, shows "duơcf") goes and the old one is back.
+    /// a word short typing made a repeated tone key ("fairr") is a stray key
+    /// like any other, as on Linux. A word read from the field has no keys to
+    /// tell by and is left alone; for one just `reopened` the engine knows.
     fn note_broken(&mut self, word: String, reopened: bool) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
         if word.is_empty() || one_less == word || (self.keys.is_none() && !reopened) || self.legacy() {
-            return;
-        }
-        if !reopened && !self.built_with.as_ref().is_some_and(|s| s.short_finals || s.short_onsets) {
             return;
         }
         let peek = self.typing().peek(Key::Backspace);
         if peek.took
             && peek.commit.is_empty()
             && format!("{}{}", self.committed, peek.preedit) == word
-            && (reopened || self.was_short(&peek.preedit))
+            && (reopened || !self.repeats_a_key() || self.was_short(&peek.preedit))
         {
             self.broken = Some(word);
         }
+    }
+
+    /// Whether the last key was typed in this word before, other than as its first letter.
+    fn repeats_a_key(&self) -> bool {
+        let same = |a: &Key, b: &Key| matches!((a, b), (Key::Char(a), Key::Char(b)) if a.eq_ignore_ascii_case(b));
+        matches!(self.keys.as_deref(), Some([_, rest @ .., last]) if rest.iter().any(|k| same(k, last)))
     }
 
     /// Whether the keys before the last one make `word` with short typing on
     /// and something else with it off.
     fn was_short(&self, word: &str) -> bool {
         let (Some(settings), Some(lists)) = (&self.built_with, &self.lists_with) else { return false };
+        if !settings.short_finals && !settings.short_onsets {
+            return false;
+        }
         let Some([keys @ .., _]) = self.keys.as_deref() else { return false };
         let typed = |settings: &TypingSettings| {
             let mut t = Typing::new(settings, lists);

@@ -119,11 +119,39 @@ fn backspace_over_a_wrong_tone_brings_the_word_back() {
         // A tone the word takes replaces the old one: Backspace erases a letter.
         ("tieengf <s<", "tiến"),
         ("vieetj <s<", "viế"),
-        // Typed in one go: the keys, as before.
-        ("dduowcjf<", "dduowcj"),
     ] {
         assert_eq!(typed(keys), text, "{keys}");
         assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
+    }
+}
+
+#[test]
+fn backspace_over_a_stray_tone_brings_the_word_back() {
+    let telex = [
+        ("dduowcjf<", "được"),
+        ("tooi hocjf<", "tôi học"),
+        ("uwowcsf<<", "ướ"),
+        ("chucsr< ", "chúc "),
+        // The first letter is no tone.
+        ("xuaatsx<", "xuất"),
+        // The same tone again was typed to undo it, next to it or not.
+        ("vieetjj<", "vieetj"),
+        ("tasts<", "tat"),
+        ("aass<", "aas"),
+        // A tone that replaces the old one, and English words.
+        ("tieengfs<", "tiến"),
+        ("rose<", "ros"),
+        ("first<", "firs"),
+        ("boxers<", "boxer"),
+    ];
+    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("viet655<", "viet65")];
+    for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..])] {
+        let _turn = turn(method);
+        let store = store(&format!("stray-{method}"));
+        for &(keys, text) in cases {
+            assert_eq!(typed(keys), text, "{keys}");
+            assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
+        }
     }
 }
 
