@@ -889,6 +889,8 @@ fn by_app(s: &State) -> Vec<Block> {
         let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
         let typos = if console {
             "Như chung ở đây là tắt. Khi bật, dấu cách sửa chữ gõ lộn hai phím hoặc thừa một phím, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở dòng lệnh cũng có thể bị sửa nếu có dấu cách."
+        } else if !rule.off && wingosen_typing::is_code_editor(std::path::Path::new(&rule.exe), false) {
+            "Bật ở đây thì terminal bên trong cũng được sửa, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở đó cũng có thể bị sửa nếu có dấu cách. Như chung thì terminal để nguyên."
         } else {
             ""
         };
@@ -1556,6 +1558,9 @@ mod tests {
         s.consoles = Some("other.exe".into());
         assert_eq!(s.choice("AppCharset"), "Như chung");
         assert_eq!(help(&page_(&s), "Sửa lỗi trượt phím"), "");
+        s.rules = apps::rules(&["code.exe\t\tVNI\t\tVS Code".into()]);
+        s.open_app = Some("code.exe".into());
+        assert!(help(&page_(&s), "Sửa lỗi trượt phím").contains("terminal bên trong"));
     }
 
     #[test]

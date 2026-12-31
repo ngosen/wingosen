@@ -68,8 +68,9 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
   - *Sửa lỗi hỏi, ngã* (bật sẵn): dấu hỏi, dấu ngã gõ nhầm được sửa khi bấm dấu cách (`chổ` → `chỗ`, `cũa` → `của`). Bấm Backspace ngay sau đó để lấy lại chữ đã gõ.
   - *Đoán dấu* (tắt sẵn): thêm dấu cho chữ gõ không dấu (`toi di hoc` → `toi đi học`). Vì nó đổi cả chữ bạn cố ý gõ không dấu (như `mac`), tính năng này để tắt sẵn.
   - Bấm `Backspace` ngay sau dấu cách để trả lại chữ như đã gõ. Ngó Sen học từ chữ có dấu bạn gõ để đoán đúng hơn; dữ liệu lưu ở `%LOCALAPPDATA%\NgoSen\learned-diacritics`, chỉ trên máy này, không gửi đi đâu.
-  - Chưa chạy trong Word, PowerPoint, terminal trong VS Code, Zalo, app Java và vài app khác.
+  - Chưa chạy trong Word, PowerPoint, Zalo, app Java và vài app khác.
   - Bật hoặc tắt riêng cho một app ở trang **Theo từng app**. Terminal (Windows Terminal, PowerShell, cmd) luôn tắt cho tới khi bạn bật riêng. Ở đó `Space` chỉ sửa chữ gõ lộn hai phím hoặc thừa một phím, và chỉ khi rất chắc (`khasch hnagf` → `khách hàng`), nên nhiều chữ vẫn để nguyên; tên lệnh quen thuộc không bị đổi; `Backspace` ngay sau đó trả lại chữ đã gõ. Windows không báo cho bộ gõ biết lúc terminal hỏi mật khẩu, nên mật khẩu có dấu cách cũng có thể bị sửa.
+  - Terminal bên trong VS Code và các trình soạn làm từ nó cũng vậy: chỉ sửa khi bạn bật riêng cho trình soạn đó.
 - **Gõ tắt (macro):** gõ chữ tắt kèm `Space` hoặc dấu câu để bung thành cả cụm, mặc định theo kiểu viết hoa/thường của chữ tắt. `Enter` cũng bung gõ tắt trong Notepad, Notepad++, trình duyệt và app Electron, nhưng không bung trong terminal. *Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly (app-container), vì chúng không đọc được bảng gõ tắt.*
   - Mỗi chữ tắt chọn được lúc dùng: **Cả hai**, **Gõ tiếng Việt** hoặc **Gõ tiếng Anh**. Khi biểu tượng là `E`, chữ tắt **Gõ tiếng Anh** luôn bung, còn **Cả hai** chỉ bung khi bật **Dùng cả khi gõ tiếng Anh** (bật sẵn khi cài mới, tắt sẵn khi nâng cấp).
   - Muốn bung chữ tắt ở `E`, chọn **Chỉ Ngó Sen** trong **Cách chuyển Anh/Việt**. Với **Theo Windows**, Ngó Sen không nhận phím khi gõ tiếng Anh. Ở `E`, chữ tắt không bung trong ô mật khẩu, ô riêng tư (như cửa sổ ẩn danh), cửa sổ dòng lệnh, trình soạn code, Excel và app đặt **Luôn tắt**.
@@ -77,7 +78,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
   - Giữ nguyên trong các chuỗi như `ae@x`, `ko_x`, hoặc khi bấm `Shift+Space`.
   - Bấm `Backspace` ngay sau phím `Space` vừa bung để trả lại chữ viết tắt; sau `Enter` hay dấu câu thì chỉ xoá phím đó.
   - Chữ nào muốn luôn giữ nguyên thì chọn trong danh sách ở cửa sổ cài đặt (lưu tại `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`). Nếu trùng với một gõ tắt, gõ tắt được ưu tiên.
-- **Trình soạn code xây từ VS Code** *(VS Code, Cursor, Windsurf, Antigravity…)*: terminal tích hợp được xử lý như console. Một ô nhập ở đó được tính là terminal cho tới khi nó hiện ra một phím đã nhận (chữ số, dấu câu, `Backspace` xoá được chữ, hoặc chữ sau con trỏ), nên câu lệnh không bao giờ bị bung chữ viết tắt, đoán chữ, bỏ phím thừa hay bung gõ tắt ở phím `Enter`. Các ô nhập của chính trình soạn có thể chưa áp dụng những tính năng này cho vài từ đầu.
+- **Trình soạn code xây từ VS Code** *(VS Code, Cursor, Windsurf, Antigravity…)*: terminal tích hợp được xử lý như console. Một ô nhập ở đó được tính là terminal cho tới khi nó hiện ra một phím đã nhận (chữ số, dấu câu, `Backspace` xoá được chữ, hoặc chữ sau con trỏ), nên câu lệnh không bao giờ bị bung chữ viết tắt, đoán chữ, bỏ phím thừa hay bung gõ tắt ở phím `Enter`. Chữ gõ trượt phím ở đó chỉ được sửa khi bạn bật riêng cho trình soạn. Các ô nhập của chính trình soạn có thể chưa áp dụng những tính năng này cho vài từ đầu.
 
 <a id="cai-dat"></a>
 

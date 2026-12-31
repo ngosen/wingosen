@@ -146,3 +146,35 @@ fn backspace_gives_back_the_word_a_wrong_tone_key_broke() {
         assert_eq!(typed(None, keys), text, "{keys}, off");
     }
 }
+
+/// Types `line` the way a code editor's terminal gets it: each word is composed and committed with
+/// the Space that ends it, and the field shows nothing back.
+fn composed(store: Option<&Store>, line: &str) -> (Word, String) {
+    let mut w = Word::new();
+    w.set_command_line(store);
+    w.set_dot_joins(true);
+    let mut left = String::new();
+    for word in line.split_inclusive(' ') {
+        let mut shown = String::new();
+        for ch in word.trim_end().chars() {
+            shown = w.type_key(ch, &shown).to_owned();
+        }
+        w.set_guess_writes(true);
+        let changes = w.end_changes(' ');
+        let ended = w.type_key(' ', &shown).to_owned();
+        left = if changes { ended } else { format!("{shown} ") };
+    }
+    (w, left)
+}
+
+#[test]
+fn a_terminal_that_shows_no_text_fixes_and_gives_back_too() {
+    let s = store("composed");
+    let (mut w, left) = composed(Some(&s), &format!("{SLIP} "));
+    assert_eq!(left, "nhanh ");
+    assert!(w.can_take_back());
+    let (delete, insert) = w.take_back(&left).unwrap();
+    let kept = left.chars().take(left.chars().count() - delete).chain(insert.chars()).collect::<String>();
+    assert_eq!(kept, "nhahn");
+    assert_eq!(composed(None, &format!("{SLIP} ")).1, "nhahn ");
+}
