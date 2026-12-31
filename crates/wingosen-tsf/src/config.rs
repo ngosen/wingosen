@@ -257,7 +257,7 @@ pub fn listed_console() -> bool {
     list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
 }
 
-/// Apps listed in SentKeysProcs (default AutoCAD, UltraViewer and Telegram) do
+/// Apps listed in SentKeysProcs (default AutoCAD, UltraViewer, Telegram and Zed) do
 /// not show their text, and take a composition badly or not at all: AutoCAD
 /// crashed on one in its command line and shows none of its letters in MTEXT
 /// (reported by VietTelex and Goxvi). The word is kept from the keys, as in a
@@ -267,7 +267,9 @@ pub fn listed_console() -> bool {
 /// It passes queued keys on.
 /// Telegram's search leaves a composition out of what it looks for, so nothing
 /// was found until the word ended (#384).
-const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe telegram.exe";
+/// Zed underlines a composition whatever its display attribute (#388), and in
+/// one does not type over the quote or bracket it closed by itself.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe telegram.exe zed.exe";
 
 pub fn listed_sent_keys() -> bool {
     listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
@@ -276,6 +278,12 @@ pub fn listed_sent_keys() -> bool {
 /// Telegram Desktop, whatever the lists say: it cuts a long typed text.
 pub fn telegram() -> bool {
     runs_as("telegram.exe")
+}
+
+/// `sent_keys` apps that take a pasted macro: one of several lines is only
+/// ever pasted.
+pub fn pastes_macros() -> bool {
+    telegram() || runs_as("zed.exe")
 }
 
 /// Photo and video editors whose shortcuts are plain letters: a letter that
