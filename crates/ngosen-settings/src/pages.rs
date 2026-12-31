@@ -83,6 +83,8 @@ pub struct State {
     /// now; and the program whose row is open.
     pub rules: Vec<AppRule>,
     pub apps: Vec<apps::App>,
+    /// ConsoleProcs, which has no box: the programs typed into as consoles.
+    pub consoles: Option<String>,
     pub open_app: Option<String>,
     pub added_app: Option<apps::App>,
 }
@@ -105,6 +107,9 @@ pub fn scope_note(scope: Scope) -> &'static str {
 }
 
 impl State {
+    pub fn is_console(&self, exe: &str) -> bool {
+        is_console_exe(exe, self.consoles.as_deref())
+    }
     pub fn value(&self, id: &str) -> &'static str {
         self.values.get(id).copied().unwrap_or("")
     }
@@ -122,7 +127,7 @@ impl State {
     /// Which of its choices a setting is at.
     pub fn picked(&self, id: &str) -> usize {
         match id {
-            apps::VIETNAMESE | apps::METHOD | apps::CHARSET => self.open_rule().map_or(0, |r| apps::picked(r, id)),
+            apps::VIETNAMESE | apps::METHOD | apps::CHARSET | apps::TYPOS => self.open_rule().map_or(0, |r| apps::picked(r, id)),
             SWITCH_KEY => match self.own_key {
                 Some(ALT_Z) => Key::ALL.len(),
                 Some(_) => Key::ALL.len() + 1,
@@ -176,7 +181,7 @@ impl State {
         if id == apps::APP {
             return String::new();
         }
-        if let Some(s) = self.open_rule().filter(|_| apps::is_box(id)).and_then(|r| apps::shown(r, id)) {
+        if let Some(s) = self.open_rule().filter(|_| apps::is_box(id)).and_then(|r| apps::shown(r, id, self.is_console(&r.exe))) {
             return s.into();
         }
         self.choices(id).into_iter().nth(self.picked(id)).unwrap_or_default()
@@ -212,7 +217,7 @@ impl State {
             "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
             "template-delete" => self.template.saved.is_some(),
             "export" => !self.macros_unread && !self.entries("macros").is_empty(),
-            apps::METHOD | apps::CHARSET => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
+            apps::METHOD | apps::CHARSET | apps::TYPOS => self.open_rule().is_some_and(|r| apps::shown(r, id, self.is_console(&r.exe)).is_none()),
             _ => true,
         }
     }
@@ -289,7 +294,8 @@ impl State {
         "Chưa chạy được khi gõ tiếng Anh: ở trang Gõ chữ, đổi Cách chuyển Anh/Việt sang Chỉ Ngó Sen."
     }
     fn guesses(&self) -> bool {
-        self.is_on("FixTypos") || self.is_on("GuessDiacritics")
+        let app = |r: &AppRule| !r.off && r.fixes_typos == Some(true);
+        self.is_on("FixTypos") || self.is_on("GuessDiacritics") || self.rules.iter().any(app)
     }
 }
 
@@ -500,7 +506,7 @@ fn typing(s: &State) -> Vec<Block> {
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
     } else {
-        "Chỉ học khi bật Sửa lỗi trượt phím ở trên, hoặc Đoán dấu ở trang Nâng cao."
+        "Chỉ học khi bật Sửa lỗi trượt phím (ở trên hoặc riêng cho một app), hoặc Đoán dấu ở trang Nâng cao."
     };
     // On, which is how it is installed, one line is enough: what turning
     // it off costs is told once it is off, and the page fits the window.
@@ -541,7 +547,7 @@ fn typing(s: &State) -> Vec<Block> {
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa lỗi trượt phím",
-            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Zalo và vài app khác. Terminal bật riêng ở trang Theo từng app.",
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
         ),
@@ -875,17 +881,23 @@ fn by_app(s: &State) -> Vec<Block> {
     }
     for (n, rule) in s.rules.iter().enumerate() {
         let open = s.open_app.as_ref() == Some(&rule.exe);
-        all.push(Block::App { row: n as u32, name: rule.name.clone(), summary: apps::summary(rule), open });
+        all.push(Block::App { row: n as u32, name: rule.name.clone(), summary: apps::summary(rule, s.is_console(&rule.exe)), open });
         if !open {
             continue;
         }
-        let console = !rule.off && is_console_exe(&rule.exe);
+        let console = !rule.off && s.is_console(&rule.exe);
         let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
+        let typos = if console {
+            "Như chung ở đây là tắt. Khi bật, dấu cách sửa chữ gõ lộn hai phím hoặc thừa một phím, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở dòng lệnh cũng có thể bị sửa nếu có dấu cách."
+        } else {
+            ""
+        };
         all.extend([
             Block::Frame(true),
             row("Tiếng Việt", "", "", Side::Choice(apps::VIETNAMESE)),
             row("Kiểu gõ", "", "", Side::Choice(apps::METHOD)),
-            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)).last(),
+            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)),
+            row("Sửa lỗi trượt phím", typos, "", Side::Choice(apps::TYPOS)).last(),
             Block::Offer(format!("Tệp của app: {}", rule.exe), "app-delete", "Xoá cài đặt riêng"),
             Block::Frame(false),
         ]);
@@ -1277,6 +1289,12 @@ mod tests {
         assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chỉ dùng khi"));
         s.vietnamese = None;
         assert!(help(&page(&s, 0, None), "Gõ tiếng Việt").contains("chưa chạy"));
+        // One app that fixes typos learns too.
+        let mut s = defaults();
+        s.rules = apps::rules(&["a.exe\t\t\t\tA\tfix".into()]);
+        assert!(help(&page(&s, 0, None), "Học từ chữ bạn gõ").starts_with("Để đoán"));
+        s.rules = apps::rules(&["a.exe\toff\t\t\tA\tfix".into(), "b.exe\t\t\t\tB\tkeep".into()]);
+        assert!(help(&page(&s, 0, None), "Học từ chữ bạn gõ").starts_with("Chỉ học khi"));
     }
 
     #[test]
@@ -1523,13 +1541,21 @@ mod tests {
         s.rules = apps::rules(&["b.exe\toff\tVNI\t\tMột".into(), "conhost.exe\t\tVNI\t\tHai".into()]);
         assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app"]);
         s.open_app = Some("conhost.exe".into());
-        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "AppVietnamese", "AppMethod", "app-delete", "app"]);
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "AppVietnamese", "AppMethod", "AppTypos", "app-delete", "app"]);
         assert_eq!((s.choice("AppMethod").as_str(), s.choice("AppCharset").as_str()), ("VNI", "Unicode"));
         s.open_app = Some("b.exe".into());
         assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app", "AppVietnamese", "app-delete"]);
         assert_eq!((s.choice("AppVietnamese").as_str(), s.choice("AppMethod").as_str()), ("Luôn tắt", "–"));
         s.apps = ["a.exe", "b.exe"].map(|e| apps::App { exe: e.into(), name: "Một".into() }).into();
         assert_eq!(s.choices("AppPick"), ["Một (a.exe)", "Một (b.exe): đã đặt riêng", "Chọn tệp…"]);
+        // A terminal known by its name alone is one here too, unless ConsoleProcs leaves it out.
+        s.rules = apps::rules(&["putty.exe\t\tVNI\t\tPuTTY".into()]);
+        s.open_app = Some("putty.exe".into());
+        assert_eq!(s.choice("AppCharset"), "Unicode");
+        assert!(help(&page_(&s), "Sửa lỗi trượt phím").contains("Mật khẩu"));
+        s.consoles = Some("other.exe".into());
+        assert_eq!(s.choice("AppCharset"), "Như chung");
+        assert_eq!(help(&page_(&s), "Sửa lỗi trượt phím"), "");
     }
 
     #[test]

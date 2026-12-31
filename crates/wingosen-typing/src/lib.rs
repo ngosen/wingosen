@@ -38,7 +38,7 @@ mod terminal;
 mod us_keys;
 pub mod typing_log;
 pub use app_rules::{
-    AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
+    AppRule, MAX_APP_RULES, app_exe, app_rule, console_procs, is_console_exe, webview_host, with_app_rule, without_app_rule,
 };
 pub use coming_back::ComingBack;
 pub use paste_watch::PasteWatch;
@@ -289,6 +289,12 @@ pub struct Word {
     guess: Option<Store>,
     /// What Đoán dấu does with that store, see `set_guess_options`.
     options: GuessOptions,
+    /// See `set_command_line`.
+    command_line: Option<Store>,
+    /// See `set_dot_joins`.
+    dot_joins: bool,
+    /// Whether the engine was last told it is on a command line.
+    command_line_given: bool,
     /// The options the engine was last given.
     options_given: Option<GuessOptions>,
     /// The word end last peeked for this word: when the field then shows it
@@ -478,6 +484,9 @@ impl Word {
             walled: 0,
             caret_stayed: false,
             options: GuessOptions::default(),
+            command_line: None,
+            dot_joins: false,
+            command_line_given: false,
             options_given: None,
         }
     }
@@ -552,6 +561,7 @@ impl Word {
             self.moves_given = None;
             self.wide_given = None;
             self.misspellings_given = None;
+            self.command_line_given = false;
             self.held = false;
         }
         if std::mem::take(&mut self.held) {
@@ -584,6 +594,13 @@ impl Word {
         // A legacy charset cannot give keys back (the core refuses), so
         // nothing that Backspace would have to undo runs there.
         typing.set_store(if legacy { None } else { self.guess.as_ref() });
+        let command_line = self.command_line.as_ref().filter(|_| !legacy && !self.private);
+        typing.set_command_line_fixing(command_line);
+        if self.command_line_given != command_line.is_some() {
+            self.command_line_given = command_line.is_some();
+            typing.set_correcting(command_line.is_none());
+        }
+        typing.set_dot_joins_words(self.dot_joins);
         // The core moves nothing with fixing off or without a store. At once
         // too: the in-place route writes the change after any key.
         // Nor across a word end that may not be written over (Shift+Space):
@@ -637,6 +654,38 @@ impl Word {
     /// the sentence being guessed.
     pub fn set_guess(&mut self, store: Option<&Store>) {
         self.guess = store.cloned();
+    }
+
+    /// Lets Space on a shell's command line put right a word typed with two keys swapped or one too
+    /// many, with `store`; None stops it. The host reads the line with `sync_text`, tells the word
+    /// ends the shell types itself (`command_word_ended`), as the words before decide, and calls
+    /// `take_back` on the Backspace right after.
+    pub fn set_command_line(&mut self, store: Option<&Store>) {
+        self.command_line = store.cloned();
+    }
+
+    /// Whether `set_command_line` gave a store.
+    pub fn on_command_line(&self) -> bool {
+        self.command_line.is_some()
+    }
+
+    /// The shell typed the Space that ends `word` itself.
+    pub fn command_word_ended(&mut self, word: &str) {
+        if word.is_empty() {
+            return;
+        }
+        self.sync(word);
+        if self.end_changes(' ') {
+            // Not written, so the engine must not go on from it.
+            return self.moved();
+        }
+        self.type_key(' ', word);
+    }
+
+    /// Whether a dot goes on an address or a file name here, as in an address bar or a terminal:
+    /// `barre.com` then keeps both r, which a sentence's end drops (`barre.`).
+    pub fn set_dot_joins(&mut self, on: bool) {
+        self.dot_joins = on;
     }
 
     /// Whether fixing typos reaches words two or three keys off (Telex only).
@@ -1571,6 +1620,12 @@ impl Word {
     /// was a word end that dropped keys, or broke a short word.
     pub fn can_take_back(&self) -> bool {
         self.back.is_some() || self.fixed || self.slipped || self.broken.is_some()
+    }
+
+    /// `can_take_back`, but only for what a word end did: a console erases the letter that broke a
+    /// short word itself.
+    pub fn can_take_back_space(&self) -> bool {
+        self.broken.is_none() && self.can_take_back()
     }
 
     /// Whether `take_back` would put back a key moved across a Space: its

@@ -36,8 +36,8 @@ fn extra_keys_stay_only_while_the_switch_is_off() {
             ("coongty ", "công ty ", "côngty "),
             ("google ", "google ", "google "),
             ("rose ", "rose ", "rose "),
-            // A dot may go on an address, which the core is not told here.
-            ("barre.com ", "barre.com ", "barre.com "),
+            // A sentence's end, whatever the switch says; an address keeps it (tests/command_line.rs).
+            ("barre.com ", "bare.com ", "bare.com "),
         ] {
             assert_eq!(typed(keys), if on { dropped } else { kept }, "{keys} on={on}");
         }

@@ -11,7 +11,8 @@
 # not secret, so app containers read it too.
 # AppRules (REG_MULTI_SZ, main key) holds the settings of single apps, a line each:
 # program file name, "off" when Ngo Sen leaves its keys as typed, input method, charset, name to show,
-# with tabs between; an empty field follows the settings below (crates/wingosen-typing/src/app_rules.rs).
+# then "fix" or "keep" for FixTypos there, with tabs between; an empty field follows the settings below, but consoles
+# fix typos only with "fix" (crates/wingosen-typing/src/app_rules.rs).
 # SwitchHotkey (REG_SZ, main key) is the user's own switch key as text, such as alt+z; the tray program holds it
 # and writes the chord Windows gave it to SwitchHotkeyHeld (crates/wingosen-typing/src/hotkey.rs).
 # InputMethod: Telex + VNI + VIQR, VIQR and Microsoft layout are no longer offered, only kept for those who have one.

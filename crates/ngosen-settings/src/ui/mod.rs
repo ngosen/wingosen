@@ -668,6 +668,8 @@ fn reload(hwnd: HWND) {
     let values: BTreeMap<Id, &'static str> = keys::ALL.iter().map(|s| (s.name, store::get(&User, s.name))).collect();
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
     lists::read_mine();
+    // Learning is on where one app alone fixes typos.
+    apps_page::read_rules();
     match with(|a| a.page) {
         Some(0) => {
             typing::read_switching();

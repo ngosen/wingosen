@@ -181,6 +181,7 @@ fn a_reset_forgets_the_word_a_stray_key_broke() {
     set_settings(both("Telex"));
     let (mut w, doc) = broken_word("fair", || {});
     assert_eq!((doc.as_str(), w.can_take_back()), ("fairb", true));
+    assert!(!w.can_take_back_space(), "a letter broke it, not a Space");
     w.reset();
     assert!(!w.can_take_back());
     w.sync_text("xin");

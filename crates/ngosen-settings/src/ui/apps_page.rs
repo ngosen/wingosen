@@ -1,7 +1,7 @@
 //! What Theo từng app does: the open apps and the saved rules.
 use super::*;
 use crate::apps::{self, App as Program};
-use crate::store::Area;
+use crate::store::{Area, Registry};
 use crate::sys::text_at;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -17,19 +17,28 @@ fn saved() -> Vec<String> {
 
 /// The saved rules and the open apps, read again.
 pub fn read() {
-    let mut lines = saved();
+    read_rules();
     // An open list keeps its rows: a click must pick what it shows.
     let open = with(|a| a.popup.is_none()).unwrap_or(false).then(open_apps);
     with(|a| {
+        if let Some(open) = open {
+            a.state.apps = open;
+        }
+    });
+}
+
+/// The saved rules alone, which other pages go by too.
+pub fn read_rules() {
+    let mut lines = saved();
+    let consoles = User.read(Area::Main, "ConsoleProcs").ok().flatten().and_then(|v| v.as_text());
+    with(|a| {
+        a.state.consoles = consoles;
         if let Some(app) = a.state.added_app.as_ref().filter(|app| app_rule(&lines, &app.exe).is_none()) {
             lines.push(AppRule { exe: app.exe.clone(), ..AppRule::default() }.named(&app.name).line());
         }
         a.state.rules = apps::rules(&lines);
         if a.state.open_rule().is_none() {
             a.state.open_app = None;
-        }
-        if let Some(open) = open {
-            a.state.apps = open;
         }
     });
 }
@@ -44,7 +53,8 @@ pub fn pick(hwnd: HWND, id: Id, row: usize) {
     with(|a| a.state.added_app = Some(app.clone()));
     let next = |all: &[String]| apps::with_pick(all, &app, id, row);
     let now = app_rule(&next(&saved()), &app.exe).unwrap_or_default();
-    write(hwnd, next, &format!("Đã lưu cho {}: {}.", app.name, apps::summary(&now)));
+    let console = with(|a| a.state.is_console(&app.exe)).unwrap_or(false);
+    write(hwnd, next, &format!("Đã lưu cho {}: {}.", app.name, apps::summary(&now, console)));
 }
 
 /// A pick in the list of apps to add; its last item looks for a file.

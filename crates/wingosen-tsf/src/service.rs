@@ -120,6 +120,8 @@ enum Plan {
     /// A key in AutoCAD's command box behind a word that got marks before the
     /// box opened: the word's keys come back, then this one (`\n` for Enter).
     Command(char),
+    /// Backspace right after a Space that fixed a word on a command line: its keys come back.
+    CommandBack,
     /// `sent_keys`: a key the app would type before a rewrite still on its
     /// way. Queued behind it as this character.
     Behind(char),
@@ -350,6 +352,8 @@ struct Inner {
     word: Word,
     /// What Đoán dấu does, from the settings, see `config::guess_options`.
     guess: wingosen_typing::GuessOptions,
+    /// See `config::fixes_commands`.
+    fixes_commands: bool,
     /// See `config::fix_misspellings`.
     fix_misspellings: bool,
     /// The last key's context guesses, see `set_guess_here`.
@@ -642,6 +646,7 @@ impl TextService {
                 edit_sink: None,
                 word: Word::new(),
                 guess: wingosen_typing::GuessOptions { marks: false, fixing: wingosen_typing::Fixing::Off },
+                fixes_commands: false,
                 fix_misspellings: false,
                 guess_here: false,
                 mode: EditMode::Auto,
@@ -1133,6 +1138,19 @@ impl TextService_Impl {
         }
     }
 
+    /// With an edit mode set by hand `compose_in_chromium` reads no field: tells an address bar at
+    /// each word's start all the same, as a dot joins words there.
+    fn read_forced_address(&self, ctx: &ITfContext) {
+        let forced = {
+            let inner = self.inner.borrow();
+            inner.mode != EditMode::Auto && !inner.chromium_composes && inner.composition.is_none() && inner.word.shown().is_empty()
+        };
+        if forced && config::browser_process() {
+            let url = self.url_field(ctx);
+            self.inner.borrow_mut().url_fields.insert(ctx_id(ctx), url);
+        }
+    }
+
     /// Whether this is a Firefox page, which composes (`compose_in_chromium`).
     fn firefox_composes(&self) -> bool {
         self.inner.borrow().chromium_composes && imm::focus().is_some_and(imm::is_mozilla)
@@ -1175,7 +1193,22 @@ impl TextService_Impl {
         } else {
             !self.uses_composition(ctx) || self.composition_route_gives_back(ctx)
         };
+        let console = self.console_on();
+        let terminal = console || self.web_terminal_here();
+        self.read_forced_address(ctx);
         let mut inner = self.inner.borrow_mut();
+        // Apps typed into with keys (Telegram) hold messages, not commands.
+        let commands = console && inner.fixes_commands && !inner.sent_keys && !private && !keyboard_disabled(ctx);
+        let commands = if commands { wingosen_typing::store() } else { None };
+        if commands.is_some() != inner.word.on_command_line() {
+            config::detail(if commands.is_some() { "command line: typos fixed" } else { "command line: typos kept" });
+        }
+        if commands.is_some() && wingosen_typing::save_if_due() {
+            config::detail("learned: saving while typing");
+        }
+        inner.word.set_command_line(commands);
+        let address = inner.url_fields.get(&ctx_id(ctx)) == Some(&true);
+        inner.word.set_dot_joins(terminal || address);
         if here != inner.guess_here {
             inner.guess_here = here;
             config::detail(if here { "guessing: on here" } else { "guessing: off here" });
@@ -1429,7 +1462,7 @@ impl TextService_Impl {
         if cap {
             config::detail(if plan == Plan::Pass { "capital: left to the app" } else { "capital: typed" });
         }
-        if !matches!(plan, Plan::TakeBack | Plan::WindowTakeBack(..) | Plan::Back) {
+        if !matches!(plan, Plan::TakeBack | Plan::WindowTakeBack(..) | Plan::Back | Plan::CommandBack) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores. One in
             // a composition may bring back the word a stray key broke.
@@ -2758,6 +2791,9 @@ impl TextService_Impl {
             // Enter ends the word too, with no macro: the console runs the
             // line as typed, but an English word comes back (`less`).
             let enter = vk == VK_RETURN.0 as usize && !modifier_down();
+            if vk == VK_BACK.0 as usize {
+                return if self.plan_command_back() { Plan::CommandBack } else { Plan::Pass };
+            }
             let Some(ch) = letter.or_else(|| word_end_char(vk)).or(enter.then_some('\n')) else { return Plan::Pass };
             // A click can paste (right click) or move the caret: the tail
             // kept from the keys no longer ends the line. Without the click
@@ -2788,7 +2824,11 @@ impl TextService_Impl {
                 let marked = command_keys(&inner.sent_word, inner.tail.word()).is_some();
                 return if marked { Plan::Command(ch) } else { Plan::Pass };
             }
-            inner.word.sync(inner.tail.word());
+            if inner.word.on_command_line() {
+                inner.word.sync_text(inner.tail.text());
+            } else {
+                inner.word.sync(inner.tail.word());
+            }
             if enter {
                 inner.word.set_line_macros(false);
                 let restores = inner.word.line_end_restores();
@@ -3605,7 +3645,13 @@ impl TextService_Impl {
             // Windows layout has some on the digit keys). A dead key types
             // nothing known.
             match typed_char(vk) {
-                Some(c) if !is_word_char(c) => inner.tail.push(c),
+                Some(c) if !is_word_char(c) => {
+                    if c == ' ' && inner.word.on_command_line() {
+                        let inner = &mut *inner;
+                        inner.word.command_word_ended(inner.tail.word());
+                    }
+                    inner.tail.push(c);
+                }
                 Some(_) => inner.tail.push(' '),
                 None => inner.tail.reset(),
             }
@@ -3665,6 +3711,35 @@ impl TextService_Impl {
             inner.sent.arrived();
         }
         true
+    }
+
+    /// Whether this Backspace is right after a Space that fixed a word on the command line.
+    fn plan_command_back(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner.word.on_command_line()
+            && inner.word.can_take_back_space()
+            && !modifier_down()
+            && clickwatch::start()
+            && clickwatch::count() == inner.console_clicks
+    }
+
+    /// See `Plan::CommandBack`. False wrote nothing: the Backspace is still the console's to get.
+    fn take_back_command(&self, ctx: &ITfContext) -> bool {
+        let old = self.inner.borrow().tail.text().to_owned();
+        let Some((del_chars, insert)) = self.inner.borrow_mut().word.take_back(&old) else {
+            return false;
+        };
+        let keep = old.char_indices().rev().take(del_chars).last().map_or(old.len(), |(i, _)| i);
+        let new = format!("{}{insert}", &old[..keep]);
+        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
+        let done = self.commit_text(ctx, &text);
+        if done {
+            self.inner.borrow_mut().tail.replace_end(&old, &new);
+        } else {
+            self.inner.borrow_mut().word.take_back_failed();
+        }
+        config::detail(&format!("command line: keys brought back: {}", yes_no(done)));
+        done
     }
 
     /// Rewrites the word Enter ends in a console; Enter itself goes on.
@@ -7274,6 +7349,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.quick_options = config::quick_options();
                     inner.capital_options = config::capital_options();
                     inner.guess = config::guess_options();
+                    inner.fixes_commands = config::fixes_commands();
                     inner.fix_misspellings = config::fix_misspellings();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
@@ -7506,6 +7582,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::Command(ch) => self.type_command(ch),
+                Plan::CommandBack => {
+                    // Sent again it comes back with nothing to take back, and is counted then.
+                    let done = self.take_back_command(ctx)
+                        || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)));
+                    if !done {
+                        self.console_pass(wparam.0);
+                    }
+                    done
+                }
                 Plan::ConsoleLine if self.inner.borrow().sent_keys => {
                     self.end_console_line(ctx);
                     // Enter went with the word.
@@ -8070,6 +8155,7 @@ impl TextService_Impl {
         inner.capital_options = config::capital_options();
         inner.capital.forget();
         inner.guess = guess;
+        inner.fixes_commands = config::fixes_commands();
         inner.fix_misspellings = config::fix_misspellings();
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
