@@ -244,17 +244,9 @@ pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
 
-/// Terminals that do not say they are consoles: Alacritty drops committed
-/// text, Git Bash (mintty) shows a composition in the corner of the screen,
-/// PuTTY and its kin KiTTY in a box of Windows' own.
-const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe";
-
-/// Whether this process is listed in ConsoleProcs: a space-separated list of
-/// executable names to treat as consoles. Early test installs wrote the
-/// default of their time, which nobody chose.
+/// Whether this process is listed in ConsoleProcs, see `wingosen_typing::console_procs`.
 pub fn listed_console() -> bool {
-    let list = string_value(&w!("ConsoleProcs")).filter(|l| l != "alacritty.exe");
-    list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
+    list_has_this_app(wingosen_typing::console_procs(string_value(&w!("ConsoleProcs")).as_deref()))
 }
 
 /// Apps listed in SentKeysProcs (default AutoCAD, UltraViewer, Telegram and Zed) do
@@ -540,9 +532,7 @@ pub fn console_host() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-        .is_some_and(|n| wingosen_typing::is_console_exe(&n))
-        // Terminals the service types into as consoles (ConsoleProcs).
-        || listed_console()
+        .is_some_and(|n| wingosen_typing::is_console_exe(&n, string_value(&w!("ConsoleProcs")).as_deref()))
 }
 
 /// InputMethod, as the menu marks it; an app's own rule may type another.

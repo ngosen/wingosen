@@ -83,6 +83,8 @@ pub struct State {
     /// now; and the program whose row is open.
     pub rules: Vec<AppRule>,
     pub apps: Vec<apps::App>,
+    /// ConsoleProcs, which has no box: the programs typed into as consoles.
+    pub consoles: Option<String>,
     pub open_app: Option<String>,
     pub added_app: Option<apps::App>,
 }
@@ -105,6 +107,9 @@ pub fn scope_note(scope: Scope) -> &'static str {
 }
 
 impl State {
+    pub fn is_console(&self, exe: &str) -> bool {
+        is_console_exe(exe, self.consoles.as_deref())
+    }
     pub fn value(&self, id: &str) -> &'static str {
         self.values.get(id).copied().unwrap_or("")
     }
@@ -176,7 +181,7 @@ impl State {
         if id == apps::APP {
             return String::new();
         }
-        if let Some(s) = self.open_rule().filter(|_| apps::is_box(id)).and_then(|r| apps::shown(r, id)) {
+        if let Some(s) = self.open_rule().filter(|_| apps::is_box(id)).and_then(|r| apps::shown(r, id, self.is_console(&r.exe))) {
             return s.into();
         }
         self.choices(id).into_iter().nth(self.picked(id)).unwrap_or_default()
@@ -212,7 +217,7 @@ impl State {
             "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
             "template-delete" => self.template.saved.is_some(),
             "export" => !self.macros_unread && !self.entries("macros").is_empty(),
-            apps::METHOD | apps::CHARSET | apps::TYPOS => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
+            apps::METHOD | apps::CHARSET | apps::TYPOS => self.open_rule().is_some_and(|r| apps::shown(r, id, self.is_console(&r.exe)).is_none()),
             _ => true,
         }
     }
@@ -875,11 +880,11 @@ fn by_app(s: &State) -> Vec<Block> {
     }
     for (n, rule) in s.rules.iter().enumerate() {
         let open = s.open_app.as_ref() == Some(&rule.exe);
-        all.push(Block::App { row: n as u32, name: rule.name.clone(), summary: apps::summary(rule), open });
+        all.push(Block::App { row: n as u32, name: rule.name.clone(), summary: apps::summary(rule, s.is_console(&rule.exe)), open });
         if !open {
             continue;
         }
-        let console = !rule.off && is_console_exe(&rule.exe);
+        let console = !rule.off && s.is_console(&rule.exe);
         let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
         let typos = if console {
             "Như chung ở đây là tắt. Khi bật, dấu cách sửa chữ gõ lộn hai phím hoặc thừa một phím, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở dòng lệnh cũng có thể bị sửa nếu có dấu cách."
@@ -1536,6 +1541,14 @@ mod tests {
         assert_eq!((s.choice("AppVietnamese").as_str(), s.choice("AppMethod").as_str()), ("Luôn tắt", "–"));
         s.apps = ["a.exe", "b.exe"].map(|e| apps::App { exe: e.into(), name: "Một".into() }).into();
         assert_eq!(s.choices("AppPick"), ["Một (a.exe)", "Một (b.exe): đã đặt riêng", "Chọn tệp…"]);
+        // A terminal known by its name alone is one here too, unless ConsoleProcs leaves it out.
+        s.rules = apps::rules(&["putty.exe\t\tVNI\t\tPuTTY".into()]);
+        s.open_app = Some("putty.exe".into());
+        assert_eq!(s.choice("AppCharset"), "Unicode");
+        assert!(help(&page_(&s), "Sửa lỗi trượt phím").contains("Mật khẩu"));
+        s.consoles = Some("other.exe".into());
+        assert_eq!(s.choice("AppCharset"), "Như chung");
+        assert_eq!(help(&page_(&s), "Sửa lỗi trượt phím"), "");
     }
 
     #[test]

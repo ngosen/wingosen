@@ -3703,17 +3703,16 @@ impl TextService_Impl {
     fn plan_command_back(&self) -> bool {
         let inner = self.inner.borrow();
         inner.word.on_command_line()
-            && inner.word.can_take_back()
+            && inner.word.can_take_back_space()
             && !modifier_down()
             && clickwatch::start()
             && clickwatch::count() == inner.console_clicks
     }
 
-    /// See `Plan::CommandBack`. False leaves the Backspace to the console.
+    /// See `Plan::CommandBack`. False wrote nothing: the Backspace is still the console's to get.
     fn take_back_command(&self, ctx: &ITfContext) -> bool {
         let old = self.inner.borrow().tail.text().to_owned();
         let Some((del_chars, insert)) = self.inner.borrow_mut().word.take_back(&old) else {
-            self.console_pass(VK_BACK.0 as usize);
             return false;
         };
         let keep = old.char_indices().rev().take(del_chars).last().map_or(old.len(), |(i, _)| i);
@@ -3724,7 +3723,6 @@ impl TextService_Impl {
             self.inner.borrow_mut().tail.replace_end(&old, &new);
         } else {
             self.inner.borrow_mut().word.take_back_failed();
-            self.console_pass(VK_BACK.0 as usize);
         }
         config::detail(&format!("command line: keys brought back: {}", yes_no(done)));
         done
@@ -7570,7 +7568,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::Command(ch) => self.type_command(ch),
-                Plan::CommandBack => self.take_back_command(ctx),
+                Plan::CommandBack => {
+                    // Sent again it comes back with nothing to take back, and is counted then.
+                    let done = self.take_back_command(ctx)
+                        || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)));
+                    if !done {
+                        self.console_pass(wparam.0);
+                    }
+                    done
+                }
                 Plan::ConsoleLine if self.inner.borrow().sent_keys => {
                     self.end_console_line(ctx);
                     // Enter went with the word.

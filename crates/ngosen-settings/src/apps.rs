@@ -2,7 +2,7 @@
 
 use crate::words::count;
 use wingosen_typing::{
-    AppRule, MAX_APP_RULES, app_rule, is_console_exe, offered_input_methods, with_app_rule, without_app_rule,
+    AppRule, MAX_APP_RULES, app_rule, offered_input_methods, with_app_rule, without_app_rule,
 };
 
 pub const NAME: &str = "AppRules";
@@ -51,10 +51,10 @@ pub fn picked(rule: &AppRule, id: &str) -> usize {
 }
 
 /// What the box says. A locked one tells what the app gets, not the value kept for later.
-pub fn shown(rule: &AppRule, id: &str) -> Option<&'static str> {
+pub fn shown(rule: &AppRule, id: &str, console: bool) -> Option<&'static str> {
     match id {
         METHOD | CHARSET | TYPOS if rule.off => Some("–"),
-        CHARSET if is_console_exe(&rule.exe) => Some("Unicode"),
+        CHARSET if console => Some("Unicode"),
         _ => None,
     }
 }
@@ -100,11 +100,11 @@ pub fn rules(lines: &[String]) -> Vec<AppRule> {
 }
 
 /// What an app has of its own, in one line.
-pub fn summary(rule: &AppRule) -> String {
+pub fn summary(rule: &AppRule, console: bool) -> String {
     if rule.off {
         return "Luôn tắt tiếng Việt".into();
     }
-    let charset = rule.charset.filter(|_| !is_console_exe(&rule.exe));
+    let charset = rule.charset.filter(|_| !console);
     let typos = rule.fixes_typos.map(|on| if on { "Sửa trượt phím" } else { "Không sửa trượt phím" });
     let all: Vec<&str> = [rule.method, charset, typos].into_iter().flatten().collect();
     if all.is_empty() { "Như chung".into() } else { all.join(" · ") }
@@ -160,13 +160,13 @@ mod tests {
         let rule = |line: &str| AppRule::read(line).unwrap();
         let r = rule("a.exe\t\tVIQR\tVNI Windows\tA");
         assert_eq!([VIETNAMESE, METHOD, CHARSET].map(|id| picked(&r, id)), [0, 4, 3]);
-        assert_eq!([METHOD, CHARSET].map(|id| shown(&r, id)), [None, None]);
+        assert_eq!([METHOD, CHARSET].map(|id| shown(&r, id, false)), [None, None]);
         let off = rule("a.exe\toff\tVNI\t\tA");
-        assert_eq!([VIETNAMESE, METHOD, CHARSET].map(|id| shown(&off, id)), [None, Some("–"), Some("–")]);
+        assert_eq!([VIETNAMESE, METHOD, CHARSET].map(|id| shown(&off, id, false)), [None, Some("–"), Some("–")]);
         let console = rule("conhost.exe\t\tVNI\tTCVN3 (ABC)\tA");
-        assert_eq!([METHOD, CHARSET].map(|id| shown(&console, id)), [None, Some("Unicode")]);
-        assert_eq!(summary(&console), "VNI");
-        let fixes = |line: &str| (picked(&rule(line), TYPOS), shown(&rule(line), TYPOS));
+        assert_eq!([METHOD, CHARSET].map(|id| shown(&console, id, true)), [None, Some("Unicode")]);
+        assert_eq!(summary(&console, true), "VNI");
+        let fixes = |line: &str| (picked(&rule(line), TYPOS), shown(&rule(line), TYPOS, false));
         assert_eq!(fixes("a.exe\t\t\t\tA"), (0, None));
         assert_eq!(fixes("conhost.exe\t\t\t\tA\tfix"), (1, None));
         assert_eq!(fixes("a.exe\toff\t\t\tA\tkeep"), (2, Some("–")));
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_row_in_one_line() {
-        let one = |line: &str| summary(&AppRule::read(line).unwrap());
+        let one = |line: &str| summary(&AppRule::read(line).unwrap(), line.starts_with("conhost"));
         assert_eq!(one("a.exe\toff\tVNI"), "Luôn tắt tiếng Việt");
         assert_eq!(one("a.exe\t\tVNI\tUnicode"), "VNI · Unicode");
         assert_eq!(one("a.exe\t\tVNI\t\tA\tfix"), "VNI · Sửa trượt phím");

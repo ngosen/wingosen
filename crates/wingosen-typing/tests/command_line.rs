@@ -26,7 +26,7 @@ fn typed(store: Option<&Store>, keys: &str) -> String {
         if ch == '<' {
             w.backspace();
             let old = tail.text().to_owned();
-            if let Some((del, insert)) = w.can_take_back().then(|| w.take_back(&old)).flatten() {
+            if let Some((del, insert)) = w.can_take_back_space().then(|| w.take_back(&old)).flatten() {
                 let cut = |s: &str| s.chars().take(s.chars().count() - del).chain(insert.chars()).collect::<String>();
                 tail.replace_end(&old, &cut(&old));
                 screen = cut(&screen);
@@ -113,4 +113,17 @@ fn a_word_gone_back_to_keeps_its_keys() {
         assert_eq!(typed(Some(&s), keys), text, "{keys}");
         assert_eq!(typed(None, keys), text, "{keys}, off");
     }
+}
+
+#[test]
+fn a_second_space_leaves_no_word_before_as_in_the_core() {
+    let s = store("spaces");
+    assert_eq!(typed(Some(&s), "toi go rat  nhahn "), "toi go rat  nhahn ");
+    assert_eq!(typed(Some(&s), &format!("{SLIP}  <")), "toi go rat nhanh ");
+}
+
+#[test]
+fn a_word_typed_on_after_its_space_was_erased_stays() {
+    let s = store("glued");
+    assert_eq!(typed(Some(&s), "toi go rat <nhahn "), "toi go ratnhahn ");
 }

@@ -35,9 +35,21 @@ pub fn app_exe(name: &str) -> Option<String> {
     (!name.is_empty() && name.chars().count() <= MAX_EXE && !name.contains(bad)).then_some(name)
 }
 
-/// Consoles hand text to programs that read Unicode, so they always get it.
-pub fn is_console_exe(exe: &str) -> bool {
-    ["conhost.exe", "openconsole.exe", "windowsterminal.exe"].iter().any(|n| exe.eq_ignore_ascii_case(n))
+/// Terminals that do not say they are consoles: Alacritty drops committed
+/// text, Git Bash (mintty) shows a composition in the corner of the screen,
+/// PuTTY and its kin KiTTY in a box of Windows' own.
+const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe";
+
+/// The ConsoleProcs in use, a space-separated list of programs to treat as consoles. Early test
+/// installs wrote the default of their time, which nobody chose.
+pub fn console_procs(saved: Option<&str>) -> &str {
+    saved.filter(|l| *l != "alacritty.exe").unwrap_or(CONSOLE_PROCS)
+}
+
+/// Consoles hand text to programs that read Unicode, so they always get it. `saved` is ConsoleProcs.
+pub fn is_console_exe(exe: &str, saved: Option<&str>) -> bool {
+    let own = ["conhost.exe", "openconsole.exe", "windowsterminal.exe"];
+    own.into_iter().chain(console_procs(saved).split_whitespace()).any(|n| exe.eq_ignore_ascii_case(n))
 }
 
 impl AppRule {

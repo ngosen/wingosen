@@ -38,7 +38,7 @@ mod terminal;
 mod us_keys;
 pub mod typing_log;
 pub use app_rules::{
-    AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
+    AppRule, MAX_APP_RULES, app_exe, app_rule, console_procs, is_console_exe, webview_host, with_app_rule, without_app_rule,
 };
 pub use coming_back::ComingBack;
 pub use paste_watch::PasteWatch;
@@ -1620,6 +1620,12 @@ impl Word {
     /// was a word end that dropped keys, or broke a short word.
     pub fn can_take_back(&self) -> bool {
         self.back.is_some() || self.fixed || self.slipped || self.broken.is_some()
+    }
+
+    /// `can_take_back`, but only for what a word end did: a console erases the letter that broke a
+    /// short word itself.
+    pub fn can_take_back_space(&self) -> bool {
+        self.broken.is_none() && self.can_take_back()
     }
 
     /// Whether `take_back` would put back a key moved across a Space: its
