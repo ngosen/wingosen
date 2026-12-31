@@ -192,10 +192,8 @@ struct PasteEdit {
 /// A focus change this soon after a letter is the app's doing, not the user's.
 const MOVED_LETTER_MS: u64 = 200;
 
-/// How long a browser may take to show a word rewritten with keys.
-const LATE_REWRITE: std::time::Duration = std::time::Duration::from_millis(500);
-
 /// See `Inner::broken`.
+#[derive(Clone)]
 struct Broken {
     ctx: usize,
     /// What the stray key left before the caret, and the word it was.
@@ -206,6 +204,19 @@ struct Broken {
     /// When keys were sent to write it: the field may show the word unbroken for a moment. None
     /// for a direct edit, which shows at once.
     sent: Option<std::time::Instant>,
+}
+
+impl Broken {
+    /// The caret, when nothing is selected and it is right behind the word.
+    fn caret(&self, ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
+        let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+        if !edit::is_empty(&sel, ec)? {
+            return Ok(None);
+        }
+        let late = self.sent.is_some_and(|t| t.elapsed() < KEYS_SHOWN).then_some(self.word.as_str());
+        let text = edit::text_before(&sel, ec, READ_BACK).unwrap_or_default();
+        Ok(wingosen_typing::behind_broken_word(&text, &self.shown, late).then_some(sel))
+    }
 }
 
 /// A tone key planned for the word around the caret, see `Inner::retone_plan`.
@@ -5973,7 +5984,7 @@ impl TextService_Impl {
     /// rewrote, with the caret still behind it.
     fn plan_mend(&self, ctx: &ITfContext) -> bool {
         // One Backspace only: a later one deletes.
-        let (shown, word, late) = {
+        let broken = {
             let mut inner = self.inner.borrow_mut();
             let Some(b) = inner.broken.as_ref() else { return false };
             let here = b.ctx == ctx_id(ctx)
@@ -5986,46 +5997,49 @@ impl TextService_Impl {
                 inner.broken = None;
                 return false;
             }
-            (b.shown.clone(), b.word.clone(), b.sent.is_some_and(|t| t.elapsed() < LATE_REWRITE))
+            b.clone()
         };
-        let there = Rc::new(Cell::new(false));
-        if !modifier_down() && !read_only(ctx) && !self.has_queue(ctx) {
-            let (ctx2, there2) = (ctx.clone(), there.clone());
-            self.edit(ctx, false, move |ec| {
-                let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-                if edit::is_empty(&sel, ec)? {
-                    let text = edit::text_before(&sel, ec, READ_BACK).unwrap_or_default();
-                    there2.set(wingosen_typing::behind_broken_word(&text, &shown, late.then_some(word.as_str())));
-                }
-                Ok(())
-            });
-        }
-        if !there.get() {
+        let there = !modifier_down() && !read_only(ctx) && !self.has_queue(ctx) && self.behind_broken(ctx, broken);
+        if !there {
             config::detail("mend: caret not behind the broken word");
             self.inner.borrow_mut().broken = None;
         }
+        there
+    }
+
+    fn behind_broken(&self, ctx: &ITfContext, broken: Broken) -> bool {
+        let there = Rc::new(Cell::new(false));
+        let (ctx2, there2) = (ctx.clone(), there.clone());
+        self.edit(ctx, false, move |ec| {
+            there2.set(broken.caret(&ctx2, ec)?.is_some());
+            Ok(())
+        });
         there.get()
     }
 
     /// Puts the word back the way the stray key was written. False leaves the Backspace to the app.
+    /// The app may have moved the caret since the key was planned, so it is looked up again.
     fn mend(&self, ctx: &ITfContext) -> bool {
-        let Some(Broken { shown, word, .. }) = self.inner.borrow_mut().broken.take() else { return false };
-        let (del_chars, insert) = suffix_edit(&shown, &word);
-        let delete = utf16_len_of_last_chars(&shown, del_chars);
-        let done = if is_imm_emulated(ctx) || is_transitory(ctx) {
-            let hwnd = imm::focus();
+        let Some(broken) = self.inner.borrow_mut().broken.take() else { return false };
+        let word = broken.word.clone();
+        let (del_chars, insert) = suffix_edit(&broken.shown, &word);
+        let delete = utf16_len_of_last_chars(&broken.shown, del_chars);
+        let insert = insert.to_owned();
+        let (done, placed) = if is_imm_emulated(ctx) || is_transitory(ctx) {
+            let hwnd = imm::focus().filter(|_| self.behind_broken(ctx, broken));
             if let Some(hwnd) = hwnd {
                 imm::send_backspaces(hwnd, delete);
-                imm::send_chars(hwnd, insert);
+                imm::send_chars(hwnd, &insert);
             }
-            hwnd.is_some()
+            (hwnd.is_some(), true)
         } else {
-            let done = Rc::new(Cell::new(false));
-            let (ctx2, done2, insert) = (ctx.clone(), done.clone(), insert.to_owned());
+            let done = Rc::new(Cell::new((false, false)));
+            let (ctx2, done2) = (ctx.clone(), done.clone());
             self.edit(ctx, true, move |ec| {
-                if let Some(sel) = edit::selection(&ctx2, ec)? {
-                    done2.set(edit::replace_before(&ctx2, ec, &sel, delete, &insert, TF_ST_CORRECTION).is_ok());
-                }
+                let Some(sel) = broken.caret(&ctx2, ec)? else { return Ok(()) };
+                let end = edit::write_before(ec, &sel, delete, &insert, TF_ST_CORRECTION)?;
+                // Written: the Backspace is spent even if the caret stays put.
+                done2.set((true, end.is_some_and(|end| edit::set_caret(&ctx2, ec, &end).is_ok())));
                 Ok(())
             });
             done.get()
@@ -6033,8 +6047,8 @@ impl TextService_Impl {
         config::detail(&format!("mend: word brought back: {}", yes_no(done)));
         let mut inner = self.inner.borrow_mut();
         inner.after_commit = false;
-        inner.seed_restored = done;
-        inner.seed_next = done.then_some(word);
+        inner.seed_restored = done && placed;
+        inner.seed_next = (done && placed).then_some(word);
         done
     }
 
@@ -6829,6 +6843,10 @@ impl TextService_Impl {
             }
             inner.word.forget_take_back();
             inner.broken = None;
+            // The word brought back is in the field left behind.
+            if std::mem::take(&mut inner.seed_restored) {
+                inner.seed_next = None;
+            }
             inner.back_at = None;
             inner.window_back_at = None;
             inner.retoned = None;
