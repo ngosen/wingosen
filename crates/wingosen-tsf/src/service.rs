@@ -120,7 +120,8 @@ enum Plan {
     /// A key in AutoCAD's command box behind a word that got marks before the
     /// box opened: the word's keys come back, then this one (`\n` for Enter).
     Command(char),
-    /// Backspace right after a Space that fixed a word on a command line: its keys come back.
+    /// Backspace in a console that brings something back (`Word::console_takes_back`): the word a
+    /// stray key broke, or the keys of one Space fixed on the command line.
     CommandBack,
     /// `sent_keys`: a key the app would type before a rewrite still on its
     /// way. Queued behind it as this character.
@@ -3713,11 +3714,11 @@ impl TextService_Impl {
         true
     }
 
-    /// Whether this Backspace is right after a Space that fixed a word on the command line.
+    /// Whether this Backspace is right after the key it takes back, see `Plan::CommandBack`.
     fn plan_command_back(&self) -> bool {
         let inner = self.inner.borrow();
-        inner.word.on_command_line()
-            && inner.word.can_take_back_space()
+        inner.word.console_takes_back()
+            && !(inner.sent_keys && imm::in_command_box())
             && !modifier_down()
             && clickwatch::start()
             && clickwatch::count() == inner.console_clicks
@@ -3731,14 +3732,25 @@ impl TextService_Impl {
         };
         let keep = old.char_indices().rev().take(del_chars).last().map_or(old.len(), |(i, _)| i);
         let new = format!("{}{insert}", &old[..keep]);
-        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
-        let done = self.commit_text(ctx, &text);
+        let sent_keys = self.inner.borrow().sent_keys;
+        let done = if sent_keys {
+            self.queue_keys(del_chars, &insert)
+        } else {
+            self.commit_text(ctx, &console_rewrite(&old, &new, self.console_erase_for(&old, &new)))
+        };
         if done {
-            self.inner.borrow_mut().tail.replace_end(&old, &new);
+            let mut inner = self.inner.borrow_mut();
+            inner.tail.replace_end(&old, &new);
+            inner.tail_at = now_ms();
+            inner.sent_word = None;
+            if sent_keys {
+                let word = inner.tail.word().to_owned();
+                inner.sent_word = inner.word.keys_behind(&word).map(|keys| (word, keys));
+            }
         } else {
             self.inner.borrow_mut().word.take_back_failed();
         }
-        config::detail(&format!("command line: keys brought back: {}", yes_no(done)));
+        config::detail(&format!("console: brought back: {}", yes_no(done)));
         done
     }
 
