@@ -563,8 +563,13 @@ function Set-WinUserLanguageList($LanguageList, [switch]$Force) {
         # Windows 11 writes the old list back a moment after this.
         Start-Sleep -Seconds 1
     }
+    $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile' -ErrorAction SilentlyContinue).InputMethodOverride
     try { International\Set-WinUserLanguageList $LanguageList -Force:$Force }
     finally { if (-not $optedOut) { Set-WinCultureFromLanguageListOptOut -OptOut $false } }
+    # The write puts the first language first again, over the default the user picked.
+    if ($default -and @($LanguageList | ForEach-Object { $_.InputMethodTips }) -icontains $default) {
+        try { Set-WinDefaultInputMethodOverride -InputTip $default } catch { Write-Host ('The default keyboard was not set again: ' + $_) }
+    }
 }
 
 # Right after Ngo Sen is registered again, Windows 11 can refuse a list that
