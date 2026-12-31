@@ -2319,11 +2319,17 @@ impl ConsoleTail {
 }
 
 /// Whether the caret is right behind a word a stray key broke. `shown` is the word as that key
-/// left it, which may end in the key itself (`hoc?` in VIQR); `late` the word before the key, while
-/// the field may not show the change yet.
+/// left it, which may end in the key itself (`hoc?` in VIQR). `late` is the word before the key,
+/// given while the keys that rewrite it may still be on their way: the field then shows either
+/// word, or a part of one, as they erase and type one character at a time.
 pub fn behind_broken_word(before: &str, shown: &str, late: Option<&str>) -> bool {
-    [Some(shown), late].into_iter().flatten().any(|word| {
-        !word.is_empty() && before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(joins_word))
+    let behind = |word: &str| {
+        before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(joins_word))
+    };
+    let Some(word) = late else { return !shown.is_empty() && behind(shown) };
+    let kept = shown.chars().zip(word.chars()).take_while(|(a, b)| a == b).count();
+    [shown, word].into_iter().any(|w| {
+        w.char_indices().map(|(at, _)| at).chain([w.len()]).skip(kept).any(|end| behind(&w[..end]))
     })
 }
 

@@ -456,5 +456,14 @@ fn a_broken_word_is_mended_only_right_behind_it() {
         assert!(!behind(elsewhere, "duơcf", None), "{elsewhere}");
     }
     assert!(behind("xin được", "duơcf", Some("được")));
-    assert!(!behind("", "duơcf", Some("được")));
+    // The rewrite on its way erases "được" and types "duơcf".
+    for part in ["được", "đượ", "đ", "", "d", "duơ", "duơcf"] {
+        assert!(behind(&format!("xin {part}"), "duơcf", Some("được")), "{part}");
+    }
+    assert!(!behind("xin duơ", "duơcf", None));
+    // It leaves the start both words share.
+    assert!(behind("h", "hocf", Some("học")) && !behind("", "hocf", Some("học")));
+    for elsewhere in ["xin", "xin duơx", "được không", "xduơ"] {
+        assert!(!behind(elsewhere, "duơcf", Some("được")), "{elsewhere}");
+    }
 }
