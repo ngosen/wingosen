@@ -7918,7 +7918,7 @@ impl TextService_Impl {
         inner.word.reset();
         inner.tested = None;
         inner.swallow = None;
-        inner.tap.reset();
+        inner.tap.mode_changed();
         inner.symbols.set_plain(english);
         inner.slash.moved();
         inner.quick.forget();
