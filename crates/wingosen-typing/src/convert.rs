@@ -13,6 +13,13 @@ pub struct ConvertSettings {
     pub strip_diacritics: bool,
 }
 
+impl ConvertSettings {
+    /// Whether more than the charset changes.
+    pub(crate) fn changes_letters(&self) -> bool {
+        self.case != 0 || self.strip_diacritics
+    }
+}
+
 impl Default for ConvertSettings {
     fn default() -> Self {
         Self { from: "TCVN3 (ABC)".into(), to: "Unicode".into(), case: 0, strip_diacritics: false }
@@ -63,17 +70,18 @@ fn vietnamese_letters() -> impl Iterator<Item = char> {
 /// charsets, Windows 1258 included, read as text never hold one. False for
 /// a Unicode source.
 pub fn not_in_source(text: &str, settings: &ConvertSettings) -> bool {
-    if settings.from.starts_with("Unicode") {
-        return false;
-    }
-    if text.chars().any(|c| MARKS.contains(&c)) {
-        return true;
+    let never = never_written(&settings.from);
+    text.chars().any(|c| never.contains(&c))
+}
+
+/// The Vietnamese letters and marks that text in `charset` never holds.
+pub(crate) fn never_written(charset: &str) -> Vec<char> {
+    if charset.starts_with("Unicode") {
+        return Vec::new();
     }
     let letters: String = vietnamese_letters().collect();
-    let Some(written) = convert_text(&letters, "Unicode", &settings.from, LetterCase::Keep, false) else {
-        return false;
-    };
-    text.chars().any(|c| letters.contains(c) && !written.contains(c))
+    let Some(written) = convert_plain(&letters, "Unicode", charset) else { return Vec::new() };
+    letters.chars().filter(|c| !written.contains(*c)).chain(MARKS).collect()
 }
 
 /// The combining marks of Vietnamese: the five tones (grave and acute also
@@ -86,6 +94,34 @@ const MARKS: [char; 10] =
 pub fn convert(text: &str, settings: &ConvertSettings) -> Option<String> {
     let case = LetterCase::from_index(settings.case as i32)?;
     convert_text(text, &settings.from, &settings.to, case, settings.strip_diacritics)
+}
+
+/// `text` with circumflex, breve and horn joined to their letters, before any tone: the core joins only
+/// tones, and a file name from a Mac has every mark apart, in either order.
+pub(crate) fn join_shapes(text: &str) -> String {
+    const SHAPES: [(char, &str, &str); 3] =
+        [('\u{302}', "aeoAEO", "âêôÂÊÔ"), ('\u{306}', "aA", "ăĂ"), ('\u{31B}', "ouOU", "ơưƠƯ")];
+    let mut out: Vec<char> = Vec::with_capacity(text.len());
+    // Where the letter is that the marks being read stand on.
+    let mut base = 0;
+    for c in text.chars() {
+        if let Some((_, from, to)) = SHAPES.iter().find(|(mark, ..)| *mark == c)
+            && let Some(at) = out.get(base).and_then(|b| from.chars().position(|f| f == *b))
+        {
+            out[base] = to.chars().nth(at).unwrap_or(out[base]);
+            continue;
+        }
+        if !MARKS.contains(&c) {
+            base = out.len();
+        }
+        out.push(c);
+    }
+    out.into_iter().collect()
+}
+
+/// `text` in another charset, with its letter case and diacritics kept.
+pub(crate) fn convert_plain(text: &str, from: &str, to: &str) -> Option<String> {
+    convert_text(text, from, to, LetterCase::Keep, false)
 }
 
 /// One change to make in the text, in UTF-16 units from its start.

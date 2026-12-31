@@ -204,6 +204,8 @@ impl State {
             "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
             // Only Telex types a mark with a letter that also spells an English word.
             "PreferEnglish" => self.is_on("AutoNonVnRestore") && self.value("InputMethod").starts_with("Telex"),
+            // Without restoring, the core has no word to go back to.
+            "DropExtraKeys" => self.is_on("AutoNonVnRestore"),
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
             "MacrosInEnglish" => self.is_on("Macros") && self.types_english(),
             "macro-add" => !self.macros_unread && self.edit().usable,
@@ -630,6 +632,11 @@ fn advanced(s: &State) -> Vec<Block> {
     } else {
         "Chỉ dùng khi gõ Telex và bật “Giữ nguyên từ không phải tiếng Việt”."
     };
+    let drop_keys = if s.enabled("DropExtraKeys") {
+        "Khi bạn bấm dấu cách. Bấm Backspace ngay sau đó để lấy lại chữ đã gõ. Tắt thì chỉ Sửa lỗi trượt phím (nếu bật) còn bỏ phím thừa."
+    } else {
+        "Chỉ dùng khi bật “Giữ nguyên từ không phải tiếng Việt”."
+    };
     group(
         FIRST_GROUP,
         "Sửa chữ",
@@ -659,6 +666,12 @@ fn advanced(s: &State) -> Vec<Block> {
                 prefer_english,
                 "is → is    em is → em í",
                 Side::Toggle("PreferEnglish"),
+            ),
+            row(
+                "Tự bỏ phím thừa và thêm dấu cách",
+                drop_keys,
+                "đượcd → được    côngty → công ty",
+                Side::Toggle("DropExtraKeys"),
             ),
             row(
                 "Phím chốt chữ",
@@ -1161,6 +1174,17 @@ mod tests {
     }
 
     #[test]
+    fn dropping_extra_keys_needs_restoring() {
+        let mut s = defaults();
+        let name = "Tự bỏ phím thừa và thêm dấu cách";
+        assert!(s.enabled("DropExtraKeys") && s.is_on("DropExtraKeys"));
+        assert!(help(&page(&s, 2, None), name).starts_with("Khi bạn bấm"));
+        s.values.insert("AutoNonVnRestore", "0");
+        assert!(!s.enabled("DropExtraKeys"));
+        assert!(help(&page(&s, 2, None), name).starts_with("Chỉ dùng khi bật"));
+    }
+
+    #[test]
     fn a_closed_group_is_one_stop() {
         let mut s = defaults();
         s.open.clear();
@@ -1177,6 +1201,7 @@ mod tests {
                 "KeepAfter",
                 "AutoNonVnRestore",
                 "PreferEnglish",
+                "DropExtraKeys",
                 "LockWordKey",
                 "group-charset",
                 "OutputCharset",

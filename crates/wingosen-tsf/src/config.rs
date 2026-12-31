@@ -257,18 +257,33 @@ pub fn listed_console() -> bool {
     list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
 }
 
-/// Apps listed in SentKeysProcs (default AutoCAD and UltraViewer) show neither
-/// their text nor a composition: AutoCAD crashed on one in its command line
-/// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
-/// The word is kept from the keys, as in a console, and rewritten with
-/// Backspaces and characters queued with SendInput.
+/// Apps listed in SentKeysProcs (default AutoCAD, UltraViewer, Telegram and Zed) do
+/// not show their text, and take a composition badly or not at all: AutoCAD
+/// crashed on one in its command line and shows none of its letters in MTEXT
+/// (reported by VietTelex and Goxvi). The word is kept from the keys, as in a
+/// console, and rewritten with Backspaces and characters queued with SendInput.
 /// UltraViewer's remote window takes no composition either: Windows showed
 /// one in a box of its own, and the text reached the other machine at Enter.
 /// It passes queued keys on.
-const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe";
+/// Telegram's search leaves a composition out of what it looks for, so nothing
+/// was found until the word ended (#384).
+/// Zed underlines a composition whatever its display attribute (#388), and in
+/// one does not type over the quote or bracket it closed by itself.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe telegram.exe zed.exe";
 
 pub fn listed_sent_keys() -> bool {
     listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
+}
+
+/// Telegram Desktop, whatever the lists say: it cuts a long typed text.
+pub fn telegram() -> bool {
+    runs_as("telegram.exe")
+}
+
+/// `sent_keys` apps that take a pasted macro: one of several lines is only
+/// ever pasted.
+pub fn pastes_macros() -> bool {
+    telegram() || runs_as("zed.exe")
 }
 
 /// Photo and video editors whose shortcuts are plain letters: a letter that
@@ -386,6 +401,7 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
 /// back the keys of a word that is not Vietnamese (`rose`, `windows`).
 /// PreferEnglish, off unless 1, keeps `is` and `of` where they would type í and ò.
+/// DropExtraKeys, on unless 0, lets Space drop keys (`đượcd`) and split words (`côngty`).
 /// ShortFinals and ShortOnsets, off unless 1, type ng nh ch and đ ph gi qu
 /// with one key; the core does so in Telex and VNI only.
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
@@ -404,6 +420,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
     settings.prefers_english = dword_value(&w!("PreferEnglish")) == Some(1);
+    settings.drops_extra_keys = dword_value(&w!("DropExtraKeys")) != Some(0);
     if let Some(value) = string_value(&w!("W2U")) {
         match wingosen_typing::w2u_mode(&value) {
             Some(mode) => settings.w2u = mode,

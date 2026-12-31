@@ -61,13 +61,17 @@ pub enum Held {
     Win,
 }
 
-/// Recognizes a tap of a `SwitchKey` from every key pressed in the session.
+/// Recognizes a tap of a `SwitchKey` from every key pressed in the session. Ctrl+Shift is one as
+/// soon as either key comes up, so that key tapped again with the other held switches again.
+/// Alt+Shift waits for both: Alt let go opens menus.
 #[derive(Debug)]
 pub struct SwitchTap {
     key: SwitchKey,
     held: [bool; 4],
-    /// Both keys were down at once.
+    /// Both keys were down at once, since the last tap.
     both: bool,
+    /// When they were.
+    both_ms: u64,
     spoiled: bool,
     started_ms: u64,
     /// The last press of one of these keys, repeats included.
@@ -76,7 +80,7 @@ pub struct SwitchTap {
 
 impl SwitchTap {
     pub fn new(key: SwitchKey) -> Self {
-        Self { key, held: [false; 4], both: false, spoiled: false, started_ms: 0, pressed_ms: 0 }
+        Self { key, held: [false; 4], both: false, both_ms: 0, spoiled: false, started_ms: 0, pressed_ms: 0 }
     }
 
     /// A gesture that may still become a tap: any click ends it.
@@ -117,7 +121,10 @@ impl SwitchTap {
         if key != first && key != Held::Shift {
             self.spoiled = true;
         }
-        self.both |= self.held[first as usize] && self.held[Held::Shift as usize];
+        if !self.both && self.held[first as usize] && self.held[Held::Shift as usize] {
+            self.both = true;
+            self.both_ms = now_ms;
+        }
     }
 
     /// Another key, or a mouse click.
@@ -127,10 +134,17 @@ impl SwitchTap {
 
     /// Whether this release completes a tap.
     pub fn up(&mut self, key: Held, now_ms: u64) -> bool {
-        if !std::mem::take(&mut self.held[key as usize]) || self.held != [false; 4] {
+        if !std::mem::take(&mut self.held[key as usize]) {
             return false;
         }
-        std::mem::take(&mut self.both) && !self.spoiled && now_ms.saturating_sub(self.started_ms) <= MAX_TAP_MS
+        let since = if self.key == SwitchKey::CtrlShift {
+            self.both_ms
+        } else if self.held == [false; 4] {
+            self.started_ms
+        } else {
+            return false;
+        };
+        std::mem::take(&mut self.both) && !self.spoiled && now_ms.saturating_sub(since) <= MAX_TAP_MS
     }
 }
 
@@ -211,9 +225,60 @@ mod tests {
         let down = [("down", Ctrl, 0), ("down", Shift, 20)];
         assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("other", Ctrl, 30), ("up", Shift, 60), ("up", Ctrl, 80)]].concat()));
         assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("down", Alt, 30), ("up", Alt, 40), ("up", Shift, 60), ("up", Ctrl, 80)]].concat()));
-        assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("up", Shift, 60), ("up", Ctrl, MAX_TAP_MS + 1)]].concat()));
+        assert!(!tap(SwitchKey::CtrlShift, &[&down[..], &[("up", Shift, MAX_TAP_MS + 21), ("up", Ctrl, MAX_TAP_MS + 30)]].concat()));
+        let alt = [("down", Alt, 0), ("down", Shift, 20), ("up", Shift, 60), ("up", Alt, MAX_TAP_MS + 1)];
+        assert!(!tap(SwitchKey::AltShift, &alt));
         assert!(!tap(SwitchKey::AltShift, &[&down[..], &[("up", Shift, 60), ("up", Ctrl, 80)]].concat()));
         assert!(!tap(SwitchKey::CtrlShift, &[("down", Ctrl, 0), ("up", Ctrl, 60), ("down", Shift, 70), ("up", Shift, 90)]));
+    }
+
+    /// The steps, by number, whose release completed a tap.
+    fn taps(key: SwitchKey, steps: &[(&str, Held, u64)]) -> Vec<usize> {
+        let mut t = SwitchTap::new(key);
+        let mut done = vec![];
+        for (i, &(what, key, ms)) in steps.iter().enumerate() {
+            match what {
+                "down" => t.down(key, ms),
+                "up" if t.up(key, ms) => done.push(i),
+                "up" => {}
+                _ => t.other(),
+            }
+        }
+        done
+    }
+
+    #[test]
+    fn one_key_held_the_other_taps_again_and_again() {
+        for (a, b) in [(Ctrl, Shift), (Shift, Ctrl)] {
+            let steps = [
+                ("down", a, 0), ("down", b, 20), ("up", b, 60),
+                ("down", b, 200), ("up", b, 260),
+                ("down", b, 5000), ("down", b, 5030), ("up", b, 5060),
+                ("up", a, 5100),
+            ];
+            assert_eq!(taps(SwitchKey::CtrlShift, &steps), [2, 4, 7], "{a:?} held");
+        }
+    }
+
+    #[test]
+    fn the_first_key_up_switches_and_the_second_does_not() {
+        for up in [[Ctrl, Shift], [Shift, Ctrl]] {
+            let steps = [("down", Ctrl, 0), ("down", Shift, 20), ("up", up[0], 60), ("up", up[1], 80)];
+            assert_eq!(taps(SwitchKey::CtrlShift, &steps), [2]);
+        }
+        // Alt let go last, as before.
+        let steps = [("down", Alt, 0), ("down", Shift, 20), ("up", Shift, 60), ("down", Shift, 90), ("up", Shift, 120), ("up", Alt, 150)];
+        assert_eq!(taps(SwitchKey::AltShift, &steps), [5]);
+    }
+
+    #[test]
+    fn a_shortcut_after_a_tap_does_not_switch_again() {
+        let steps = [
+            ("down", Ctrl, 0), ("down", Shift, 20), ("up", Shift, 60),
+            ("down", Shift, 200), ("other", Ctrl, 220), ("up", Shift, 260),
+            ("down", Shift, 400), ("up", Shift, 440), ("up", Ctrl, 480),
+        ];
+        assert_eq!(taps(SwitchKey::CtrlShift, &steps), [2]);
     }
 
     #[test]
@@ -224,18 +289,18 @@ mod tests {
         t.down(Ctrl, 5000);
         t.check(5020, |_| false);
         t.down(Shift, 5020);
-        assert!(!t.up(Shift, 5060));
-        assert!(t.up(Ctrl, 5080));
+        assert!(t.up(Shift, 5060));
+        assert!(!t.up(Ctrl, 5080));
     }
 
     #[test]
     fn the_same_key_pressed_again_after_a_missed_release_starts_anew() {
         let steps = [("down", Ctrl, 0), ("down", Ctrl, 5000), ("down", Shift, 5020), ("up", Shift, 5060), ("up", Ctrl, 5080)];
         assert!(tap(SwitchKey::CtrlShift, &steps));
-        // Held and repeating all along: too long for a tap.
+        // Ctrl held and repeating all along: only the time with both down counts.
         let mut held: Vec<_> = (0..60).map(|i| ("down", Ctrl, i * 33)).collect();
         held.extend([("down", Shift, 2000), ("up", Shift, 2040), ("up", Ctrl, 2060)]);
-        assert!(!tap(SwitchKey::CtrlShift, &held));
+        assert!(tap(SwitchKey::CtrlShift, &held));
     }
 
     #[test]
