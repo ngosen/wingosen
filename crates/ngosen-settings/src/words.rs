@@ -47,6 +47,7 @@ pub fn label(name: &str) -> &str {
         "KeepAfter" => "Giữ chữ như đã gõ khi trả về",
         "AutoNonVnRestore" => "Giữ nguyên từ không phải tiếng Việt",
         "PreferEnglish" => "Ưu tiên từ tiếng Anh trùng phím",
+        "DropExtraKeys" => "Tự bỏ phím thừa và thêm dấu cách",
         "LockWordKey" => "Phím chốt chữ",
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",

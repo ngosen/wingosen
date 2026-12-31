@@ -16,6 +16,8 @@ mod update;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod fetch;
 #[cfg(windows)]
 mod icons;

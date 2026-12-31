@@ -76,6 +76,13 @@ fn restore_default_matches_the_core() {
     assert_eq!(k.default, if on { "1" } else { "0" });
 }
 
+#[test]
+fn extra_keys_are_dropped_until_0_as_in_the_core() {
+    let k = key("DropExtraKeys");
+    assert_eq!(k.values, ["1", "0"]);
+    assert_eq!(k.default, if TypingSettings::default().drops_extra_keys { "1" } else { "0" });
+    assert!(CONFIG.contains("settings.drops_extra_keys = dword_value(&w!(\"DropExtraKeys\")) != Some(0);"));
+}
 
 #[test]
 fn short_typing_and_preferring_english_are_off_until_1_as_in_the_core() {

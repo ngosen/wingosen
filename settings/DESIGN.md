@@ -82,7 +82,8 @@ Linux; `ui/` places, draws and answers for it.
   the window is.
   - Sửa chữ: "Sửa lỗi hỏi, ngã" (FixMisspellings, on by default as on Linux), "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
     lần; disabled while not learning), "Giữ nguyên từ không phải tiếng Việt" (AutoNonVnRestore, on as on Linux), "Ưu tiên từ tiếng Anh trùng phím" (PreferEnglish, off as on Linux;
-    disabled without Telex or restoring, and its line says so), and Phím chốt chữ.
+    disabled without Telex or restoring, and its line says so), "Tự bỏ phím thừa và thêm dấu cách" (DropExtraKeys, on
+    as on Linux; disabled without restoring, and its line says so), and Phím chốt chữ.
     With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
     from its sentence, as the core does not tie its guesses to this switch, so the line says so.
   - Bảng mã và cách bỏ dấu: OutputCharset (Unicode, TCVN3 (ABC), VNI Windows) and ModernStyle. The group's line names
@@ -267,6 +268,11 @@ has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro
 "Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
 field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.
+"Chuyển mã clipboard sang <to>" replaces the copied text by itself in the other charset, with the choices of the
+page "Chuyển mã", for apps where the key cannot change the selection. Only plain text is left. A notification says how it
+went. A text that reads as Vietnamese only in TCVN3, VNI Windows or Unicode is taken to be in that charset, whatever the
+page says; a short or doubtful one is read as chosen there. The result of the last conversion is not converted again, and text with letters the source charset lacks is refused.
+Only in this menu, not in the input method's own: the notice comes from the tray program.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.
 
