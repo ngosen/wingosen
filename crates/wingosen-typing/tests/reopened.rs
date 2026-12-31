@@ -425,3 +425,24 @@ fn a_word_ended_twice_reopens_before_the_second_end_shows() {
     type_in(&mut w, &mut doc, "s");
     assert_eq!(doc, "đấy");
 }
+
+/// Browsers write a word taken up again outside the composition: only its letters are left once
+/// Backspace brought it back.
+#[test]
+fn a_word_brought_back_is_broken_again_by_a_stray_key() {
+    let _turn = turn("Telex");
+    for (keys, stray) in [("dduowcj ", 'f'), ("nguowif ", 's'), ("hocj ", 'f')] {
+        let mut w = Word::new();
+        let mut doc = String::new();
+        type_in(&mut w, &mut doc, keys);
+        type_in(&mut w, &mut doc, "<");
+        let word = doc.clone();
+        type_in(&mut w, &mut doc, &stray.to_string());
+        assert_eq!(w.broken_word(), Some(word.as_str()));
+        w.reset();
+        w.sync(&word);
+        w.restored();
+        w.type_key(stray, &word);
+        assert_eq!(w.broken_word(), Some(word.as_str()), "{doc}");
+    }
+}
