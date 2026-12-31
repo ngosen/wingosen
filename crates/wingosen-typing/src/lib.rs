@@ -1403,11 +1403,17 @@ impl Word {
             return None;
         }
         let shown = self.shown.clone();
-        // From the keys before that one, where they are known.
-        self.reopened = self.keys.is_none();
-        if !self.back(&word) {
+        let t = self.typing();
+        t.key(Key::Backspace);
+        let commit = t.take_commit();
+        let preedit = t.preedit().to_owned();
+        if commit.is_empty() && format!("{}{preedit}", self.committed) == word {
+            match &mut self.keys {
+                Some(keys) => _ = keys.pop(),
+                None => self.reopened = true,
+            }
+        } else if self.keys.is_none() || !self.back(&word) {
             // The engine no longer holds what the field shows.
-            self.reopened = false;
             self.resync(&shown);
             return None;
         }
