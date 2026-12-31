@@ -5984,9 +5984,9 @@ impl TextService_Impl {
     }
 
     /// `sent_keys`: whether a macro's text may be pasted over the word kept
-    /// from the keys. In a chat, not where Enter runs a command.
+    /// from the keys. Not where Enter runs a command, as in AutoCAD.
     fn pastes_over_kept_word(&self) -> bool {
-        self.inner.borrow().sent_keys && self.console_on() && config::telegram()
+        self.inner.borrow().sent_keys && self.console_on() && config::pastes_macros()
     }
 
     /// Whether the word is whole: no letter before it, and shown where the
