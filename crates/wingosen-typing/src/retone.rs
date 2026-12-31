@@ -19,7 +19,7 @@ fn toneless(c: char) -> char {
 }
 
 /// `word` without its tone mark, letters otherwise as they are.
-fn without_tone(word: &str) -> String {
+pub(crate) fn without_tone(word: &str) -> String {
     word.chars().map(toneless).collect()
 }
 

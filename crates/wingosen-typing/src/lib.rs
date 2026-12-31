@@ -1352,13 +1352,23 @@ impl Word {
             return;
         }
         let peek = self.typing().peek(Key::Backspace);
-        if peek.took
-            && peek.commit.is_empty()
-            && format!("{}{}", self.committed, peek.preedit) == word
-            && (reopened || !self.repeats_a_key() || self.was_short(&peek.preedit))
-        {
+        let back = peek.took && peek.commit.is_empty() && format!("{}{}", self.committed, peek.preedit) == word;
+        let brings_back = if self.repeats_a_key() {
+            back && (reopened || self.was_short(&peek.preedit))
+        } else {
+            back || self.is_stray_tone(&word)
+        };
+        if brings_back {
             self.broken = Some(word);
         }
+    }
+
+    /// Whether the last key is a tone that `word`, which has one, did not take. The engine's
+    /// Backspace gives some of these words back as keys ("nguowifs").
+    fn is_stray_tone(&self, word: &str) -> bool {
+        let tone = |k: &Key| matches!(k, Key::Char(c) if "sfrxj12345".contains(c.to_ascii_lowercase()));
+        let has_tone = |word: &str| retone::without_tone(word) != word;
+        self.keys.as_deref().and_then(<[Key]>::last).is_some_and(tone) && has_tone(word) && !has_tone(&self.shown)
     }
 
     /// Whether the last key was typed in this word before, other than as its first letter.
@@ -1392,22 +1402,17 @@ impl Word {
         if !before.ends_with(&self.shown) {
             return None;
         }
-        let t = self.typing();
-        t.key(Key::Backspace);
-        let commit = t.take_commit();
-        let preedit = t.preedit().to_owned();
-        if !commit.is_empty() || format!("{}{preedit}", self.committed) != word {
+        let shown = self.shown.clone();
+        // From the keys before that one, where they are known.
+        self.reopened = self.keys.is_none();
+        if !self.back(&word) {
             // The engine no longer holds what the field shows.
-            let shown = self.shown.clone();
+            self.reopened = false;
             self.resync(&shown);
             return None;
         }
-        match &mut self.keys {
-            Some(keys) => _ = keys.pop(),
-            None => self.reopened = true,
-        }
         self.end_peeked = None;
-        let (delete, insert) = suffix_edit(&self.shown, &word);
+        let (delete, insert) = suffix_edit(&shown, &word);
         let insert = insert.to_owned();
         self.shown = word;
         Some((delete, insert))

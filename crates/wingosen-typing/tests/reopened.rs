@@ -132,6 +132,10 @@ fn backspace_over_a_stray_tone_brings_the_word_back() {
         ("tooi hocjf<", "tôi học"),
         ("uwowcsf<<", "ướ"),
         ("chucsr< ", "chúc "),
+        // The core itself gives the keys back here.
+        ("nguowifs<", "người"),
+        ("nguowifs<<", "ngườ"),
+        ("tooi nguowifS< ddi ", "tôi người đi "),
         // The first letter is no tone.
         ("xuaatsx<", "xuất"),
         // The same tone again was typed to undo it, next to it or not.
@@ -143,8 +147,10 @@ fn backspace_over_a_stray_tone_brings_the_word_back() {
         ("rose<", "ros"),
         ("first<", "firs"),
         ("boxers<", "boxer"),
+        ("laser<", "lase"),
+        ("offers<", "ofer"),
     ];
-    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("viet655<", "viet65")];
+    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("nguoi721<", "người"), ("viet655<", "viet65")];
     for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..])] {
         let _turn = turn(method);
         let store = store(&format!("stray-{method}"));
