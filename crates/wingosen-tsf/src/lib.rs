@@ -13,6 +13,7 @@ mod langbar;
 mod logwin;
 mod in_place;
 mod notice;
+mod old_word;
 mod register;
 mod repost;
 mod service;
