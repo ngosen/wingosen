@@ -104,6 +104,69 @@ fn a_word_goes_on_from_its_keys() {
 }
 
 #[test]
+fn backspace_over_a_wrong_tone_brings_the_word_back() {
+    let _turn = turn("Telex");
+    let store = store("wrong-tone");
+    for (keys, text) in [
+        ("dduowcj <f", "duơcf"),
+        ("dduowcj <f<", "được"),
+        ("nguowif <s<", "người"),
+        ("tooi nguowif <s< ", "tôi người "),
+        // Again, and on into the word.
+        ("dduowcj <f<f<", "được"),
+        ("nguowif <s<<", "ngườ"),
+        ("nguowif <s<s<<", "ngườ"),
+        // A tone the word takes replaces the old one: Backspace erases a letter.
+        ("tieengf <s<", "tiến"),
+        ("vieetj <s<", "viế"),
+    ] {
+        assert_eq!(typed(keys), text, "{keys}");
+        assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
+    }
+}
+
+#[test]
+fn backspace_over_a_stray_tone_brings_the_word_back() {
+    let telex = [
+        ("dduowcjf<", "được"),
+        ("tooi hocjf<", "tôi học"),
+        ("uwowcsf<<", "ướ"),
+        ("chucsr< ", "chúc "),
+        // The core itself gives the keys back here.
+        ("nguowifs<", "người"),
+        ("nguowifs<<", "ngườ"),
+        ("tooi nguowifS< ddi ", "tôi người đi "),
+        // The first letter is no tone.
+        ("xuaatsx<", "xuất"),
+        // The same tone again was typed to undo it, next to it or not.
+        ("vieetjj<", "vieetj"),
+        ("tasts<", "tat"),
+        ("aass<", "aas"),
+        // A tone that replaces the old one, and English words.
+        ("tieengfs<", "tiến"),
+        ("rose<", "ros"),
+        ("first<", "firs"),
+        ("boxers<", "boxer"),
+        ("laser<", "lase"),
+        ("beefy<s ", "beefs "),
+        ("major<", "majo"),
+        ("Major<", "Majo"),
+        ("offers<", "ofer"),
+    ];
+    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("nguoi721<", "người"), ("viet655<", "viet65"), ("A60<", "A6"), ("A60<2", "A62"), ("AT12<<", "AT"), ("D9UOC752<", "D9UOC75")];
+    // The same tone by its other key.
+    let both = [("tieengs1<", "tieengs"), ("viet65j<", "viet65"), ("tieengs2<", "tiền"), ("dduowcj2<", "được")];
+    for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..]), ("Telex + VNI", &both[..]), ("Microsoft layout", &[("A55<", "A")][..])] {
+        let _turn = turn(method);
+        let store = store(&format!("stray-{}", method.len()));
+        for &(keys, text) in cases {
+            assert_eq!(typed(keys), text, "{keys}");
+            assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
+        }
+    }
+}
+
+#[test]
 fn other_text_is_read_from_its_letters() {
     let _turn = turn_preferring_english();
     // A caret moved to the end of the same word elsewhere.

@@ -78,7 +78,8 @@ pub fn unpack_version(packed: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tap {
     None,
-    /// Ctrl and Shift together: Windows' switch, never a lock tap.
+    /// Ctrl and Shift together, as the first of them comes up: a switch, never a lock tap. That key
+    /// tapped again with the other held is another one.
     CtrlShift,
     /// Ctrl or Shift alone.
     Single(TapKey),
@@ -88,8 +89,12 @@ pub enum Tap {
 pub struct ModifierTap {
     ctrl: bool,
     shift: bool,
-    /// Both were down at the same time since the first one went down.
+    /// Both are down.
     both: bool,
+    /// When they came to be.
+    both_ms: u64,
+    /// Both were down since the first one went down: neither is tapped alone.
+    paired: bool,
     /// Another key or a click came while a modifier was down.
     spoiled: bool,
     /// The modifier that went down first.
@@ -123,11 +128,20 @@ impl ModifierTap {
         }
     }
 
+    /// The mode was switched, maybe with Ctrl or Shift still held: by Ctrl+Shift, which may be
+    /// tapped on, or by a key this tracker does not see (Ctrl+E), after which Ctrl is no lock tap.
+    pub fn mode_changed(&mut self) {
+        if !self.paired {
+            self.spoil();
+        }
+    }
+
     pub fn down(&mut self, key: TapKey, now_ms: u64) {
         match key {
             TapKey::Ctrl | TapKey::Shift => {
                 if !self.held() {
                     self.both = false;
+                    self.paired = false;
                     self.spoiled = false;
                     self.first = Some(key);
                     self.started_ms = now_ms;
@@ -137,8 +151,10 @@ impl ModifierTap {
                 } else {
                     self.shift = true;
                 }
-                if self.ctrl && self.shift {
+                if self.ctrl && self.shift && !self.both {
                     self.both = true;
+                    self.paired = true;
+                    self.both_ms = now_ms;
                 }
             }
             TapKey::Other => {
@@ -157,20 +173,14 @@ impl ModifierTap {
             // A release whose press was not seen here (focus came in between).
             _ => return Tap::None,
         }
-        if self.held() {
-            return Tap::None;
+        let within = |since: u64| now_ms.saturating_sub(since) <= MAX_TAP_MS;
+        if std::mem::take(&mut self.both) {
+            return if !self.spoiled && within(self.both_ms) { Tap::CtrlShift } else { Tap::None };
         }
-        let clean = !self.spoiled && now_ms.saturating_sub(self.started_ms) <= MAX_TAP_MS;
-        let tap = match (clean, self.both, self.first) {
-            (false, ..) => Tap::None,
-            (true, true, _) => Tap::CtrlShift,
-            (true, false, Some(first)) => Tap::Single(first),
-            (true, false, None) => Tap::None,
-        };
-        self.both = false;
-        self.spoiled = false;
-        self.first = None;
-        tap
+        match self.first {
+            Some(first) if !self.paired && !self.spoiled && within(self.started_ms) => Tap::Single(first),
+            _ => Tap::None,
+        }
     }
 }
 
@@ -199,8 +209,55 @@ mod tests {
 
     #[test]
     fn ctrl_then_shift_released_in_either_order() {
-        assert_eq!(run(&[("down", Ctrl, 0), ("down", Shift, 20), ("up", Shift, 80), ("up", Ctrl, 90)]), [NO, CtrlShift]);
-        assert_eq!(run(&[("down", Shift, 0), ("down", Ctrl, 20), ("up", Shift, 80), ("up", Ctrl, 90)]), [NO, CtrlShift]);
+        assert_eq!(run(&[("down", Ctrl, 0), ("down", Shift, 20), ("up", Shift, 80), ("up", Ctrl, 90)]), [CtrlShift, NO]);
+        assert_eq!(run(&[("down", Shift, 0), ("down", Ctrl, 20), ("up", Shift, 80), ("up", Ctrl, 90)]), [CtrlShift, NO]);
+    }
+
+    #[test]
+    fn one_key_held_the_other_taps_again_and_again() {
+        for (a, b) in [(Ctrl, Shift), (Shift, Ctrl)] {
+            let events = [
+                ("down", a, 0), ("down", b, 20), ("up", b, 60),
+                ("down", b, 200), ("up", b, 260),
+                ("down", b, 5000), ("up", b, 5060), ("up", a, 5100),
+            ];
+            assert_eq!(run(&events), [CtrlShift, CtrlShift, CtrlShift, NO], "{a:?} held");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_after_a_switch_does_not_switch_again() {
+        let events = [
+            ("down", Ctrl, 0), ("down", Shift, 20), ("up", Shift, 60),
+            ("down", Shift, 200), ("down", Other, 220), ("up", Shift, 260), ("up", Ctrl, 300),
+        ];
+        assert_eq!(run(&events), [CtrlShift, NO, NO]);
+    }
+
+    #[test]
+    fn the_mode_changing_under_held_keys_keeps_only_a_ctrl_shift() {
+        // Its own switch, told before or after the release is read here.
+        for told_first in [true, false] {
+            let mut t = ModifierTap::new();
+            t.down(Ctrl, 0);
+            t.down(Shift, 20);
+            if told_first {
+                t.mode_changed();
+            }
+            assert_eq!(t.up(Shift, 60), CtrlShift);
+            t.mode_changed();
+            t.down(Shift, 200);
+            assert_eq!(t.up(Shift, 240), CtrlShift);
+            assert_eq!(t.up(Ctrl, 280), NO);
+        }
+        // Ctrl+E, of which only Ctrl comes here.
+        let mut t = ModifierTap::new();
+        t.down(Ctrl, 0);
+        t.mode_changed();
+        assert_eq!(t.up(Ctrl, 60), NO);
+        t.mode_changed();
+        t.down(Ctrl, 200);
+        assert_eq!(t.up(Ctrl, 240), Single(Ctrl));
     }
 
     #[test]
@@ -229,7 +286,7 @@ mod tests {
 
     #[test]
     fn held_too_long_does_not_tap() {
-        let late = MAX_TAP_MS + 1;
+        let late = 10 + MAX_TAP_MS + 1;
         let events = [("down", Ctrl, 0), ("down", Shift, 10), ("up", Shift, late), ("up", Ctrl, late)];
         assert_eq!(run(&events), [NO, NO]);
     }
@@ -244,7 +301,7 @@ mod tests {
             ("up", Ctrl, 100),
             ("up", Shift, 110),
         ];
-        assert_eq!(run(&events), [NO, CtrlShift]);
+        assert_eq!(run(&events), [CtrlShift, NO]);
     }
 
     #[test]
@@ -260,14 +317,14 @@ mod tests {
             ("up", Ctrl, 260),
             ("up", Shift, 270),
         ];
-        assert_eq!(run(&events), [NO, NO, NO, CtrlShift]);
+        assert_eq!(run(&events), [NO, NO, CtrlShift, NO]);
     }
 
     #[test]
     fn letters_typed_before_the_chord_do_not_spoil_it() {
         let events =
             [("down", Other, 0), ("down", Ctrl, 100), ("down", Shift, 110), ("up", Ctrl, 150), ("up", Shift, 160)];
-        assert_eq!(run(&events), [NO, CtrlShift]);
+        assert_eq!(run(&events), [CtrlShift, NO]);
     }
 
     #[test]

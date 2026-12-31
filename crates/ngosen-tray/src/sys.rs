@@ -379,8 +379,11 @@ pub fn windows_10() -> bool {
 /// Whether the taskbar shows the input indicator, which holds the input method's button. The desktop
 /// language bar takes its place, and may itself be hidden. Windows 10 also lets the user turn it off;
 /// there its windows are looked at, as Windows 11 has none. A taskbar not there yet counts as
-/// showing it.
+/// showing it. A program that stands in for the taskbar shows icons, but not that button (#384).
 pub fn input_indicator() -> bool {
+    if taskbar_replaced() {
+        return false;
+    }
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, FindWindowW, IsWindowVisible, SPI_GETSYSTEMLANGUAGEBAR, SystemParametersInfoW,
     };
@@ -400,6 +403,24 @@ pub fn input_indicator() -> bool {
         return true;
     }
     find(notify, w!("TrayInputIndicatorWClass")).is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) }.as_bool())
+}
+
+/// Whether another program has a window of the taskbar's class, to get the icons that programs send
+/// to the taskbar. All of them are looked at: which one is in front changes.
+fn taskbar_replaced() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+    let mut last = None;
+    // The order can change on the way, so the walk has an end.
+    for _ in 0..16 {
+        let Ok(bar) = (unsafe { FindWindowExW(None, last, w!("Shell_TrayWnd"), PCWSTR::null()) }) else { return false };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(bar, Some(&mut pid)) };
+        if process_name(pid).is_some_and(|name| !name.eq_ignore_ascii_case("explorer.exe")) {
+            return true;
+        }
+        last = Some(bar);
+    }
+    false
 }
 
 /// The Windows version for a saved typing log: "Windows 11 build

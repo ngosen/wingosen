@@ -9,7 +9,8 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MOUSEHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE,
+    WM_RBUTTONDOWN, WM_XBUTTONDOWN,
 };
 
 thread_local! {
@@ -26,6 +27,9 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     // First: a hook after this one may swallow the press, and the field then
     // keeps its caret and its composition.
     let next = unsafe { CallNextHookEx(None, code, wp, lp) };
+    if code == HC_ACTION as i32 && !matches!(wp.0 as u32, WM_MOUSEMOVE | WM_NCMOUSEMOVE | WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        crate::old_word::moved();
+    }
     if code >= 0
         && matches!(
             wp.0 as u32,
