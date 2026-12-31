@@ -446,3 +446,15 @@ fn a_word_brought_back_is_broken_again_by_a_stray_key() {
         assert_eq!(w.broken_word(), Some(word.as_str()), "{doc}");
     }
 }
+
+#[test]
+fn a_broken_word_is_mended_only_right_behind_it() {
+    use wingosen_typing::behind_broken_word as behind;
+    assert!(behind("xin duơcf", "duơcf", None) && behind("duơcf", "duơcf", None));
+    assert!(behind("(hoc?", "hoc?", None));
+    for elsewhere in ["", "xin duơcf ", "xduơcf", "xin", "xin được"] {
+        assert!(!behind(elsewhere, "duơcf", None), "{elsewhere}");
+    }
+    assert!(behind("xin được", "duơcf", Some("được")));
+    assert!(!behind("", "duơcf", Some("được")));
+}

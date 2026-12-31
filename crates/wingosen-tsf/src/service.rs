@@ -192,6 +192,9 @@ struct PasteEdit {
 /// A focus change this soon after a letter is the app's doing, not the user's.
 const MOVED_LETTER_MS: u64 = 200;
 
+/// How long a browser may take to show a word rewritten with keys.
+const LATE_REWRITE: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// See `Inner::broken`.
 struct Broken {
     ctx: usize,
@@ -200,6 +203,9 @@ struct Broken {
     word: String,
     /// The click watch as the key was typed: a click since may have moved the caret.
     clicks: (u32, u32),
+    /// When keys were sent to write it: the field may show the word unbroken for a moment. None
+    /// for a direct edit, which shows at once.
+    sent: Option<std::time::Instant>,
 }
 
 /// A tone key planned for the word around the caret, see `Inner::retone_plan`.
@@ -5918,14 +5924,16 @@ impl TextService_Impl {
                 let typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
                 set_composition_text(&ctx2, ec, &comp, &typed)?;
                 let broken = this.inner.borrow().word.broken_word().map(str::to_owned);
+                let by_keys = is_imm_emulated(&ctx2) || is_transitory(&ctx2);
                 this.finish_composition(ec);
                 this.inner.borrow_mut().broken = broken.filter(|_| clickwatch::start()).map(|word| Broken {
                     ctx: ctx_id(&ctx2),
                     shown: new.clone(),
                     word,
                     clicks: (clickwatch::starts(), clickwatch::presses()),
+                    sent: by_keys.then(std::time::Instant::now),
                 });
-                if is_imm_emulated(&ctx2) || is_transitory(&ctx2) {
+                if by_keys {
                     *retype2.borrow_mut() = Some((shown, new));
                 } else if let Some(sel) = edit::selection(&ctx2, ec)? {
                     // A full text store (Word, PowerPoint) keeps edits outside
@@ -5965,7 +5973,7 @@ impl TextService_Impl {
     /// rewrote, with the caret still behind it.
     fn plan_mend(&self, ctx: &ITfContext) -> bool {
         // One Backspace only: a later one deletes.
-        let shown = {
+        let (shown, word, late) = {
             let mut inner = self.inner.borrow_mut();
             let Some(b) = inner.broken.as_ref() else { return false };
             let here = b.ctx == ctx_id(ctx)
@@ -5978,7 +5986,7 @@ impl TextService_Impl {
                 inner.broken = None;
                 return false;
             }
-            b.shown.clone()
+            (b.shown.clone(), b.word.clone(), b.sent.is_some_and(|t| t.elapsed() < LATE_REWRITE))
         };
         let there = Rc::new(Cell::new(false));
         if !modifier_down() && !read_only(ctx) && !self.has_queue(ctx) {
@@ -5986,9 +5994,8 @@ impl TextService_Impl {
             self.edit(ctx, false, move |ec| {
                 let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
                 if edit::is_empty(&sel, ec)? {
-                    // Some fields show no text at all.
                     let text = edit::text_before(&sel, ec, READ_BACK).unwrap_or_default();
-                    there2.set(text.is_empty() || trailing_word(&text) == Some(shown.as_str()));
+                    there2.set(wingosen_typing::behind_broken_word(&text, &shown, late.then_some(word.as_str())));
                 }
                 Ok(())
             });
@@ -6821,6 +6828,7 @@ impl TextService_Impl {
                 }
             }
             inner.word.forget_take_back();
+            inner.broken = None;
             inner.back_at = None;
             inner.window_back_at = None;
             inner.retoned = None;
@@ -7456,6 +7464,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 // Backspace there deletes.
                 let mut inner = self.inner.borrow_mut();
                 inner.word.forget_take_back();
+                inner.broken = None;
                 inner.back_at = None;
                 inner.window_back_at = None;
                 inner.retoned = None;
@@ -7705,7 +7714,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         }
                 }
                 Plan::Mend => {
-                    self.mend(ctx) || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                    self.mend(ctx)
+                        || ((is_imm_emulated(ctx) || firefox_drops(wparam.0))
+                            && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
@@ -7906,6 +7917,7 @@ fn forget_kept_words(inner: &mut Inner) {
     inner.recall = None;
     inner.replay = None;
     inner.seed_next = None;
+    inner.broken = None;
     inner.after_commit = false;
     inner.set_lock_boundary(false);
     inner.carry = None;

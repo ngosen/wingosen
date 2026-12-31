@@ -2318,6 +2318,15 @@ impl ConsoleTail {
     }
 }
 
+/// Whether the caret is right behind a word a stray key broke. `shown` is the word as that key
+/// left it, which may end in the key itself (`hoc?` in VIQR); `late` the word before the key, while
+/// the field may not show the change yet.
+pub fn behind_broken_word(before: &str, shown: &str, late: Option<&str>) -> bool {
+    [Some(shown), late].into_iter().flatten().any(|word| {
+        !word.is_empty() && before.strip_suffix(word).is_some_and(|rest| !rest.chars().next_back().is_some_and(joins_word))
+    })
+}
+
 /// The character a console erases one character before the caret with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConsoleErase {
