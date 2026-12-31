@@ -1765,6 +1765,40 @@ function New-SettingsShortcut {
     }
 }
 
+# Windows runs the Run key's entries some seconds after the desktop is up. Until then no app has the
+# keyboard, and the taskbar shows an X where V / E goes. This task starts the same program at once.
+# The Run entry stays, and stays the switch: started at a sign-in, the program leaves when Windows
+# would skip that entry. For any user (the Users group), with the user's own rights.
+$SignInTask = 'NgoSen'
+# A task of that name with another program is someone else's.
+function Test-SignInTaskOurs {
+    $task = Get-ScheduledTask -TaskName $SignInTask -TaskPath '\' -ErrorAction SilentlyContinue
+    -not $task -or @($task.Actions | Where-Object { $_.Execute -and (Split-Path $_.Execute -Leaf) -ieq $TrayExe }).Count -gt 0
+}
+function Register-SignInTask {
+    try {
+        if (-not (Test-SignInTaskOurs)) { throw "another task is named '$SignInTask'" }
+        $action = New-ScheduledTaskAction -Execute (Join-Path $Dest $TrayExe) -Argument '--sign-in'
+        $trigger = New-ScheduledTaskTrigger -AtLogOn
+        $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        # Priority 4 is an app's; a task's own 7 is below that. One run for each user signed in: the
+        # program itself keeps to one copy a session.
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel -Priority 4
+        Register-ScheduledTask -TaskName $SignInTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    } catch {
+        # The Run entry still starts it, later.
+        Write-Host "No early start at sign-in: $_" -ForegroundColor Yellow
+    }
+}
+function Unregister-SignInTask {
+    if (-not (Get-ScheduledTask -TaskName $SignInTask -TaskPath '\' -ErrorAction SilentlyContinue) -or -not (Test-SignInTaskOurs)) { return }
+    try {
+        Unregister-ScheduledTask -TaskName $SignInTask -Confirm:$false -ErrorAction Stop
+    } catch {
+        Write-Host "The task '$SignInTask' in Task Scheduler is left; remove it by hand: $_" -ForegroundColor Yellow
+    }
+}
+
 function Test-TrayStartsAtSignIn {
     $record = (Get-ItemProperty $ApprovedKey -ErrorAction SilentlyContinue).$RunValue
     -not ($record -and ($record[0] % 2 -eq 1))

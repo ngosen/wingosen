@@ -15,6 +15,7 @@ mod convert_copied;
 mod detect_charset;
 mod guess;
 mod held_key;
+mod late_text;
 pub mod hotkey;
 mod learning;
 mod lists;
@@ -55,10 +56,11 @@ pub use lists::{
 };
 pub use macros::{
     KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, Macro, Scope, StoredTable, VIETNAMESE_LETTERS, capitalize_macros, english_key_starts, english_macros_on, english_macro, english_table, join_table, macros_on, parse_table, paste_text, pasted, set_english_macros, set_macros, split_table, split_multi_sz, stored_table, symbol_key, symbol_key_starts,
-    symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
+    symbol_keys_on, symbol_text, valid_abbreviation, valid_text, word_macros_on,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
+pub use late_text::LateText;
 pub use held_key::{HeldKey, formula, key_may_follow};
 pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
@@ -1709,6 +1711,28 @@ impl Word {
     pub fn end_changes(&mut self, end: char) -> bool {
         let plain = format!("{}{end}", self.shown);
         self.end_word(end) != plain
+    }
+
+    /// Whether ending the word with `end`, or with Enter for None, expands a
+    /// macro: the one change made where a word end is otherwise left alone.
+    pub fn end_expands(&mut self, end: Option<char>) -> bool {
+        let changes = match end {
+            Some(c) => self.end_changes(c),
+            None => self.line_end_changes(),
+        };
+        // The engine is given the macros again only for a word that changes.
+        if !self.macros_here || !changes {
+            return false;
+        }
+        let ended = |w: &mut Self| match end {
+            Some(c) => w.end_word(c),
+            None => w.end_line(),
+        };
+        let with = ended(self);
+        self.macros_here = false;
+        let without = ended(self);
+        self.macros_here = true;
+        with != without
     }
 
     /// What the word becomes when Enter ends it, without the line break: the
