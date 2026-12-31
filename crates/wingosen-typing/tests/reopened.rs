@@ -104,6 +104,30 @@ fn a_word_goes_on_from_its_keys() {
 }
 
 #[test]
+fn backspace_over_a_wrong_tone_brings_the_word_back() {
+    let _turn = turn("Telex");
+    let store = store("wrong-tone");
+    for (keys, text) in [
+        ("dduowcj <f", "duơcf"),
+        ("dduowcj <f<", "được"),
+        ("nguowif <s<", "người"),
+        ("tooi nguowif <s< ", "tôi người "),
+        // Again, and on into the word.
+        ("dduowcj <f<f<", "được"),
+        ("nguowif <s<<", "ngườ"),
+        ("nguowif <s<s<<", "ngườ"),
+        // A tone the word takes replaces the old one: Backspace erases a letter.
+        ("tieengf <s<", "tiến"),
+        ("vieetj <s<", "viế"),
+        // Typed in one go: the keys, as before.
+        ("dduowcjf<", "dduowcj"),
+    ] {
+        assert_eq!(typed(keys), text, "{keys}");
+        assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");
+    }
+}
+
+#[test]
 fn other_text_is_read_from_its_letters() {
     let _turn = turn_preferring_english();
     // A caret moved to the end of the same word elsewhere.

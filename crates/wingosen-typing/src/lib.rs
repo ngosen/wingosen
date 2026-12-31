@@ -338,7 +338,7 @@ pub struct Word {
     /// puts the words back as typed.
     slipped: bool,
     /// The word the last key broke by showing its keys, "phải" before the b
-    /// of "fairb": Backspace right after brings it back, see `note_broken`.
+    /// of "fairb", or of "duơcf": Backspace right after brings it back, see `note_broken`.
     broken: Option<String>,
     /// What the field shows if the host cannot write that move and keeps
     /// the key as typed: the text before the word, reversed, and the word.
@@ -1345,20 +1345,21 @@ impl Word {
     /// engine's Backspace gives "ấ" too, but the s was typed to undo it. After
     /// a short word a repeated tone key ("fairr") is a stray key like any
     /// other, as on Linux. A word read from the field has no keys to tell by
-    /// and is left alone.
-    fn note_broken(&mut self, word: String) {
+    /// and is left alone. For a word just `reopened` the engine knows: a tone it
+    /// does not take ("được", then f, shows "duơcf") goes and the old one is back.
+    fn note_broken(&mut self, word: String, reopened: bool) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
-        if word.is_empty() || one_less == word || self.keys.is_none() || self.legacy() {
+        if word.is_empty() || one_less == word || (self.keys.is_none() && !reopened) || self.legacy() {
             return;
         }
-        if !self.built_with.as_ref().is_some_and(|s| s.short_finals || s.short_onsets) {
+        if !reopened && !self.built_with.as_ref().is_some_and(|s| s.short_finals || s.short_onsets) {
             return;
         }
         let peek = self.typing().peek(Key::Backspace);
         if peek.took
             && peek.commit.is_empty()
             && format!("{}{}", self.committed, peek.preedit) == word
-            && self.was_short(&peek.preedit)
+            && (reopened || self.was_short(&peek.preedit))
         {
             self.broken = Some(word);
         }
@@ -1396,8 +1397,9 @@ impl Word {
             self.resync(&shown);
             return None;
         }
-        if let Some(keys) = &mut self.keys {
-            keys.pop();
+        match &mut self.keys {
+            Some(keys) => _ = keys.pop(),
+            None => self.reopened = true,
         }
         self.end_peeked = None;
         let (delete, insert) = suffix_edit(&self.shown, &word);
@@ -2010,7 +2012,7 @@ impl Word {
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.take_up_new_lists();
         self.sync(before);
-        self.reopened = false;
+        let reopened = std::mem::take(&mut self.reopened);
         // The engine types this key: the field will not show it as the app's.
         self.announced = None;
         self.back = None;
@@ -2098,7 +2100,7 @@ impl Word {
                 // what the next key's `before` will be.
                 let word = std::mem::replace(&mut self.shown, self.out.clone());
                 if commit.is_empty() && change.is_none() && !is_append(&word, &self.out, ch) && !ends {
-                    self.note_broken(word);
+                    self.note_broken(word, reopened);
                 }
                 return &self.out;
             }
