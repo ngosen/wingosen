@@ -1622,10 +1622,10 @@ impl Word {
         self.back.is_some() || self.fixed || self.slipped || self.broken.is_some()
     }
 
-    /// `can_take_back`, but only for what a word end did: a console erases the letter that broke a
-    /// short word itself.
-    pub fn can_take_back_space(&self) -> bool {
-        self.broken.is_none() && self.can_take_back()
+    /// `can_take_back` in a console: the word a stray key broke, as in any app, and what Space did
+    /// on a command line it was let to fix.
+    pub fn console_takes_back(&self) -> bool {
+        self.broken.is_some() || (self.on_command_line() && self.can_take_back())
     }
 
     /// Whether `take_back` would put back a key moved across a Space: its

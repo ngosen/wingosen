@@ -120,7 +120,8 @@ enum Plan {
     /// A key in AutoCAD's command box behind a word that got marks before the
     /// box opened: the word's keys come back, then this one (`\n` for Enter).
     Command(char),
-    /// Backspace right after a Space that fixed a word on a command line: its keys come back.
+    /// Backspace in a console that brings something back (`Word::console_takes_back`): the word a
+    /// stray key broke, or the keys of one Space fixed on the command line.
     CommandBack,
     /// `sent_keys`: a key the app would type before a rewrite still on its
     /// way. Queued behind it as this character.
@@ -234,6 +235,11 @@ const MARK_SETTLES: std::time::Duration = std::time::Duration::from_millis(300);
 /// The click watch's starts and presses, see `Clicks`.
 fn clicks_now() -> Clicks {
     if clickwatch::start() { (clickwatch::starts(), clickwatch::client_presses()) } else { CLICKS_UNKNOWN }
+}
+
+/// Click-watch starts, and clicks and wheel turns: a click between two starts was not seen.
+fn console_clicks() -> (u32, u32) {
+    (clickwatch::starts(), clickwatch::count())
 }
 
 /// Whether the caret, with nothing selected, is at `at`.
@@ -562,8 +568,8 @@ struct Inner {
     key_seen: bool,
     /// Whether consoles type directly (`config::console_del`).
     console_del: bool,
-    /// Clicks seen when the console tail was last trusted.
-    console_clicks: u32,
+    /// `console_clicks` when the console tail was last trusted.
+    console_clicks: (u32, u32),
     /// Mouse presses seen when the word's keys were last trusted, see
     /// `check_clicks`.
     word_presses: u32,
@@ -738,7 +744,7 @@ impl TextService {
                 composition: None,
                 key_seen: false,
                 console_del: false,
-                console_clicks: 0,
+                console_clicks: (0, 0),
                 word_presses: 0,
                 word_watch: 0,
                 word_document: None,
@@ -2166,7 +2172,7 @@ impl TextService_Impl {
         forms.retain(|f| f.starts_with(&run[..lead]));
         let mut inner = self.inner.borrow_mut();
         // A click or the wheel may have moved the caret since.
-        if inner.console_clicks != clickwatch::count() {
+        if inner.console_clicks != console_clicks() {
             return None;
         }
         let shown = forms.into_iter().find(|f| inner.tail.ends_with_word(f))?;
@@ -2180,7 +2186,7 @@ impl TextService_Impl {
         let Some(edit) = edit else { return false };
         let to = edit.written();
         // A click since the key was claimed may have moved the caret.
-        if self.inner.borrow().console_clicks != clickwatch::count() {
+        if self.inner.borrow().console_clicks != console_clicks() {
             return false;
         }
         let text = console_rewrite(&edit.key, &to, self.console_erase_for(&edit.key, &to));
@@ -2800,7 +2806,7 @@ impl TextService_Impl {
             // watch word ends are left alone.
             let watched = clickwatch::start();
             // Wheel turns too: a terminal app (Vim) may move its cursor on them.
-            let clicks = clickwatch::count();
+            let clicks = console_clicks();
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             if !watched && letter.is_none() {
@@ -3610,7 +3616,7 @@ impl TextService_Impl {
         if !crate::old_word::settled() || !marks() || crate::convert_key::paste::holding() || !self.console_on() {
             return;
         }
-        let clicks = clickwatch::count();
+        let clicks = console_clicks();
         {
             let inner = self.inner.borrow();
             if (clicks == inner.console_clicks && !inner.tail.unknown()) || inner.sent.on_the_way(now_ms()) {
@@ -3713,14 +3719,14 @@ impl TextService_Impl {
         true
     }
 
-    /// Whether this Backspace is right after a Space that fixed a word on the command line.
+    /// Whether this Backspace is right after the key it takes back, see `Plan::CommandBack`.
     fn plan_command_back(&self) -> bool {
         let inner = self.inner.borrow();
-        inner.word.on_command_line()
-            && inner.word.can_take_back_space()
+        inner.word.console_takes_back()
+            && !(inner.sent_keys && imm::in_command_box())
             && !modifier_down()
             && clickwatch::start()
-            && clickwatch::count() == inner.console_clicks
+            && console_clicks() == inner.console_clicks
     }
 
     /// See `Plan::CommandBack`. False wrote nothing: the Backspace is still the console's to get.
@@ -3731,14 +3737,25 @@ impl TextService_Impl {
         };
         let keep = old.char_indices().rev().take(del_chars).last().map_or(old.len(), |(i, _)| i);
         let new = format!("{}{insert}", &old[..keep]);
-        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
-        let done = self.commit_text(ctx, &text);
+        let sent_keys = self.inner.borrow().sent_keys;
+        let done = if sent_keys {
+            self.queue_keys(del_chars, &insert)
+        } else {
+            self.commit_text(ctx, &console_rewrite(&old, &new, self.console_erase_for(&old, &new)))
+        };
         if done {
-            self.inner.borrow_mut().tail.replace_end(&old, &new);
+            let mut inner = self.inner.borrow_mut();
+            inner.tail.replace_end(&old, &new);
+            inner.tail_at = now_ms();
+            inner.sent_word = None;
+            if sent_keys {
+                let word = inner.tail.word().to_owned();
+                inner.sent_word = inner.word.keys_behind(&word).map(|keys| (word, keys));
+            }
         } else {
             self.inner.borrow_mut().word.take_back_failed();
         }
-        config::detail(&format!("command line: keys brought back: {}", yes_no(done)));
+        config::detail(&format!("console: brought back: {}", yes_no(done)));
         done
     }
 
