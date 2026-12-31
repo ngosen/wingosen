@@ -122,7 +122,7 @@ impl State {
     /// Which of its choices a setting is at.
     pub fn picked(&self, id: &str) -> usize {
         match id {
-            apps::VIETNAMESE | apps::METHOD | apps::CHARSET => self.open_rule().map_or(0, |r| apps::picked(r, id)),
+            apps::VIETNAMESE | apps::METHOD | apps::CHARSET | apps::TYPOS => self.open_rule().map_or(0, |r| apps::picked(r, id)),
             SWITCH_KEY => match self.own_key {
                 Some(ALT_Z) => Key::ALL.len(),
                 Some(_) => Key::ALL.len() + 1,
@@ -212,7 +212,7 @@ impl State {
             "import" | "templates" | "macro-edit" | "macro-delete" => !self.macros_unread,
             "template-delete" => self.template.saved.is_some(),
             "export" => !self.macros_unread && !self.entries("macros").is_empty(),
-            apps::METHOD | apps::CHARSET => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
+            apps::METHOD | apps::CHARSET | apps::TYPOS => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
             _ => true,
         }
     }
@@ -541,7 +541,7 @@ fn typing(s: &State) -> Vec<Block> {
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa lỗi trượt phím",
-            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Zalo và vài app khác. Terminal bật riêng ở trang Theo từng app.",
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
         ),
@@ -881,11 +881,17 @@ fn by_app(s: &State) -> Vec<Block> {
         }
         let console = !rule.off && is_console_exe(&rule.exe);
         let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
+        let typos = if console {
+            "Như chung ở đây là tắt. Khi bật, dấu cách sửa chữ gõ lộn hai phím hoặc thừa một phím, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở dòng lệnh cũng có thể bị sửa nếu có dấu cách."
+        } else {
+            ""
+        };
         all.extend([
             Block::Frame(true),
             row("Tiếng Việt", "", "", Side::Choice(apps::VIETNAMESE)),
             row("Kiểu gõ", "", "", Side::Choice(apps::METHOD)),
-            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)).last(),
+            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)),
+            row("Sửa lỗi trượt phím", typos, "", Side::Choice(apps::TYPOS)).last(),
             Block::Offer(format!("Tệp của app: {}", rule.exe), "app-delete", "Xoá cài đặt riêng"),
             Block::Frame(false),
         ]);
@@ -1523,7 +1529,7 @@ mod tests {
         s.rules = apps::rules(&["b.exe\toff\tVNI\t\tMột".into(), "conhost.exe\t\tVNI\t\tHai".into()]);
         assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app"]);
         s.open_app = Some("conhost.exe".into());
-        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "AppVietnamese", "AppMethod", "app-delete", "app"]);
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "AppVietnamese", "AppMethod", "AppTypos", "app-delete", "app"]);
         assert_eq!((s.choice("AppMethod").as_str(), s.choice("AppCharset").as_str()), ("VNI", "Unicode"));
         s.open_app = Some("b.exe".into());
         assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app", "AppVietnamese", "app-delete"]);

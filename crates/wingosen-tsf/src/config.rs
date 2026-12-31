@@ -505,7 +505,14 @@ pub fn load_own_rule() -> bool {
     });
     if let Some(r) = &rule {
         let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");
-        log(&format!("app rule: off {}, method {}, charset {}", r.off, or_all(r.method), or_all(r.charset)));
+        let typos = r.fixes_typos.map(|on| if on { "fixed" } else { "kept" });
+        log(&format!(
+            "app rule: off {}, method {}, charset {}, typos {}",
+            r.off,
+            or_all(r.method),
+            or_all(r.charset),
+            or_all(typos)
+        ));
     }
     let off = rule.as_ref().is_some_and(|r| r.off);
     *OWN_RULE.lock().unwrap_or_else(PoisonError::into_inner) = rule;
@@ -724,7 +731,14 @@ fn multi_sz(key: windows_core::PCWSTR, value: windows_core::PCWSTR) -> Vec<Strin
 /// names and defaults are the Linux addon's. The earlier GuessMarks and
 /// GuessFixStrength are not read.
 pub fn guess_options() -> wingosen_typing::GuessOptions {
-    wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), default_was_on(&w!("FixTypos")))
+    let own = own_rule().and_then(|r| r.fixes_typos).map(u32::from);
+    wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), own.or_else(|| default_was_on(&w!("FixTypos"))))
+}
+
+/// Whether typos are fixed on a command line: only where this app's own rule says so, as commands
+/// and passwords are typed there too.
+pub fn fixes_commands() -> bool {
+    own_rule().and_then(|r| r.fixes_typos) == Some(true)
 }
 
 /// Whether Space puts mixed-up hỏi and ngã right (FixMisspellings, on when unset, as on Linux).

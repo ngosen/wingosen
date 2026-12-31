@@ -1,8 +1,9 @@
 //! Settings of single apps (AppRules): one line per app, shared by the input method, which looks up
 //! the app it runs in, and the settings window, which edits the lines.
 //!
-//! A line is `exe<TAB>off<TAB>input method<TAB>charset<TAB>name to show`; an empty field follows the
-//! settings for all apps.
+//! A line is `exe<TAB>off<TAB>input method<TAB>charset<TAB>name to show<TAB>fixes typos`; an empty
+//! field follows the settings for all apps. The last one may be missing: it came after 1.10, which
+//! shows it as part of the name.
 
 use crate::{input_method, output_charset};
 
@@ -22,6 +23,9 @@ pub struct AppRule {
     /// None follows the settings for all apps.
     pub method: Option<&'static str>,
     pub charset: Option<&'static str>,
+    /// Whether typos are fixed (FixTypos). None follows the setting for all apps, or leaves words
+    /// as typed in a console.
+    pub fixes_typos: Option<bool>,
 }
 
 /// A program's file name as the rules hold it; None when it cannot be one.
@@ -40,12 +44,18 @@ impl AppRule {
     /// None for a line without a usable program name. A value this version does not know follows the
     /// settings for all apps.
     pub fn read(line: &str) -> Option<AppRule> {
-        let mut f = line.splitn(5, '\t');
+        let mut f = line.splitn(6, '\t');
         let mut next = || f.next().unwrap_or("");
         let exe = app_exe(next())?;
         let off = next() == "off";
         let (method, charset) = (input_method(next()), output_charset(next()));
-        Some(AppRule { exe, off, method, charset, name: String::new() }.named(next()))
+        let name = next();
+        let fixes_typos = match next() {
+            "fix" => Some(true),
+            "keep" => Some(false),
+            _ => None,
+        };
+        Some(AppRule { exe, off, method, charset, fixes_typos, name: String::new() }.named(name))
     }
 
     /// With the name to show, made safe for a line; the file name when there is none.
@@ -57,12 +67,16 @@ impl AppRule {
 
     pub fn line(&self) -> String {
         let off = if self.off { "off" } else { "" };
-        [&self.exe, off, self.method.unwrap_or(""), self.charset.unwrap_or(""), &self.name].join("\t")
+        let mut line = [&self.exe, off, self.method.unwrap_or(""), self.charset.unwrap_or(""), &self.name].join("\t");
+        if let Some(fixes) = self.fixes_typos {
+            line.push_str(if fixes { "\tfix" } else { "\tkeep" });
+        }
+        line
     }
 
     /// Whether it changes nothing.
     pub fn is_empty(&self) -> bool {
-        !self.off && self.method.is_none() && self.charset.is_none()
+        !self.off && self.method.is_none() && self.charset.is_none() && self.fixes_typos.is_none()
     }
 }
 
@@ -105,6 +119,12 @@ mod tests {
         let off = AppRule { exe: "game.exe".into(), off: true, ..AppRule::default() }.named(" A\tgame\n");
         assert_eq!(off.line(), "game.exe\toff\t\t\tA game");
         assert_eq!(AppRule::read(&off.line()), Some(off));
+        for (fixes, line) in [(true, "a.exe\t\t\t\tA\tfix"), (false, "a.exe\t\t\t\tA\tkeep")] {
+            let rule = AppRule { exe: "a.exe".into(), fixes_typos: Some(fixes), ..AppRule::default() }.named("A");
+            assert_eq!((rule.line().as_str(), rule.is_empty()), (line, false));
+            assert_eq!(AppRule::read(line), Some(rule));
+        }
+        assert_eq!(AppRule::read("a.exe\toff\t\t\tA\tnewer").unwrap().fixes_typos, None);
     }
 
     #[test]

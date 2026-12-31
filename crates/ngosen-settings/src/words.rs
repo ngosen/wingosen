@@ -29,6 +29,7 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         crate::pages::MACRO_SCOPE | crate::pages::TEMPLATE_SCOPE => &["Cả hai", "Gõ tiếng Việt", "Gõ tiếng Anh"],
         apps::VIETNAMESE => &["Như chung", "Luôn tắt"],
         apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI"],
+        apps::TYPOS => &["Như chung", "Bật", "Tắt"],
         apps::CHARSET => &["Như chung", "Unicode", "TCVN3 (ABC)", "VNI Windows"],
         _ => keys::spec(id).map_or(&[], |s| s.values.as_slice()),
     }

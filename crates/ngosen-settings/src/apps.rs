@@ -12,12 +12,13 @@ pub const APP: &str = "AppPick";
 pub const VIETNAMESE: &str = "AppVietnamese";
 pub const METHOD: &str = "AppMethod";
 pub const CHARSET: &str = "AppCharset";
+pub const TYPOS: &str = "AppTypos";
 
 /// The row of an app, which opens and closes it.
 pub const ROW: &str = "app";
 
 pub fn is_box(id: &str) -> bool {
-    [APP, VIETNAMESE, METHOD, CHARSET].contains(&id)
+    [APP, VIETNAMESE, METHOD, CHARSET, TYPOS].contains(&id)
 }
 
 /// A program and what people call it.
@@ -43,6 +44,7 @@ pub fn picked(rule: &AppRule, id: &str) -> usize {
     let place = |at: Option<usize>| at.map_or(0, |n| n + 1);
     match id {
         VIETNAMESE => rule.off as usize,
+        TYPOS => rule.fixes_typos.map_or(0, |on| if on { 1 } else { 2 }),
         METHOD => place(rule.method.and_then(|m| offered_input_methods(m).position(|x| x == m))),
         _ => place(rule.charset.and_then(|c| charsets().iter().position(|x| *x == c))),
     }
@@ -51,7 +53,7 @@ pub fn picked(rule: &AppRule, id: &str) -> usize {
 /// What the box says. A locked one tells what the app gets, not the value kept for later.
 pub fn shown(rule: &AppRule, id: &str) -> Option<&'static str> {
     match id {
-        METHOD | CHARSET if rule.off => Some("–"),
+        METHOD | CHARSET | TYPOS if rule.off => Some("–"),
         CHARSET if is_console_exe(&rule.exe) => Some("Unicode"),
         _ => None,
     }
@@ -63,6 +65,7 @@ pub fn with_pick(lines: &[String], app: &App, id: &str, place: usize) -> Vec<Str
     let mut rule = old.clone().unwrap_or(AppRule { exe: app.exe.clone(), ..AppRule::default() }.named(&app.name));
     match id {
         VIETNAMESE => rule.off = place == 1,
+        TYPOS => rule.fixes_typos = [None, Some(true), Some(false)].get(place).copied().flatten(),
         METHOD => {
             let now = rule.method.unwrap_or("");
             rule.method = place.checked_sub(1).and_then(|n| offered_input_methods(now).nth(n));
@@ -102,7 +105,8 @@ pub fn summary(rule: &AppRule) -> String {
         return "Luôn tắt tiếng Việt".into();
     }
     let charset = rule.charset.filter(|_| !is_console_exe(&rule.exe));
-    let all: Vec<&str> = [rule.method, charset].into_iter().flatten().collect();
+    let typos = rule.fixes_typos.map(|on| if on { "Sửa trượt phím" } else { "Không sửa trượt phím" });
+    let all: Vec<&str> = [rule.method, charset, typos].into_iter().flatten().collect();
     if all.is_empty() { "Như chung".into() } else { all.join(" · ") }
 }
 
@@ -137,6 +141,8 @@ mod tests {
         assert_eq!(lines[1], "a.exe\toff\tVNI\tTCVN3 (ABC)\tApp");
         // Off keeps the others for when it is on again.
         assert_eq!(with_pick(&lines, &app("a.exe"), VIETNAMESE, 0)[1], "a.exe\t\tVNI\tTCVN3 (ABC)\tApp");
+        assert_eq!(with_pick(&lines, &app("a.exe"), TYPOS, 1)[1], "a.exe\toff\tVNI\tTCVN3 (ABC)\tApp\tfix");
+        assert_eq!(with_pick(&[], &app("a.exe"), TYPOS, 2), ["a.exe\t\t\t\tApp\tkeep"]);
         // The same again is no change, not even of the order.
         assert_eq!(with_pick(&lines, &app("x.exe"), VIETNAMESE, 1), lines);
     }
@@ -146,6 +152,7 @@ mod tests {
         let lines = vec!["a.exe\t\tVNI\t\tApp".to_string()];
         assert!(with_pick(&lines, &app("a.exe"), METHOD, 0).is_empty());
         assert!(with_pick(&[], &app("a.exe"), METHOD, 0).is_empty());
+        assert!(with_pick(&["a.exe\t\t\t\tApp\tfix".into()], &app("a.exe"), TYPOS, 0).is_empty());
     }
 
     #[test]
@@ -159,6 +166,10 @@ mod tests {
         let console = rule("conhost.exe\t\tVNI\tTCVN3 (ABC)\tA");
         assert_eq!([METHOD, CHARSET].map(|id| shown(&console, id)), [None, Some("Unicode")]);
         assert_eq!(summary(&console), "VNI");
+        let fixes = |line: &str| (picked(&rule(line), TYPOS), shown(&rule(line), TYPOS));
+        assert_eq!(fixes("a.exe\t\t\t\tA"), (0, None));
+        assert_eq!(fixes("conhost.exe\t\t\t\tA\tfix"), (1, None));
+        assert_eq!(fixes("a.exe\toff\t\t\tA\tkeep"), (2, Some("–")));
     }
 
     #[test]
@@ -175,6 +186,8 @@ mod tests {
         let one = |line: &str| summary(&AppRule::read(line).unwrap());
         assert_eq!(one("a.exe\toff\tVNI"), "Luôn tắt tiếng Việt");
         assert_eq!(one("a.exe\t\tVNI\tUnicode"), "VNI · Unicode");
+        assert_eq!(one("a.exe\t\tVNI\t\tA\tfix"), "VNI · Sửa trượt phím");
+        assert_eq!(one("a.exe\t\t\t\tA\tkeep"), "Không sửa trượt phím");
         assert_eq!(one("a.exe\t\tnew kind"), "Như chung");
     }
 
