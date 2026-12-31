@@ -36,6 +36,8 @@ fn extra_keys_stay_only_while_the_switch_is_off() {
             ("coongty ", "công ty ", "côngty "),
             ("google ", "google ", "google "),
             ("rose ", "rose ", "rose "),
+            // A dot may go on an address, which the core is not told here.
+            ("barre.com ", "barre.com ", "barre.com "),
         ] {
             assert_eq!(typed(keys), if on { dropped } else { kept }, "{keys} on={on}");
         }
