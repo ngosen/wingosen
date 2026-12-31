@@ -18,8 +18,18 @@ fn toneless(c: char) -> char {
     TONED.iter().find(|row| row.contains(c)).and_then(|row| row.chars().next()).unwrap_or(c)
 }
 
+/// The place of the tone mark of `word` in a row of `TONED`; None without one.
+pub(crate) fn tone_of(word: &str) -> Option<usize> {
+    word.chars().find_map(|c| TONED.iter().find_map(|row| row.chars().position(|v| v == c)).filter(|&n| n > 0))
+}
+
+/// The same for the tone a Telex or VNI key types.
+pub(crate) fn tone_of_key(key: char) -> Option<usize> {
+    ["f2", "s1", "r3", "x4", "j5"].iter().position(|keys| keys.contains(key.to_ascii_lowercase())).map(|n| n + 1)
+}
+
 /// `word` without its tone mark, letters otherwise as they are.
-pub(crate) fn without_tone(word: &str) -> String {
+fn without_tone(word: &str) -> String {
     word.chars().map(toneless).collect()
 }
 

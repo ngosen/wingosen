@@ -148,12 +148,15 @@ fn backspace_over_a_stray_tone_brings_the_word_back() {
         ("first<", "firs"),
         ("boxers<", "boxer"),
         ("laser<", "lase"),
+        ("beefy<s ", "beefs "),
         ("offers<", "ofer"),
     ];
-    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("nguoi721<", "người"), ("viet655<", "viet65")];
-    for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..])] {
+    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("nguoi721<", "người"), ("viet655<", "viet65"), ("A60<", "A6"), ("A60<2", "A62")];
+    // The same tone by its other key.
+    let both = [("tieengs1<", "tieengs"), ("viet65j<", "viet65"), ("tieengs2<", "tiền"), ("dduowcj2<", "được")];
+    for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..]), ("Telex + VNI", &both[..])] {
         let _turn = turn(method);
-        let store = store(&format!("stray-{method}"));
+        let store = store(&format!("stray-{}", method.len()));
         for &(keys, text) in cases {
             assert_eq!(typed(keys), text, "{keys}");
             assert_eq!(typed_with(Some(&store), keys), text, "{keys}, with a store");

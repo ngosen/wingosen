@@ -1339,42 +1339,37 @@ impl Word {
     }
 
     /// Remembers `word` as shown before the last key, when that key put the
-    /// word's keys in its place and the engine's Backspace brings it back: a
-    /// stray key after a word ("dduowcjf"), not a letter the app would delete
-    /// just as well. Not a key the word already has: after "aass" the
-    /// engine's Backspace gives "ấ" too, but the s was typed to undo it. After
-    /// a word short typing made a repeated tone key ("fairr") is a stray key
-    /// like any other, as on Linux. A word read from the field has no keys to
-    /// tell by and is left alone; for one just `reopened` the engine knows.
+    /// word's keys in its place and Backspace should bring it back: a tone
+    /// the word did not take ("dduowcjf"), or any stray key after a word short
+    /// typing made ("fairb"), not a letter the app would delete just as well.
+    /// Not the tone the word has: after "aass" the engine's Backspace gives
+    /// "ấ" too, but the s was typed to undo it; nor a letter that made an
+    /// English word ("beefy"). After a short word a repeated tone key
+    /// ("fairr") is a stray key like any other, as on Linux. A word read from
+    /// the field has no keys to tell by and is left alone; for one just
+    /// `reopened` the engine knows.
     fn note_broken(&mut self, word: String, reopened: bool) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
         if word.is_empty() || one_less == word || (self.keys.is_none() && !reopened) || self.legacy() {
             return;
         }
-        let peek = self.typing().peek(Key::Backspace);
-        let back = peek.took && peek.commit.is_empty() && format!("{}{}", self.committed, peek.preedit) == word;
-        let brings_back = if self.repeats_a_key() {
-            back && (reopened || self.was_short(&peek.preedit))
-        } else {
-            back || self.is_stray_tone(&word)
+        let gives_back = || {
+            let peek = self.typing.as_ref()?.peek(Key::Backspace);
+            let same = peek.took && peek.commit.is_empty() && format!("{}{}", self.committed, peek.preedit) == word;
+            Some(same && (reopened || self.was_short(&peek.preedit)))
         };
-        if brings_back {
+        if self.is_stray_tone(&word) || gives_back() == Some(true) {
             self.broken = Some(word);
         }
     }
 
-    /// Whether the last key is a tone that `word`, which has one, did not take. The engine's
-    /// Backspace gives some of these words back as keys ("nguowifs").
+    /// Whether the last key is a tone other than the one `word` has, and the word lost its own to
+    /// it. The engine's Backspace gives some of these words back as keys ("nguowifs").
     fn is_stray_tone(&self, word: &str) -> bool {
-        let tone = |k: &Key| matches!(k, Key::Char(c) if "sfrxj12345".contains(c.to_ascii_lowercase()));
-        let has_tone = |word: &str| retone::without_tone(word) != word;
-        self.keys.as_deref().and_then(<[Key]>::last).is_some_and(tone) && has_tone(word) && !has_tone(&self.shown)
-    }
-
-    /// Whether the last key was typed in this word before, other than as its first letter.
-    fn repeats_a_key(&self) -> bool {
-        let same = |a: &Key, b: &Key| matches!((a, b), (Key::Char(a), Key::Char(b)) if a.eq_ignore_ascii_case(b));
-        matches!(self.keys.as_deref(), Some([_, rest @ .., last]) if rest.iter().any(|k| same(k, last)))
+        let Some(Key::Char(key)) = self.keys.as_deref().and_then(<[Key]>::last) else { return false };
+        let typed = retone::tone_of_key(*key);
+        let had = retone::tone_of(word);
+        typed.is_some() && had.is_some() && typed != had && retone::tone_of(&self.shown).is_none()
     }
 
     /// Whether the keys before the last one make `word` with short typing on
