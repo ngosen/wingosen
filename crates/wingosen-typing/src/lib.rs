@@ -2222,6 +2222,18 @@ impl ConsoleTail {
         &self.text
     }
 
+    /// Whether nothing is known of what is before the caret: it was moved, or
+    /// Backspace went past what was typed.
+    pub fn unknown(&self) -> bool {
+        self.text.is_empty() && !self.line_start
+    }
+
+    /// The app told the word before the caret.
+    pub fn found(&mut self, word: &str) {
+        self.reset();
+        self.text.push_str(word);
+    }
+
     /// Whether the text ends with `run`, known to begin a word: a space or
     /// the start of the line is before it.
     pub fn ends_with_word(&self, run: &str) -> bool {
@@ -2408,6 +2420,15 @@ pub fn is_word_char(c: char) -> bool {
 /// combining mark (a decomposed "á" is "a" and U+0301).
 pub fn joins_word(c: char) -> bool {
     is_word_char(c) || ('\u{0300}'..='\u{036F}').contains(&c)
+}
+
+/// The word that ends at the caret, from the text before it and the character
+/// behind it. None inside a word: a tone there is a letter being typed.
+pub fn word_behind_caret(before: &str, after: Option<char>) -> Option<&str> {
+    if after.is_some_and(joins_word) {
+        return None;
+    }
+    trailing_word(before).filter(|word| !word.is_empty())
 }
 
 /// The trailing word of `text` (letters only, at most [`MAX_WORD_CHARS`]).
@@ -3482,6 +3503,37 @@ mod tests {
         assert_eq!(trailing_word("a.b"), Some("b"));
         assert_eq!(trailing_word(&"a".repeat(33)), None);
         assert_eq!(trailing_word(&"a".repeat(32)), Some("a".repeat(32).as_str()));
+    }
+
+    #[test]
+    fn a_word_is_behind_the_caret_only_at_its_end() {
+        assert_eq!(word_behind_caret("xin ban", None), Some("ban"));
+        assert_eq!(word_behind_caret("xin ban", Some(' ')), Some("ban"));
+        assert_eq!(word_behind_caret("(đường", Some(')')), Some("đường"));
+        assert_eq!(word_behind_caret("xin ba", Some('n')), None, "inside a word");
+        assert_eq!(word_behind_caret("xin ", Some('b')), None, "at its start");
+        assert_eq!(word_behind_caret("xin ", None), None);
+        assert_eq!(word_behind_caret("", None), None);
+        assert_eq!(word_behind_caret("ban", Some('\u{0301}')), None, "a mark of the last letter");
+        assert_eq!(word_behind_caret("ba\u{0301}", None), None);
+        assert_eq!(word_behind_caret(&"a".repeat(33), None), None, "longer than a word");
+    }
+
+    #[test]
+    fn console_tail_takes_a_word_the_app_told() {
+        let mut t = ConsoleTail::default();
+        assert!(t.unknown());
+        t.push('a');
+        assert!(!t.unknown());
+        t.moved();
+        assert!(t.unknown());
+        t.found("tieng");
+        assert_eq!(t.word(), "tieng");
+        assert!(!t.ends_with_word("tieng"), "what is before the word was not told");
+        (0..5).for_each(|_| t.back());
+        assert!(t.unknown());
+        t.new_line();
+        assert!(!t.unknown(), "nothing is before the caret after Enter");
     }
 
     #[test]

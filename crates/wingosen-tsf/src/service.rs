@@ -2719,6 +2719,7 @@ impl TextService_Impl {
             // still queued are typed as the kind they were planned as.
             self.inner.borrow_mut().word.set_raw(raw);
         }
+        self.find_old_word(vk);
         // Replaying a remembered word (carry, recall) sends letter keys
         // only, so those paths see a composing digit as punctuation.
         let cap = self.inner.borrow().cap_now;
@@ -3557,8 +3558,40 @@ impl TextService_Impl {
             && !(inner.force_console && !inner.sent_keys && imm::focus().is_some_and(imm::is_edit_class))
     }
 
+    /// Reads the word the caret was put behind in Telegram, so that a tone or
+    /// mark typed there goes on it.
+    fn find_old_word(&self, vk: usize) {
+        let marks = || {
+            letter_for(vk).is_some()
+                || typed_char(vk).is_some_and(|c| {
+                    wingosen_typing::composes_inside_words_only(c) || self.inner.borrow_mut().word.composes_with(c)
+                })
+        };
+        if !crate::old_word::settled() || !marks() || crate::convert_key::paste::holding() || !self.console_on() {
+            return;
+        }
+        let clicks = clickwatch::count();
+        {
+            let inner = self.inner.borrow();
+            if (clicks == inner.console_clicks && !inner.tail.unknown()) || inner.sent.on_the_way(now_ms()) {
+                return;
+            }
+        }
+        // Asks the app's window: nothing may be borrowed.
+        let Some(word) = imm::focus().and_then(crate::old_word::read) else { return };
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        inner.console_clicks = clicks;
+        inner.word.moved();
+        inner.tail.found(&word);
+        inner.word.sync(inner.tail.word());
+    }
+
     /// Updates the console tail for a key the console handles itself.
     fn console_pass(&self, vk: usize) {
+        if modifier_down() || (letter_for(vk).is_none() && !is_toggle_or_shift(vk)) {
+            crate::old_word::moved();
+        }
         let mut inner = self.inner.borrow_mut();
         inner.tail_at = now_ms();
         if modifier_down() {
@@ -6726,6 +6759,10 @@ impl TextService_Impl {
         inner.console = console || inner.force_console;
         drop(inner);
         config::log(&line);
+        let old_words = doc.is_some() && self.inner.borrow().sent_keys && config::telegram();
+        // Clicks before the first letter count too.
+        crate::old_word::enable(old_words && clickwatch::start());
+        crate::old_word::moved();
         self.attach_edit_sink(ctx);
         // No document: the user went to another app (measured on Windows 11
         // Notepad; the key sink's OnSetFocus is not called then). The word
@@ -7150,6 +7187,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             stop_looking();
             clickwatch::on_press(None);
             clickwatch::stop();
+            crate::old_word::enable(false);
             crate::convert_key::cancel();
             crate::convert_key::settle_kept();
             crate::notice::close();
@@ -7339,6 +7377,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if self.inner.borrow().english {
                 self.tap_down(wparam.0);
+                crate::old_word::moved();
                 let plan = self.plan_english_all(pic.as_ref(), wparam.0);
                 self.note_late(wparam.0, plan == Plan::Pass);
                 self.inner.borrow_mut().tested = Some((wparam.0, plan));

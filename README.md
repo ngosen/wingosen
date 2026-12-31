@@ -144,7 +144,7 @@ Ngó Sen tự chọn cách sửa chữ cho từng nhóm app:
 | **App IMM32 không báo văn bản** *(app Java, LibreOffice, WPS Office)* | Dùng composition. |
 | **Console** *(Windows Terminal, conhost, Alacritty)* | Sửa từ bằng các ký tự `DEL`. |
 | **Zalo** | Gửi `Backspace` và ký tự tới cửa sổ của app. |
-| **AutoCAD, UltraViewer, Telegram, Zed** | Nhớ từ theo phím đã gõ, sửa bằng `Backspace` và ký tự gửi qua hàng đợi phím. |
+| **AutoCAD, UltraViewer, Telegram, Zed** | Nhớ từ theo phím đã gõ, sửa bằng `Backspace` và ký tự gửi qua hàng đợi phím. Riêng Telegram, khi con trỏ được đưa về cuối một từ cũ, từ đó được đọc qua UI Automation. |
 
 <a id="go-cai-dat"></a>
 
