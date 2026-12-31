@@ -10,7 +10,7 @@ use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, KEYEVENTF_EXTENDEDKEY, VK_BACK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, KEYEVENTF_EXTENDEDKEY, VK_BACK, VK_RETURN, VK_SPACE};
 use windows::Win32::UI::WindowsAndMessaging::{WM_RENDERALLFORMATS, WM_RENDERFORMAT};
 use windows_core::PWSTR;
 use wingosen_typing::{ComingBack, PasteWatch};
@@ -128,7 +128,7 @@ pub fn start(erase: usize, text: &str, watch: Option<(usize, usize, PasteWatch)>
     HOLDING.set(true);
     let sent = send(&paste_keys(erase));
     config::log(&format!("paste macro: {} units, {} formats kept, keys sent: {sent}", text.encode_utf16().count(), saved.len()));
-    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, as_keys: config::listed_as_keys(), read: None, shown: None, settled: false }));
+    PASTE.set(Some(Paste { started: t, timer, foreground, focus, saved, as_keys: config::listed_as_keys() || config::listed_sent_keys(), read: None, shown: None, settled: false }));
     true
 }
 
@@ -216,11 +216,24 @@ pub fn came_back(vk: usize) -> bool {
     })
 }
 
+/// Whether a key without a scan code is one of the user's sent on, in an app
+/// whose words are rewritten with queued keys, which have none either.
+/// `rewriting`: some of those are still on their way. They hold no letters.
+pub fn sent_on(vk: usize, rewriting: bool) -> bool {
+    let either = [VK_BACK, VK_SPACE, VK_RETURN].iter().any(|k| k.0 as usize == vk);
+    SENT.with_borrow_mut(|sent| {
+        let users = sent.expects(vk as u16) && !(rewriting && either);
+        // Else `came_back` counts it.
+        if users && !HOLDING.get() {
+            sent.went_down(vk as u16);
+        }
+        users
+    })
+}
+
 /// A key without a scan code was let go.
 pub fn came_up(vk: usize) {
-    if HOLDING.get() {
-        SENT.with_borrow_mut(|sent| sent.came_up(vk as u16));
-    }
+    SENT.with_borrow_mut(|sent| sent.came_up(vk as u16));
 }
 
 /// Sends the held keys on. Keys typed meanwhile are held too, until these

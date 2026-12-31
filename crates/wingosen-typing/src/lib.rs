@@ -2194,6 +2194,11 @@ impl ConsoleTail {
         trailing_word(&self.text).unwrap_or("")
     }
 
+    /// What was typed before the caret, as far as it is known.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     /// Whether the text ends with `run`, known to begin a word: a space or
     /// the start of the line is before it.
     pub fn ends_with_word(&self, run: &str) -> bool {

@@ -257,18 +257,25 @@ pub fn listed_console() -> bool {
     list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
 }
 
-/// Apps listed in SentKeysProcs (default AutoCAD and UltraViewer) show neither
-/// their text nor a composition: AutoCAD crashed on one in its command line
-/// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
-/// The word is kept from the keys, as in a console, and rewritten with
-/// Backspaces and characters queued with SendInput.
+/// Apps listed in SentKeysProcs (default AutoCAD, UltraViewer and Telegram) do
+/// not show their text, and take a composition badly or not at all: AutoCAD
+/// crashed on one in its command line and shows none of its letters in MTEXT
+/// (reported by VietTelex and Goxvi). The word is kept from the keys, as in a
+/// console, and rewritten with Backspaces and characters queued with SendInput.
 /// UltraViewer's remote window takes no composition either: Windows showed
 /// one in a box of its own, and the text reached the other machine at Enter.
 /// It passes queued keys on.
-const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe";
+/// Telegram's search leaves a composition out of what it looks for, so nothing
+/// was found until the word ended (#384).
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe ultraviewer_desktop.exe telegram.exe";
 
 pub fn listed_sent_keys() -> bool {
     listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
+}
+
+/// Telegram Desktop, whatever the lists say: it cuts a long typed text.
+pub fn telegram() -> bool {
+    runs_as("telegram.exe")
 }
 
 /// Photo and video editors whose shortcuts are plain letters: a letter that
