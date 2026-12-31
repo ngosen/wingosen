@@ -149,12 +149,14 @@ fn backspace_over_a_stray_tone_brings_the_word_back() {
         ("boxers<", "boxer"),
         ("laser<", "lase"),
         ("beefy<s ", "beefs "),
+        ("major<", "majo"),
+        ("Major<", "Majo"),
         ("offers<", "ofer"),
     ];
-    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("nguoi721<", "người"), ("viet655<", "viet65"), ("A60<", "A6"), ("A60<2", "A62")];
+    let vni = [("d9uoc752<", "được"), ("viet652<", "việt"), ("nguoi721<", "người"), ("viet655<", "viet65"), ("A60<", "A6"), ("A60<2", "A62"), ("AT12<<", "AT"), ("D9UOC752<", "D9UOC75")];
     // The same tone by its other key.
     let both = [("tieengs1<", "tieengs"), ("viet65j<", "viet65"), ("tieengs2<", "tiền"), ("dduowcj2<", "được")];
-    for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..]), ("Telex + VNI", &both[..])] {
+    for (method, cases) in [("Telex", &telex[..]), ("VNI", &vni[..]), ("Telex + VNI", &both[..]), ("Microsoft layout", &[("A55<", "A")][..])] {
         let _turn = turn(method);
         let store = store(&format!("stray-{}", method.len()));
         for &(keys, text) in cases {

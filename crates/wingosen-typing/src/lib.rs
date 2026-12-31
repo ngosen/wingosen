@@ -1364,12 +1364,22 @@ impl Word {
     }
 
     /// Whether the last key is a tone other than the one `word` has, and the word lost its own to
-    /// it. The engine's Backspace gives some of these words back as keys ("nguowifs").
+    /// it. The engine's Backspace gives some of these words back as keys ("nguowifs"). Not where
+    /// the keys were meant: an English word ("major") and capitals with digits ("AT12").
     fn is_stray_tone(&self, word: &str) -> bool {
-        let Some(Key::Char(key)) = self.keys.as_deref().and_then(<[Key]>::last) else { return false };
-        let typed = retone::tone_of_key(*key);
+        let Some(&Key::Char(key)) = self.keys.as_deref().and_then(<[Key]>::last) else { return false };
+        // Its digits are other tones, and it is no longer offered.
+        if self.built_with.as_ref().is_some_and(|s| s.input_method == "Microsoft layout") {
+            return false;
+        }
+        let typed = retone::tone_of_key(key);
         let had = retone::tone_of(word);
-        typed.is_some() && had.is_some() && typed != had && retone::tone_of(&self.shown).is_none()
+        typed.is_some()
+            && had.is_some()
+            && typed != had
+            && retone::tone_of(&self.shown).is_none()
+            && (key.is_alphabetic() || word.chars().any(char::is_lowercase))
+            && !lists::is_common_english(&self.shown)
     }
 
     /// Whether the keys before the last one make `word` with short typing on
