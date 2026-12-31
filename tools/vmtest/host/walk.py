@@ -122,7 +122,7 @@ def reset(**values):
     rows = ''.join(f"Set-ItemProperty $K {n} {v!r} -Type {'DWord' if isinstance(v, int) else 'String'}; "
                    for n, v in values.items())
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','FixMisspellings','LearnDiacritics','GuessDiacritics',"
-         "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
+         "'KeepAfter','AutoNonVnRestore','DropExtraKeys','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
          "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeLineStart','CapitalizeStartOfText','Macros','MacrosInEnglish',"
          "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
          "'ConvertFrom','ConvertTo','ConvertCase','ConvertStripDiacritics','ConvertHotkey','UpdateCheck','Log'){"
@@ -184,6 +184,7 @@ def save():
                            ('Nâng cao', [('Sửa lỗi hỏi, ngã', 'FixMisspellings', 'unset 0 unset'),
                                          ('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
                                          ('Giữ nguyên từ không phải tiếng Việt', 'AutoNonVnRestore', 'unset 0 unset'),
+                                         ('Tự bỏ phím thừa và thêm dấu cách', 'DropExtraKeys', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
         u(f"Go '{page}'; $x=Pat 'Bảng mã và cách bỏ dấu' $E; if($x){{$x.Expand()}}")

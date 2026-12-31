@@ -82,7 +82,8 @@ Linux; `ui/` places, draws and answers for it.
   the window is.
   - Sửa chữ: "Sửa lỗi hỏi, ngã" (FixMisspellings, on by default as on Linux), "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
     lần; disabled while not learning), "Giữ nguyên từ không phải tiếng Việt" (AutoNonVnRestore, on as on Linux), "Ưu tiên từ tiếng Anh trùng phím" (PreferEnglish, off as on Linux;
-    disabled without Telex or restoring, and its line says so), and Phím chốt chữ.
+    disabled without Telex or restoring, and its line says so), "Tự bỏ phím thừa và thêm dấu cách" (DropExtraKeys, on
+    as on Linux; disabled without restoring, and its line says so), and Phím chốt chữ.
     With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
     from its sentence, as the core does not tie its guesses to this switch, so the line says so.
   - Bảng mã và cách bỏ dấu: OutputCharset (Unicode, TCVN3 (ABC), VNI Windows) and ModernStyle. The group's line names
