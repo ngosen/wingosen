@@ -36,6 +36,12 @@ impl ComingBack {
         }
     }
 
+    /// Whether `vk` going down is the next of them, or the last one asked
+    /// about again.
+    pub fn expects(&self, vk: u16) -> bool {
+        self.keys.get(self.down) == Some(&vk) || (!self.up && self.down.checked_sub(1).is_some_and(|i| self.keys[i] == vk))
+    }
+
     pub fn any(&self) -> bool {
         !self.keys.is_empty()
     }
@@ -87,6 +93,21 @@ mod tests {
         keys.went_down(O);
         keys.went_down(O);
         assert!(keys.all_in());
+    }
+
+    #[test]
+    fn only_the_next_key_is_expected() {
+        let mut keys = ComingBack::default();
+        assert!(!keys.expects(O));
+        keys.sent([O, I]);
+        assert!(keys.expects(O) && !keys.expects(I));
+        keys.went_down(O);
+        assert!(keys.expects(O) && keys.expects(I), "asked about again, or the next");
+        keys.came_up(O);
+        assert!(!keys.expects(O) && keys.expects(I));
+        keys.went_down(I);
+        keys.came_up(I);
+        assert!(!keys.expects(O) && !keys.expects(I));
     }
 
     #[test]

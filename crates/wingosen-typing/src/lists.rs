@@ -9,6 +9,11 @@ use ngosen_bamboo::typing::{LetterCase, Lists, convert_text};
 
 // From ngosen/ngosen data/ at the pinned commit; tools/word-lists.sh refreshes them.
 const ENGLISH: &str = include_str!("../data/english-common.txt");
+
+/// Whether `word` is on the list of common English words.
+pub(crate) fn is_common_english(word: &str) -> bool {
+    ENGLISH.lines().any(|line| line.eq_ignore_ascii_case(word))
+}
 const KEEP: &str = include_str!("../data/keep-words.txt");
 
 static BUILT_IN: OnceLock<Lists> = OnceLock::new();
