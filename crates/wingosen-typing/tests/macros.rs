@@ -443,3 +443,33 @@ fn a_text_with_lines_is_only_ever_pasted() {
     set_macros(false, true, vec!["mtn\ta\nb".into()]);
     assert_eq!(shown_after("mtn").end_pastes(), None);
 }
+
+#[test]
+fn a_word_end_that_expands_a_macro_is_told_from_other_changes() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    let ends = |keys: &str, end| {
+        let mut w = Word::new();
+        type_keys(&mut w, keys);
+        let expands = w.end_expands(end);
+        // The word is as it was: it still ends the same way.
+        assert_eq!(w.end_expands(end), expands, "{keys}");
+        expands
+    };
+    assert!(ends("vn", Some(' ')));
+    assert!(ends("vn", Some('.')));
+    assert!(ends("vn", None));
+    // An English word brought back is a change, but no macro.
+    let mut w = Word::new();
+    type_keys(&mut w, "less");
+    assert!(w.end_changes(' ') && !w.end_expands(Some(' ')));
+    assert!(!ends("nam", Some(' ')));
+    assert!(!ends("", Some(' ')));
+    let mut w = Word::new();
+    type_keys(&mut w, "vn");
+    w.set_macros_here(false);
+    assert!(!w.end_expands(Some(' ')));
+    w.set_macros_here(true);
+    assert_eq!(w.type_key(' ', "vn"), "Việt Nam ");
+    set_macros(false, true, Vec::new());
+}

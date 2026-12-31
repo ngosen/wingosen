@@ -63,6 +63,7 @@ function Uninstall-MachinePart {
     Write-Step 'closing the program'
     # First: a removal that stops halfway is never taken as installed.
     Remove-MachinePartDone
+    Unregister-SignInTask
     $settingsLeft = Remove-SettingsWindow
     $settingsLeft += Remove-DiacriticsFiles
     Write-Step 'unregistering the input method'

@@ -70,13 +70,18 @@ pub fn set_asked() {
     let _ = registry::set_user_value(NGOSEN, ASKED, &Value::dword(0));
 }
 
-/// Whether US English is all the user types besides Ngó Sen, so that Windows shows no language
-/// next to the clock once Ngó Sen is alone.
+/// Whether US English is all the user types besides Ngó Sen.
 pub fn english_only() -> bool {
     let put_away = user_value(&format!(r"{NGOSEN}\WindowsInputMethods"), "Removed").and_then(|v| v.as_list());
     // The installer's own English, for a list of Vietnamese alone.
     let added = user_value(NGOSEN, "AddedEnglish").is_some();
     put_away.is_none_or(|l| l.is_empty()) && !added && switching::english_only(&languages())
+}
+
+/// Whether one language would be left with Ngó Sen alone, so that Windows shows none next to the clock.
+/// The Vietnamese keyboards the installer put away do not come back for it.
+pub fn one_language_alone() -> bool {
+    !vietnamese_windows() && switching::english_only(&languages())
 }
 
 pub fn all() -> Vec<Check> {
@@ -753,6 +758,30 @@ pub fn put_keyboard_back() -> bool {
 }
 
 /// The same under English, in the style it was in: only `Alone` has the user's plain keyboards saved.
+/// Moves a keyboard list left in the style that is no longer offered, beside Windows' US keyboard, to
+/// Ngó Sen alone. Left as it is beside another layout, which the user types with. Whether nothing is
+/// left to do.
+pub fn merge_styles() -> bool {
+    let languages = languages();
+    let said = |n| registry::set_user_value(NGOSEN, "OneStyle", &Value::dword(n)).is_ok();
+    if switching::style(&languages) != Some(Style::English) || !switching::merges(&languages) {
+        return said(1);
+    }
+    let (language, layout) = toggles();
+    let key = switching::key(Style::English, &language, &layout);
+    // As when the user picks it: Win+Space alone would leave no key. A key of the user's own that
+    // another program holds is no key.
+    let (own, lost) = own_key();
+    let key = switching::key_after(Style::English, Style::Alone, key, own.is_some() && !lost);
+    // 2 before the list changes: the tray tells of the move as soon as it sees it.
+    let done = said(2) && set_switching(Style::English, Some(Style::Alone), key);
+    if !done {
+        // 0: the next sign-in tries again.
+        said(0);
+    }
+    done
+}
+
 pub fn put_back_under_english() -> bool {
     if in_user_list() {
         return true;
@@ -917,6 +946,16 @@ pub fn report() -> String {
         let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");
         format!("  {}: off {}, method {}, charset {}", r.exe, r.off, or_all(r.method), or_all(r.charset))
     }));
+    // What the switch key check goes by: enough to tell a wrong state from a report.
+    lines.push("[Keyboards]".into());
+    let get = |name| user_value(TOGGLE, name).and_then(|v| v.as_text()).unwrap_or_else(|| "-".into());
+    lines.push(format!("  Windows keys: language {}, layout {}, old {}", get("Language Hotkey"), get("Layout Hotkey"), get("Hotkey")));
+    let ours = |name| user_value(NGOSEN, name).and_then(|v| v.as_text()).filter(|v| !v.is_empty()).unwrap_or_else(|| "-".into());
+    lines.push(format!("  Ngó Sen keys: taken {}, own {}", ours("SwitchTapTaken"), ours("SwitchHotkey")));
+    for (language, tips) in languages() {
+        let tips: Vec<String> = tips.iter().map(|t| if switching::our_tip(&[t.clone()]).is_some() { format!("{}:Ngó Sen", &t[..4]) } else { t.clone() }).collect();
+        lines.push(format!("  {language}: {}", tips.join(", ")));
+    }
     lines.push("[Apps, from the log]".into());
     match app_lines() {
         None => lines.push("  (no log)".into()),

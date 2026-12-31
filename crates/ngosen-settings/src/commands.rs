@@ -23,6 +23,8 @@ pub fn run(args: &[String]) -> Option<bool> {
         // From the tray, when something wrote over Windows' keyboard list.
         ["--put-keyboard-back", "en"] => Some(checks::put_back_under_english()),
         ["--put-keyboard-back", ..] => Some(checks::put_keyboard_back()),
+        // From the tray, once after an update.
+        ["--one-style", ..] => Some(checks::merge_styles()),
         ["--report", file, ..] => {
             ui::start_com();
             Some(std::fs::write(file, checks::report()).is_ok())
