@@ -1138,6 +1138,19 @@ impl TextService_Impl {
         }
     }
 
+    /// With an edit mode set by hand `compose_in_chromium` reads no field: tells an address bar at
+    /// each word's start all the same, as a dot joins words there.
+    fn read_forced_address(&self, ctx: &ITfContext) {
+        let forced = {
+            let inner = self.inner.borrow();
+            inner.mode != EditMode::Auto && !inner.chromium_composes && inner.composition.is_none() && inner.word.shown().is_empty()
+        };
+        if forced && config::browser_process() {
+            let url = self.url_field(ctx);
+            self.inner.borrow_mut().url_fields.insert(ctx_id(ctx), url);
+        }
+    }
+
     /// Whether this is a Firefox page, which composes (`compose_in_chromium`).
     fn firefox_composes(&self) -> bool {
         self.inner.borrow().chromium_composes && imm::focus().is_some_and(imm::is_mozilla)
@@ -1182,6 +1195,7 @@ impl TextService_Impl {
         };
         let console = self.console_on();
         let terminal = console || self.web_terminal_here();
+        self.read_forced_address(ctx);
         let mut inner = self.inner.borrow_mut();
         // Apps typed into with keys (Telegram) hold messages, not commands.
         let commands = console && inner.fixes_commands && !inner.sent_keys && !private && !keyboard_disabled(ctx);

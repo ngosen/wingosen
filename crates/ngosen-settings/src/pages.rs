@@ -294,7 +294,8 @@ impl State {
         "Chưa chạy được khi gõ tiếng Anh: ở trang Gõ chữ, đổi Cách chuyển Anh/Việt sang Chỉ Ngó Sen."
     }
     fn guesses(&self) -> bool {
-        self.is_on("FixTypos") || self.is_on("GuessDiacritics")
+        let app = |r: &AppRule| !r.off && r.fixes_typos == Some(true);
+        self.is_on("FixTypos") || self.is_on("GuessDiacritics") || self.rules.iter().any(app)
     }
 }
 
@@ -505,7 +506,7 @@ fn typing(s: &State) -> Vec<Block> {
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
     } else {
-        "Chỉ học khi bật Sửa lỗi trượt phím ở trên, hoặc Đoán dấu ở trang Nâng cao."
+        "Chỉ học khi bật Sửa lỗi trượt phím (ở trên hoặc riêng cho một app), hoặc Đoán dấu ở trang Nâng cao."
     };
     // On, which is how it is installed, one line is enough: what turning
     // it off costs is told once it is off, and the page fits the window.
@@ -1288,6 +1289,12 @@ mod tests {
         assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chỉ dùng khi"));
         s.vietnamese = None;
         assert!(help(&page(&s, 0, None), "Gõ tiếng Việt").contains("chưa chạy"));
+        // One app that fixes typos learns too.
+        let mut s = defaults();
+        s.rules = apps::rules(&["a.exe\t\t\t\tA\tfix".into()]);
+        assert!(help(&page(&s, 0, None), "Học từ chữ bạn gõ").starts_with("Để đoán"));
+        s.rules = apps::rules(&["a.exe\toff\t\t\tA\tfix".into(), "b.exe\t\t\t\tB\tkeep".into()]);
+        assert!(help(&page(&s, 0, None), "Học từ chữ bạn gõ").starts_with("Chỉ học khi"));
     }
 
     #[test]

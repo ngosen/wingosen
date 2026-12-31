@@ -43,7 +43,7 @@ const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe";
 /// The ConsoleProcs in use, a space-separated list of programs to treat as consoles. Early test
 /// installs wrote the default of their time, which nobody chose.
 pub fn console_procs(saved: Option<&str>) -> &str {
-    saved.filter(|l| *l != "alacritty.exe").unwrap_or(CONSOLE_PROCS)
+    saved.filter(|l| !l.eq_ignore_ascii_case("alacritty.exe")).unwrap_or(CONSOLE_PROCS)
 }
 
 /// Consoles hand text to programs that read Unicode, so they always get it. `saved` is ConsoleProcs.
