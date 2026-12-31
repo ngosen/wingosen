@@ -70,13 +70,18 @@ pub fn set_asked() {
     let _ = registry::set_user_value(NGOSEN, ASKED, &Value::dword(0));
 }
 
-/// Whether US English is all the user types besides Ngó Sen, so that Windows shows no language
-/// next to the clock once Ngó Sen is alone.
+/// Whether US English is all the user types besides Ngó Sen.
 pub fn english_only() -> bool {
     let put_away = user_value(&format!(r"{NGOSEN}\WindowsInputMethods"), "Removed").and_then(|v| v.as_list());
     // The installer's own English, for a list of Vietnamese alone.
     let added = user_value(NGOSEN, "AddedEnglish").is_some();
     put_away.is_none_or(|l| l.is_empty()) && !added && switching::english_only(&languages())
+}
+
+/// Whether one language would be left with Ngó Sen alone, so that Windows shows none next to the clock.
+/// The Vietnamese keyboards the installer put away do not come back for it.
+pub fn one_language_alone() -> bool {
+    !vietnamese_windows() && switching::english_only(&languages())
 }
 
 pub fn all() -> Vec<Check> {
