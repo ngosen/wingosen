@@ -207,8 +207,12 @@ struct Broken {
 }
 
 impl Broken {
-    /// The caret, when nothing is selected and it is right behind the word.
+    /// The caret, when it is the only one, nothing is selected and it is right behind the word.
     fn caret(&self, ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
+        // Other carets would be lost when this one is put back.
+        if edit::selection_count(ctx, ec)? != 1 {
+            return Ok(None);
+        }
         let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
         if !edit::is_empty(&sel, ec)? {
             return Ok(None);
