@@ -24,7 +24,7 @@ enum Step {
 pub struct Welcome {
     pick: Style,
     /// Windows would show no language next to the clock with Ngó Sen alone.
-    english_only: bool,
+    no_label: bool,
     step: Step,
 }
 
@@ -33,10 +33,9 @@ const STYLES: [Style; 2] = [Style::Alone, Style::Windows];
 
 impl Welcome {
     pub fn new() -> Welcome {
-        let english_only = checks::english_only();
         Welcome {
-            pick: if english_only { Style::Alone } else { Style::Windows },
-            english_only,
+            pick: if checks::english_only() { Style::Alone } else { Style::Windows },
+            no_label: checks::one_language_alone(),
             step: Step::Asking { failed: false },
         }
     }
@@ -182,7 +181,7 @@ fn fit_once(hwnd: HWND) {
 }
 
 pub fn lay(p: &mut Pen) {
-    let Some((pick, english_only, step)) = p.app.welcome.as_ref().map(|w| (w.pick, w.english_only, w.step)) else {
+    let Some((pick, no_label, step)) = p.app.welcome.as_ref().map(|w| (w.pick, w.no_label, w.step)) else {
         return;
     };
     let (k, title) = (p.app.look, p.app.welcome.as_ref().map_or("", Welcome::title));
@@ -194,11 +193,11 @@ pub fn lay(p: &mut Pen) {
         told(p, pick, restart);
     } else {
         let alone =
-            "Quên bật tiếng Việt thì bấm Ctrl+Shift, “tieengs” thành “tiếng”. Trong Cài đặt, kiểu này tên là “Chỉ Ngó Sen”.";
-        option(p, Style::Alone, pick, "Giống UniKey", "Ctrl+Shift", alone, !english_only);
+            "Cách dùng giống UniKey. Quên bật tiếng Việt thì bấm Ctrl+Shift, “tieengs” thành “tiếng”.";
+        option(p, Style::Alone, pick, Style::Alone.name(), "Ctrl+Shift", alone, !no_label);
         p.y += p.px(8);
         let windows = "Hợp với máy gõ thêm tiếng Nhật, Hàn, Trung. Không có gõ tắt khi gõ tiếng Anh, cũng không sửa được chữ gõ lúc quên bật tiếng Việt.";
-        option(p, Style::Windows, pick, "Theo Windows", "Win+Space", windows, true);
+        option(p, Style::Windows, pick, Style::Windows.name(), "Win+Space", windows, true);
         p.y += p.px(20);
         p.rule(k.hair);
         let (note, color) = match step {
