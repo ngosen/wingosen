@@ -338,7 +338,7 @@ pub struct Word {
     /// puts the words back as typed.
     slipped: bool,
     /// The word the last key broke by showing its keys, "phải" before the b
-    /// of "fairb": Backspace right after brings it back, see `note_broken`.
+    /// of "fairb", or of "duơcf": Backspace right after brings it back, see `note_broken`.
     broken: Option<String>,
     /// What the field shows if the host cannot write that move and keeps
     /// the key as typed: the text before the word, reversed, and the word.
@@ -1339,35 +1339,56 @@ impl Word {
     }
 
     /// Remembers `word` as shown before the last key, when that key put the
-    /// word's keys in its place and the engine's Backspace brings it back: a
-    /// stray key after a short word ("fairb"), not a letter the app would
-    /// delete just as well. Only a word short typing made: after "aass" the
-    /// engine's Backspace gives "ấ" too, but the s was typed to undo it. After
-    /// a short word a repeated tone key ("fairr") is a stray key like any
-    /// other, as on Linux. A word read from the field has no keys to tell by
-    /// and is left alone.
-    fn note_broken(&mut self, word: String) {
+    /// word's keys in its place and Backspace should bring it back: a tone
+    /// the word did not take ("dduowcjf"), or any stray key after a word short
+    /// typing made ("fairb"), not a letter the app would delete just as well.
+    /// Not the tone the word has: after "aass" the engine's Backspace gives
+    /// "ấ" too, but the s was typed to undo it; nor a letter that made an
+    /// English word ("beefy"). After a short word a repeated tone key
+    /// ("fairr") is a stray key like any other, as on Linux. A word read from
+    /// the field has no keys to tell by and is left alone; for one just
+    /// `reopened` the engine knows.
+    fn note_broken(&mut self, word: String, reopened: bool) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
-        if word.is_empty() || one_less == word || self.keys.is_none() || self.legacy() {
+        if word.is_empty() || one_less == word || (self.keys.is_none() && !reopened) || self.legacy() {
             return;
         }
-        if !self.built_with.as_ref().is_some_and(|s| s.short_finals || s.short_onsets) {
-            return;
-        }
-        let peek = self.typing().peek(Key::Backspace);
-        if peek.took
-            && peek.commit.is_empty()
-            && format!("{}{}", self.committed, peek.preedit) == word
-            && self.was_short(&peek.preedit)
-        {
+        let gives_back = || {
+            let peek = self.typing.as_ref()?.peek(Key::Backspace);
+            let same = peek.took && peek.commit.is_empty() && format!("{}{}", self.committed, peek.preedit) == word;
+            Some(same && (reopened || self.was_short(&peek.preedit)))
+        };
+        if self.is_stray_tone(&word) || gives_back() == Some(true) {
             self.broken = Some(word);
         }
+    }
+
+    /// Whether the last key is a tone other than the one `word` has, and the word lost its own to
+    /// it. The engine's Backspace gives some of these words back as keys ("nguowifs"). Not where
+    /// the keys were meant: an English word ("major") and capitals with digits ("AT12").
+    fn is_stray_tone(&self, word: &str) -> bool {
+        let Some(&Key::Char(key)) = self.keys.as_deref().and_then(<[Key]>::last) else { return false };
+        // Its digits are other tones, and it is no longer offered.
+        if self.built_with.as_ref().is_some_and(|s| s.input_method == "Microsoft layout") {
+            return false;
+        }
+        let typed = retone::tone_of_key(key);
+        let had = retone::tone_of(word);
+        typed.is_some()
+            && had.is_some()
+            && typed != had
+            && retone::tone_of(&self.shown).is_none()
+            && (key.is_alphabetic() || word.chars().any(char::is_lowercase))
+            && !lists::is_common_english(&self.shown)
     }
 
     /// Whether the keys before the last one make `word` with short typing on
     /// and something else with it off.
     fn was_short(&self, word: &str) -> bool {
         let (Some(settings), Some(lists)) = (&self.built_with, &self.lists_with) else { return false };
+        if !settings.short_finals && !settings.short_onsets {
+            return false;
+        }
         let Some([keys @ .., _]) = self.keys.as_deref() else { return false };
         let typed = |settings: &TypingSettings| {
             let mut t = Typing::new(settings, lists);
@@ -1386,21 +1407,23 @@ impl Word {
         if !before.ends_with(&self.shown) {
             return None;
         }
+        let shown = self.shown.clone();
         let t = self.typing();
         t.key(Key::Backspace);
         let commit = t.take_commit();
         let preedit = t.preedit().to_owned();
-        if !commit.is_empty() || format!("{}{preedit}", self.committed) != word {
+        if commit.is_empty() && format!("{}{preedit}", self.committed) == word {
+            match &mut self.keys {
+                Some(keys) => _ = keys.pop(),
+                None => self.reopened = true,
+            }
+        } else if self.keys.is_none() || !self.back(&word) {
             // The engine no longer holds what the field shows.
-            let shown = self.shown.clone();
             self.resync(&shown);
             return None;
         }
-        if let Some(keys) = &mut self.keys {
-            keys.pop();
-        }
         self.end_peeked = None;
-        let (delete, insert) = suffix_edit(&self.shown, &word);
+        let (delete, insert) = suffix_edit(&shown, &word);
         let insert = insert.to_owned();
         self.shown = word;
         Some((delete, insert))
@@ -2010,7 +2033,7 @@ impl Word {
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.take_up_new_lists();
         self.sync(before);
-        self.reopened = false;
+        let reopened = std::mem::take(&mut self.reopened);
         // The engine types this key: the field will not show it as the app's.
         self.announced = None;
         self.back = None;
@@ -2098,7 +2121,7 @@ impl Word {
                 // what the next key's `before` will be.
                 let word = std::mem::replace(&mut self.shown, self.out.clone());
                 if commit.is_empty() && change.is_none() && !is_append(&word, &self.out, ch) && !ends {
-                    self.note_broken(word);
+                    self.note_broken(word, reopened);
                 }
                 return &self.out;
             }
