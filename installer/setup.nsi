@@ -139,7 +139,7 @@ Section
     !insertmacro MUI_HEADER_TEXT "Đã cài xong" "Ngó Sen đã có trên máy này."
     ${If} $1 = ${EXIT_DONE}
     ${AndIf} $Updating == 1
-      ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2 "Đã cập nhật Ngó Sen lên ${VERSION}.$\r$\n$\r$\nỨng dụng đang mở vẫn dùng bản cũ, kể cả trình duyệt chạy ngầm. Hãy khởi động lại máy để mọi ứng dụng dùng bản mới.$\r$\n$\r$\nKhởi động lại ngay bây giờ?" IDYES`
+      ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2 "Đã cập nhật Ngó Sen lên ${VERSION}.$\r$\n$\r$\nBạn vẫn gõ bình thường. Ứng dụng đang mở sẽ dùng bản mới sau khi bạn đóng hẳn rồi mở lại, hoặc khởi động lại máy lúc nào tiện.$\r$\n$\r$\nKhởi động lại ngay bây giờ?" IDYES`
         Reboot
       ${EndIf}
     ${ElseIf} $1 = ${EXIT_DONE}
