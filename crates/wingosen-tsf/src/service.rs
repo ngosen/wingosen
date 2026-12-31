@@ -237,6 +237,11 @@ fn clicks_now() -> Clicks {
     if clickwatch::start() { (clickwatch::starts(), clickwatch::client_presses()) } else { CLICKS_UNKNOWN }
 }
 
+/// Click-watch starts, and clicks and wheel turns: a click between two starts was not seen.
+fn console_clicks() -> (u32, u32) {
+    (clickwatch::starts(), clickwatch::count())
+}
+
 /// Whether the caret, with nothing selected, is at `at`.
 fn caret_is_at(ctx: &ITfContext, ec: u32, at: &ITfRange) -> bool {
     edit::selection(ctx, ec).ok().flatten().is_some_and(|sel| {
@@ -563,8 +568,8 @@ struct Inner {
     key_seen: bool,
     /// Whether consoles type directly (`config::console_del`).
     console_del: bool,
-    /// Clicks seen when the console tail was last trusted.
-    console_clicks: u32,
+    /// `console_clicks` when the console tail was last trusted.
+    console_clicks: (u32, u32),
     /// Mouse presses seen when the word's keys were last trusted, see
     /// `check_clicks`.
     word_presses: u32,
@@ -739,7 +744,7 @@ impl TextService {
                 composition: None,
                 key_seen: false,
                 console_del: false,
-                console_clicks: 0,
+                console_clicks: (0, 0),
                 word_presses: 0,
                 word_watch: 0,
                 word_document: None,
@@ -2167,7 +2172,7 @@ impl TextService_Impl {
         forms.retain(|f| f.starts_with(&run[..lead]));
         let mut inner = self.inner.borrow_mut();
         // A click or the wheel may have moved the caret since.
-        if inner.console_clicks != clickwatch::count() {
+        if inner.console_clicks != console_clicks() {
             return None;
         }
         let shown = forms.into_iter().find(|f| inner.tail.ends_with_word(f))?;
@@ -2181,7 +2186,7 @@ impl TextService_Impl {
         let Some(edit) = edit else { return false };
         let to = edit.written();
         // A click since the key was claimed may have moved the caret.
-        if self.inner.borrow().console_clicks != clickwatch::count() {
+        if self.inner.borrow().console_clicks != console_clicks() {
             return false;
         }
         let text = console_rewrite(&edit.key, &to, self.console_erase_for(&edit.key, &to));
@@ -2801,7 +2806,7 @@ impl TextService_Impl {
             // watch word ends are left alone.
             let watched = clickwatch::start();
             // Wheel turns too: a terminal app (Vim) may move its cursor on them.
-            let clicks = clickwatch::count();
+            let clicks = console_clicks();
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             if !watched && letter.is_none() {
@@ -3611,7 +3616,7 @@ impl TextService_Impl {
         if !crate::old_word::settled() || !marks() || crate::convert_key::paste::holding() || !self.console_on() {
             return;
         }
-        let clicks = clickwatch::count();
+        let clicks = console_clicks();
         {
             let inner = self.inner.borrow();
             if (clicks == inner.console_clicks && !inner.tail.unknown()) || inner.sent.on_the_way(now_ms()) {
@@ -3721,7 +3726,7 @@ impl TextService_Impl {
             && !(inner.sent_keys && imm::in_command_box())
             && !modifier_down()
             && clickwatch::start()
-            && clickwatch::count() == inner.console_clicks
+            && console_clicks() == inner.console_clicks
     }
 
     /// See `Plan::CommandBack`. False wrote nothing: the Backspace is still the console's to get.
