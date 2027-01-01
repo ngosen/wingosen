@@ -24,3 +24,13 @@ fn vni_digits_left_in_a_word_are_given_back() {
     assert_eq!(line.take_back(&mut w), Some((8, "được".to_owned())));
     assert_eq!(line.word(), "được");
 }
+
+#[test]
+fn a_rewrite_of_a_word_with_digits_is_followed() {
+    let (mut w, mut line) = (Word::new(), KeptLine::default());
+    line.follow(&mut w, "d9uoc752");
+    line.wrote("d9uoc752", "được ");
+    assert!(line.shown_in("xin được "));
+    line.follow(&mut w, "");
+    assert!(!line.shown_in("xin "));
+}

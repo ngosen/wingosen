@@ -23,6 +23,7 @@ impl KeptLine {
         // A key of the input method the app typed as it is (VNI's digits): only the word is known.
         if !shown.chars().all(is_word_char) {
             self.reset();
+            shown.chars().for_each(|c| self.text.push(c));
             return word.sync(shown);
         }
         if self.text.word() != shown {
@@ -58,8 +59,9 @@ impl KeptLine {
 
     /// `old`, the word before the caret, was rewritten to `new`.
     pub fn wrote(&mut self, old: &str, new: &str) {
-        if self.text.word() == old {
-            self.text.replace_word(new);
+        // With digits in it (VNI), it is no word to the text, see `follow`.
+        if self.text.word() == old || (!old.is_empty() && self.text.text() == old) {
+            self.text.replace_end(old, new);
             self.written = new.to_owned();
         } else {
             self.reset();

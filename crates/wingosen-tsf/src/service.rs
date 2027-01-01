@@ -5823,7 +5823,11 @@ impl TextService_Impl {
 
     /// Brings back what the key right before this Backspace changed, sent straight to the window as
     /// in `type_as_keys`. False leaves the Backspace to the app.
-    fn take_back_as_keys(&self) -> bool {
+    fn take_back_as_keys(&self, ctx: &ITfContext) -> bool {
+        // Planned at the key's test: the caret may have moved since.
+        if !self.shows_own_line(ctx) {
+            return false;
+        }
         let Some(hwnd) = imm::focus() else { return false };
         let back = {
             let mut inner = self.inner.borrow_mut();
@@ -7905,7 +7909,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     done
                 }
                 Plan::TakeBack if self.inner.borrow().as_keys => {
-                    let done = self.take_back_as_keys();
+                    let done = self.take_back_as_keys(ctx);
                     if !done {
                         self.own_key(VK_BACK.0 as usize);
                     }
