@@ -5822,7 +5822,8 @@ impl TextService_Impl {
         let ends = inner.word.is_word_end(ch);
         if let Some(ended) = new.strip_suffix(ch).filter(|_| ends) {
             // The word ended: as after a separator left to the app.
-            let ended = ended.to_owned();
+            // Its last word, when it was split in two.
+            let ended = ended.rsplit(' ').next().unwrap_or(ended).to_owned();
             own_set(&mut inner, String::new());
             inner.own_prev = Some(ended).filter(|w| !w.is_empty());
         } else {

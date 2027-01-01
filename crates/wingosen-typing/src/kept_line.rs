@@ -68,10 +68,7 @@ impl KeptLine {
         self.follow(word, shown);
         if shown.is_empty() {
             word.app_typed_end(end);
-        } else if !word.is_word_end(end) || word.end_changes(end) {
-            // Not written, so the engine must not go on from it.
-            word.moved();
-        } else {
+        } else if word.is_word_end(end) && !word.end_changes(end) {
             word.type_key(end, shown);
         }
         self.text.push(end);

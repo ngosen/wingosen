@@ -34,12 +34,12 @@ fn typed(store: Option<&Store>, options: GuessOptions, keys: &str) -> String {
             continue;
         }
         let word = wingosen_typing::trailing_word(&screen).unwrap().to_owned();
-        let end = ends_word(ch);
+        let end = !ch.is_alphabetic();
         line.follow(&mut w, &word);
         w.set_drop_tail(end);
         w.set_gives_back(end);
         w.set_guess_writes(end);
-        let rewrites = if end { !word.is_empty() && w.end_changes(ch) } else { w.would_change(ch) };
+        let rewrites = if end { ends_word(ch) && !word.is_empty() && w.end_changes(ch) } else { w.would_change(ch) };
         w.expire_take_back();
         if rewrites {
             let new = w.type_key(ch, &word).to_owned();
@@ -94,6 +94,13 @@ fn a_sentence_is_guessed_across_words_the_app_ended() {
 #[test]
 fn a_tone_key_the_word_refused_is_given_back_too() {
     assert_eq!(typed(None, FIX, "dduowcjf<"), "được");
+}
+
+#[test]
+fn a_digit_erased_again_leaves_the_word_its_keys() {
+    for (keys, text) in [("issue1< ", "issue "), ("issue1 ", "isue1 "), ("dduowcj1<f<", "được"), ("issue1 issue ", "isue1 issue ")] {
+        assert_eq!(typed(None, FIX, keys), text, "{keys}");
+    }
 }
 
 #[test]
