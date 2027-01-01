@@ -16,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_BACK, VK_CAPITAL, VK_PACKET,
     VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, KillTimer, SetTimer};
 use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::{
@@ -36,7 +36,7 @@ use windows::Win32::UI::TextServices::{
     TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TF_TMAE_SECUREMODE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, HeldKey, KeyFrom, KeyGoes, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
+use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, HeldKey, KeyFrom, KeyGoes, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun,
     ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Overwrite, OverwriteKey, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -6407,6 +6407,8 @@ impl TextService_Impl {
                 if inner.word.can_take_back() {
                     let left = format!("{}{text}", inner.back_prefix);
                     inner.terminal_back = Some((ctx_id(&ctx2), left, console_clicks()));
+                    // Only one used from here on keeps Backspace from giving the word back.
+                    imm::shortcut_key_used();
                 }
             } else {
                 this.arm_take_back(&ctx2, ec, &text);
@@ -6533,7 +6535,15 @@ impl TextService_Impl {
         inner.word.moved();
         drop(inner);
         // As at Enter (`Plan::TerminalLine`): Backspace right behind the commit would cut it short.
+        let place = || (unsafe { GetForegroundWindow() }, imm::focus(), console_clicks());
+        let before = place();
         std::thread::sleep(TERMINAL_ENTER_WAIT);
+        // The keys go wherever the focus is once they arrive, and with Ctrl held they would be
+        // shortcuts.
+        if place() != before || imm::shortcut_key_used() {
+            config::detail("terminal: not brought back, another place or a shortcut");
+            return false;
+        }
         let done = back.is_some_and(|(delete, insert)| {
             let sent = imm::send_in_order(delete, &insert).is_some();
             if sent {
@@ -6561,9 +6571,6 @@ impl TextService_Impl {
         } else {
             KeyFrom::User
         };
-        if from == KeyFrom::User && modifier_down() {
-            return None;
-        }
         inner.asks_first |= asks;
         let counts = asks || !inner.asks_first;
         match inner.terminal_keys.key(from, counts, now_ms()) {

@@ -8,7 +8,8 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_LWIN, VK_MENU, VK_PACKET, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_SPACE,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::core::{BOOL, PCWSTR, w};
@@ -888,7 +889,15 @@ pub fn sent_again() -> bool {
     unsafe { GetMessageExtraInfo() }.0 as usize == AGAIN
 }
 
-/// Queues a key the user typed once more, behind those already queued, with Shift as it was for it.
+/// Whether Ctrl, Alt or the Windows key is held or was pressed since this was last asked. One still
+/// waiting to be handled counts too, such as the one about to open the Start menu.
+pub fn shortcut_key_used() -> bool {
+    // Every key is asked about: that is what starts the count anew.
+    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().fold(false, |used, k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0 || used)
+}
+
+/// Queues a key the user typed once more, behind those already queued, with Shift, Ctrl and Alt as
+/// they were for it.
 pub fn send_again(vk: usize, lparam: LPARAM) -> bool {
     let extended = if lparam.0 >> 24 & 1 == 1 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
     let press = |vk: VIRTUAL_KEY, scan: u16, flags| {
@@ -899,12 +908,15 @@ pub fn send_again(vk: usize, lparam: LPARAM) -> bool {
     let scan = (lparam.0 >> 16 & 0xFF) as u16;
     let vk = VIRTUAL_KEY(vk as u16);
     let mut inputs = vec![press(vk, scan, extended), press(vk, scan, extended | KEYEVENTF_KEYUP)];
-    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-    let held = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
-    if shift != held {
-        let (before, after) = if shift { (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP) } else { (KEYEVENTF_KEYUP, KEYBD_EVENT_FLAGS(0)) };
-        inputs.insert(0, press(VK_SHIFT, 0, before));
-        inputs.push(press(VK_SHIFT, 0, after));
+    for held in [VK_SHIFT, VK_CONTROL, VK_MENU] {
+        let then = unsafe { GetKeyState(held.0 as i32) } < 0;
+        let now = unsafe { GetAsyncKeyState(held.0 as i32) } < 0;
+        if then != now {
+            let (down, up) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP);
+            let (before, after) = if then { (down, up) } else { (up, down) };
+            inputs.insert(0, press(held, 0, before));
+            inputs.push(press(held, 0, after));
+        }
     }
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
     sent as usize == inputs.len()
