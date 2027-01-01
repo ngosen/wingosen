@@ -664,6 +664,12 @@ impl Word {
         self.command_line = store.cloned();
     }
 
+    /// Whether digits are part of a word on a command line, as in VNI, where they are keys: the
+    /// shell types one that makes no mark itself (`hcao2`). For `ConsoleTail::set_digits_in_words`.
+    pub fn digits_in_words(&mut self) -> bool {
+        self.command_line.is_some() && self.composes_with('1')
+    }
+
     /// Whether `set_command_line` gave a store.
     pub fn on_command_line(&self) -> bool {
         self.command_line.is_some()
@@ -878,7 +884,8 @@ impl Word {
             return;
         }
         let typed = self.app_typed;
-        let word = trailing_word(text).unwrap_or("");
+        let digits = self.digits_in_words();
+        let word = word_on_line(text, digits);
         let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
         // Reads after a word end the app typed (`app_typed_end`), until the
         // next word: the text before it was typed in compositions, which
@@ -2265,6 +2272,8 @@ pub struct ConsoleTail {
     /// A completion list may be open: Enter then picks from it and stays on
     /// the line.
     completing: bool,
+    /// See `Word::digits_in_words`.
+    digits: bool,
 }
 
 impl ConsoleTail {
@@ -2273,7 +2282,7 @@ impl ConsoleTail {
 
     /// The word before the caret, empty when there is none or it is too long.
     pub fn word(&self) -> &str {
-        trailing_word(&self.text).unwrap_or("")
+        word_on_line(&self.text, self.digits)
     }
 
     /// What was typed before the caret, as far as it is known.
@@ -2313,13 +2322,18 @@ impl ConsoleTail {
         }
     }
 
+    /// See `Word::digits_in_words`.
+    pub fn set_digits_in_words(&mut self, on: bool) {
+        self.digits = on;
+    }
+
     pub fn back(&mut self) {
         // Joined to the line before, or what a program put there.
         self.line_start &= self.text.pop().is_some();
     }
 
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { digits: self.digits, ..Self::default() };
     }
 
     /// An arrow or the like went to the console, maybe to an open list.
@@ -2505,6 +2519,17 @@ pub fn ends_as_typed(field: &str, ours: &str) -> bool {
 /// space as the Space typed (`ends_as_typed`). Same length in characters.
 pub fn as_typed(field: &str) -> String {
     field.replace('\u{a0}', " ")
+}
+
+/// The word `text` ends with, empty when there is none or it is too long. With `digits` it may hold
+/// digits after its first letter.
+fn word_on_line(text: &str, digits: bool) -> &str {
+    if !digits {
+        return trailing_word(text).unwrap_or("");
+    }
+    let before = text.trim_end_matches(|c: char| c.is_ascii_digit() || is_word_char(c));
+    let word = text[before.len()..].trim_start_matches(|c: char| c.is_ascii_digit());
+    if word.chars().count() > MAX_WORD_CHARS { "" } else { word }
 }
 
 pub fn trailing_word(text: &str) -> Option<&str> {

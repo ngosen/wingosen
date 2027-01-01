@@ -1224,6 +1224,8 @@ impl TextService_Impl {
             config::detail("learned: saving while typing");
         }
         inner.word.set_command_line(commands);
+        let digits = console && inner.word.digits_in_words();
+        inner.tail.set_digits_in_words(digits);
         let address = inner.url_fields.get(&ctx_id(ctx)) == Some(&true);
         inner.word.set_dot_joins(terminal || address);
         if here != inner.guess_here {
