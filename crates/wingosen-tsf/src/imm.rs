@@ -8,7 +8,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_LWIN, VK_MENU, VK_PACKET, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_CAPITAL, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MBUTTON, VK_MENU, VK_PACKET, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
     VK_SPACE,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -889,11 +889,11 @@ pub fn sent_again() -> bool {
     unsafe { GetMessageExtraInfo() }.0 as usize == AGAIN
 }
 
-/// Whether Ctrl, Alt or the Windows key is held or was pressed since this was last asked. One still
-/// waiting to be handled counts too, such as the one about to open the Start menu.
-pub fn shortcut_key_used() -> bool {
+/// Whether Ctrl, Alt, the Windows key or a mouse button is held or was pressed since this was last
+/// asked. One still waiting to be handled counts too, such as the one about to open the Start menu.
+pub fn shortcut_or_click() -> bool {
     // Every key is asked about: that is what starts the count anew.
-    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().fold(false, |used, k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0 || used)
+    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().fold(false, |used, k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0 || used)
 }
 
 /// Queues a key the user typed once more, behind those already queued, with Shift, Ctrl and Alt as

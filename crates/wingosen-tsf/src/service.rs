@@ -6408,7 +6408,7 @@ impl TextService_Impl {
                     let left = format!("{}{text}", inner.back_prefix);
                     inner.terminal_back = Some((ctx_id(&ctx2), left, console_clicks()));
                     // Only one used from here on keeps Backspace from giving the word back.
-                    imm::shortcut_key_used();
+                    imm::shortcut_or_click();
                 }
             } else {
                 this.arm_take_back(&ctx2, ec, &text);
@@ -6540,7 +6540,7 @@ impl TextService_Impl {
         std::thread::sleep(TERMINAL_ENTER_WAIT);
         // The keys go wherever the focus is once they arrive, and with Ctrl held they would be
         // shortcuts.
-        if place() != before || imm::shortcut_key_used() {
+        if place() != before || imm::shortcut_or_click() {
             config::detail("terminal: not brought back, another place or a shortcut");
             return false;
         }
@@ -6582,6 +6582,9 @@ impl TextService_Impl {
                     return None;
                 }
                 inner.terminal_keys.sent_again(now_ms());
+                drop(inner);
+                // Ctrl+Shift with this key is no switch, though the key is handled later.
+                self.tap_down(vk);
                 Some(true)
             }
         }
