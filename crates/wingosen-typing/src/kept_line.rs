@@ -2,7 +2,7 @@
 //! app tells its text late. The engine hears each word end through it, so that it follows the
 //! sentence, and Backspace right after a word end can take it back.
 
-use crate::{ConsoleTail, Word, is_word_char};
+use crate::{ConsoleTail, Word, is_word_char, trailing_word};
 
 #[derive(Default)]
 pub struct KeptLine {
@@ -86,6 +86,13 @@ impl KeptLine {
         let same = |a: char, b: char| a == b || (a == ' ' && b == '\u{a0}');
         let mut read = field.chars().rev();
         !self.last().is_empty() && self.last().chars().rev().all(|c| read.next().is_some_and(|r| same(c, r)))
+    }
+
+    /// The word before the caret after each character that `take_back` may erase.
+    pub fn words_while_erased(&self) -> Vec<String> {
+        let text = self.text.text();
+        let ends = text.char_indices().rev().take(self.last().chars().count());
+        ends.map(|(i, _)| trailing_word(&text[..i]).unwrap_or("").to_owned()).collect()
     }
 
     /// What Backspace right after a key takes back: how many characters to delete before the caret

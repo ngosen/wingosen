@@ -5832,15 +5832,19 @@ impl TextService_Impl {
         let back = {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
-            inner.own_line.take_back(&mut inner.word)
+            let steps = inner.own_line.words_while_erased();
+            inner.own_line.take_back(&mut inner.word).map(|(delete, insert)| (delete, insert, steps))
         };
-        let Some((delete, insert)) = back else { return false };
+        let Some((delete, insert, steps)) = back else { return false };
         // Nothing borrowed here: the window may call back while it handles them.
         imm::send_backspaces(hwnd, delete);
         imm::send_chars(hwnd, &insert);
         config::detail(&format!("as keys: brought back, delete {delete}, insert {}", insert.chars().count()));
         // The app may report the text between those keys too.
         let mut inner = self.inner.borrow_mut();
+        for word in steps.into_iter().take(delete) {
+            own_set(&mut inner, word);
+        }
         let word = inner.own_line.word().to_owned();
         let units = word.chars().count();
         for n in units.saturating_sub(insert.chars().count())..=units {

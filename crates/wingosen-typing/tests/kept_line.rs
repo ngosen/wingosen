@@ -113,6 +113,7 @@ fn nothing_is_taken_back_from_a_field_that_does_not_show_it() {
     line.wrote("", "được ");
     assert!(line.shown_in("xin được "));
     assert!(line.shown_in("xin được\u{a0}"));
+    assert_eq!(line.words_while_erased(), ["được", "đượ", "đư", "đ", ""]);
     // A full field took a part, or the app is yet to tell the rest.
     assert!(!line.shown_in("xin đượ"));
     assert!(!line.shown_in("xin được"));
