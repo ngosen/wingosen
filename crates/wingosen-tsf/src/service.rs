@@ -1863,15 +1863,15 @@ impl TextService_Impl {
             return None;
         }
         // In English no letter tried the field before: Word is known by name.
-        let composed = !is_imm_emulated(ctx) && (self.uses_composition(ctx) || (english && self.rewrites_committed(ctx)));
+        let composed = !is_imm_emulated(ctx) && (self.uses_composition(ctx) || (english && self.symbols_as_in_word(ctx)));
         // In place, a composition is not open; a composition route ends the
         // one holding the run's last letters (`h` of `g.h`). Word may copy
         // while its text is rewritten, and only the composition route keeps
         // the clipboard: not in place, nor with one found too big to keep. A web terminal reads keys, which stay as typed.
         if (!composed && self.inner.borrow().composition.is_some())
             || (composed && self.web_terminal_here())
-            || ((config::word_app() || self.rewrites_committed(ctx))
-                && !(composed && self.rewrites_committed(ctx) && crate::convert_key::clipboard_keepable()))
+            || ((config::word_app() || self.symbols_as_in_word(ctx))
+                && !(composed && self.symbols_as_in_word(ctx) && crate::convert_key::clipboard_keepable()))
             || config::excel()
         {
             return None;
@@ -1955,7 +1955,7 @@ impl TextService_Impl {
                 Ok(())
             });
             let shown = found.take().or_else(|| {
-                unseen = as_typed && (composed || english) && !self.rewrites_committed(ctx) && self.symbol_shown_nowhere(ctx, &run);
+                unseen = as_typed && (composed || english) && !self.symbols_as_in_word(ctx) && self.symbol_shown_nowhere(ctx, &run);
                 unseen.then(|| run.clone())
             });
             let Some(shown) = shown else {
@@ -2404,7 +2404,7 @@ impl TextService_Impl {
         } else {
             plan
         };
-        if plan != Plan::ComposedSymbol || !self.rewrites_committed(ctx) {
+        if plan != Plan::ComposedSymbol || !self.symbols_as_in_word(ctx) {
             return Ok((plan, None));
         }
         crate::convert_key::settle_kept();
@@ -5606,10 +5606,7 @@ impl TextService_Impl {
     /// right after a change takes it back.
     fn plan_as_keys_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
         if vk == VK_BACK.0 as usize && !modifier_down() && !read_only(ctx) && self.inner.borrow().word.can_take_back() {
-            let shown = self.own_word(ctx);
-            let inner = self.inner.borrow();
-            let here = inner.own_watch && shown.as_deref() == Some(inner.own_line.word());
-            return if here && inner.word.can_take_back() { Plan::TakeBack } else { Plan::Pass };
+            return if self.shows_own_line(ctx) { Plan::TakeBack } else { Plan::Pass };
         }
         let Some(c) = word_end_char(vk) else { return Plan::Pass };
         if read_only(ctx) {
@@ -5639,6 +5636,35 @@ impl TextService_Impl {
         } else {
             Plan::Pass
         }
+    }
+
+    /// Whether the field shows, right before the caret, what `take_back_as_keys` would erase, with
+    /// no click since.
+    fn shows_own_line(&self, ctx: &ITfContext) -> bool {
+        let clicks = clickwatch::count();
+        {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.own_watch || clickwatch::take() || clicks != inner.own_clicks {
+                inner.own_clicks = clicks;
+                own_forget(&mut inner);
+                return false;
+            }
+        }
+        let text: Rc<RefCell<Option<String>>> = Rc::default();
+        let (read, ctx2) = (text.clone(), ctx.clone());
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)?
+                && edit::is_empty(&sel, ec)?
+            {
+                *read.borrow_mut() = Some(edit::text_before(&sel, ec, 2 * READ_BACK)?);
+            }
+            Ok(())
+        });
+        let shown = text.borrow_mut().take().is_some_and(|t| self.inner.borrow().own_line.shown_in(&t));
+        if !shown {
+            config::detail("as keys: the field does not show the word, Backspace left to the app");
+        }
+        shown
     }
 
     /// Whether the caret `sel` is inside a word: a letter, by `is_letter`,
@@ -6499,6 +6525,12 @@ impl TextService_Impl {
     /// text would give it the style at the caret.
     fn rewrites_committed(&self, ctx: &ITfContext) -> bool {
         config::rewrites_committed() && !is_transitory(ctx) && !is_imm_emulated(ctx) && !read_only(ctx)
+    }
+
+    /// Whether macros with symbols are written as in Word, the clipboard kept around them.
+    /// PowerPoint takes them as any other app does.
+    fn symbols_as_in_word(&self, ctx: &ITfContext) -> bool {
+        config::convert_in_place() && self.rewrites_committed(ctx)
     }
 
 

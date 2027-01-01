@@ -1,6 +1,7 @@
 //! Guessing and typo fixing in an app that takes changes as keys, typed the way that route types:
 //! the app types what does not change the word, and the text is kept from the keys.
 
+#[allow(dead_code)]
 mod console_line;
 
 use console_line::store;
@@ -21,7 +22,7 @@ fn typed(store: Option<&Store>, options: GuessOptions, keys: &str) -> String {
         }
         if ch == '<' {
             w.backspace();
-            if let Some((del, insert)) = w.can_take_back().then(|| line.take_back(&mut w)).flatten() {
+            if let Some((del, insert)) = (w.can_take_back() && line.shown_in(&screen)).then(|| line.take_back(&mut w)).flatten() {
                 screen = screen.chars().take(screen.chars().count() - del).chain(insert.chars()).collect();
             } else {
                 w.expire_take_back();
@@ -97,4 +98,25 @@ fn a_tone_key_the_word_refused_is_given_back_too() {
 fn without_a_store_nothing_is_fixed() {
     assert_eq!(typed(None, FIX, "quys khahcs "), "quý khahcs ");
     assert_eq!(typed(None, GuessOptions::MARKS, "toi di hoc "), "toi di hoc ");
+}
+
+#[test]
+fn nothing_is_taken_back_from_a_field_that_does_not_show_it() {
+    let s = store("kept-full");
+    let (mut w, mut line) = (Word::new(), KeptLine::default());
+    w.set_guess(Some(&s));
+    w.set_guess_options(FIX);
+    for c in "xin ".chars() {
+        line.typed(c);
+    }
+    line.follow(&mut w, "");
+    line.wrote("", "được ");
+    assert!(line.shown_in("xin được "));
+    assert!(line.shown_in("xin được\u{a0}"));
+    // A full field took a part, or the app is yet to tell the rest.
+    assert!(!line.shown_in("xin đượ"));
+    assert!(!line.shown_in("xin được"));
+    assert!(!line.shown_in(""));
+    line.back();
+    assert!(!line.shown_in("xin "));
 }

@@ -7,12 +7,15 @@ use crate::{ConsoleTail, Word, is_word_char};
 #[derive(Default)]
 pub struct KeptLine {
     text: ConsoleTail,
+    /// What the last key wrote in place of the word; empty when the app typed that key.
+    written: String,
 }
 
 impl KeptLine {
     /// The caret moved, or something else changed the text.
     pub fn reset(&mut self) {
         self.text.reset();
+        self.written.clear();
     }
 
     /// Brings `word` in step before a key, `shown` being the word before the caret.
@@ -31,6 +34,7 @@ impl KeptLine {
     /// The app types the letter `c` itself.
     pub fn typed(&mut self, c: char) {
         self.text.push(c);
+        self.written.clear();
     }
 
     /// The app types `end` itself after the word `shown`; None when that word is not known.
@@ -49,12 +53,14 @@ impl KeptLine {
             word.type_key(end, shown);
         }
         self.text.push(end);
+        self.written.clear();
     }
 
     /// `old`, the word before the caret, was rewritten to `new`.
     pub fn wrote(&mut self, old: &str, new: &str) {
         if self.text.word() == old {
             self.text.replace_word(new);
+            self.written = new.to_owned();
         } else {
             self.reset();
         }
@@ -63,18 +69,40 @@ impl KeptLine {
     /// The app erases the character before the caret.
     pub fn back(&mut self) {
         self.text.back();
+        self.written.clear();
+    }
+
+    /// The text before the caret that `take_back` may replace.
+    fn last(&self) -> &str {
+        if self.written.is_empty() { self.text.word() } else { &self.written }
+    }
+
+    /// Whether `field`, the text read before the caret, ends with all that `take_back` may
+    /// replace. It may not: the app tells its text late, or a full field took only a part, and
+    /// keys sent then would erase what was there before.
+    pub fn shown_in(&self, field: &str) -> bool {
+        let same = |a: char, b: char| a == b || (a == ' ' && b == '\u{a0}');
+        let mut read = field.chars().rev();
+        !self.last().is_empty() && self.last().chars().rev().all(|c| read.next().is_some_and(|r| same(c, r)))
     }
 
     /// What Backspace right after a key takes back: how many characters to delete before the caret
     /// and the text to type there. None leaves the Backspace to the app.
     pub fn take_back(&mut self, word: &mut Word) -> Option<(usize, String)> {
         let old = self.text.text().to_owned();
+        let most = self.last().chars().count();
         if old.is_empty() {
             return None;
         }
         let (delete, insert) = word.take_back(&old)?;
+        if delete > most {
+            self.reset();
+            word.moved();
+            return None;
+        }
         let keep = old.char_indices().rev().take(delete).last().map_or(old.len(), |(i, _)| i);
         self.text.replace_end(&old, &format!("{}{insert}", &old[..keep]));
+        self.written.clear();
         Some((delete, insert))
     }
 
