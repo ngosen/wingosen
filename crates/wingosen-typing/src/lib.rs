@@ -1342,7 +1342,7 @@ impl Word {
         // the next sync takes it for this word, not another.
         let keep = &before[..before.len() - left.len()];
         let field = format!("{keep}{dropped}");
-        let rest = trailing_word(&field).unwrap_or("");
+        let rest = word_on_line(&field, self.digits_in_words());
         self.lead = field[..field.len() - rest.len()].chars().rev().take(LEAD_CHARS).collect();
         // The engine holds the word again as typed, from its keys, after the
         // start it had before the word end. Set before the engine is used:
@@ -1522,7 +1522,7 @@ impl Word {
         let (delete, insert) = suffix_edit(&shown, &typed);
         let insert = insert.to_owned();
         let field = format!("{}{typed}", &before[..before.len() - shown.len()]);
-        let rest = trailing_word(&field).unwrap_or("");
+        let rest = word_on_line(&field, self.digits_in_words());
         self.lead = field[..field.len() - rest.len()].chars().rev().take(LEAD_CHARS).collect();
         self.shown = typed;
         self.committed.clear();

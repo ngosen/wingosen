@@ -16,6 +16,7 @@ fn letters_swapped_around_a_digit_are_put_right() {
         ("quy1 khahc1 <", "quý khahc1"),
         ("quy1 khahc1 < ", "quý khahc1 "),
         ("quy1 khahc1 <<", "quý khahc"),
+        ("quy1 khahc1 <<1 ", "quý khách "),
         ("quy1 khahc1 xin", "quý khách xin"),
         // Names and numbers stay.
         ("vui box3 ", "vui box3 "),
