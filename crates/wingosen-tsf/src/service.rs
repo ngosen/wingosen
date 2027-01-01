@@ -7128,7 +7128,7 @@ fn check_document(inner: &mut Inner, hwnd: HWND) {
 
 fn own_set(inner: &mut Inner, w: String) {
     inner.own_seen.push_back((w.clone(), std::time::Instant::now()));
-    while inner.own_seen.len() > 64 {
+    while inner.own_seen.len() > 128 {
         inner.own_seen.pop_front();
     }
     inner.own = Some(w);
