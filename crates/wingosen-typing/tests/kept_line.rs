@@ -5,7 +5,9 @@
 mod console_line;
 
 use console_line::store;
-use wingosen_typing::{Fixing, GuessOptions, KeptLine, Store, Word, ends_word};
+use std::time::Duration;
+
+use wingosen_typing::{Fixing, GuessOptions, KeptLine, Store, Word, ends_word, shows_soon};
 
 /// Types `keys`: `<` is Backspace and `^` an arrow key.
 fn typed(store: Option<&Store>, options: GuessOptions, keys: &str) -> String {
@@ -120,4 +122,16 @@ fn nothing_is_taken_back_from_a_field_that_does_not_show_it() {
     assert!(!line.shown_in(""));
     line.back();
     assert!(!line.shown_in("xin "));
+}
+
+#[test]
+fn a_field_that_turned_letters_away_is_not_late() {
+    let seen = [("", 900), ("k", 500), ("kh", 420), ("kho", 90)].map(|(w, ms)| (w, Duration::from_millis(ms)));
+    let soon = |text| shows_soon(seen.into_iter(), text);
+    assert!(soon("kho"));
+    // Typed after a pause: late by the last letter only.
+    assert!(soon("kh"));
+    assert!(!soon("k"));
+    assert!(!soon(""));
+    assert!(!soon("xin"));
 }

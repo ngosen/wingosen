@@ -2,7 +2,28 @@
 //! app tells its text late. The engine hears each word end through it, so that it follows the
 //! sentence, and Backspace right after a word end can take it back.
 
+use std::time::Duration;
+
 use crate::{ConsoleTail, Word, is_word_char, trailing_word};
+
+/// An app that has not shown a key by then has turned it away.
+const LATE: Duration = Duration::from_millis(200);
+
+/// Whether a field that shows the word `text` may only be late. `seen` is what the keys made of
+/// the word, oldest first, and how long ago. False once `text` was typed on for longer than an
+/// app takes to tell it: a full field turned the letters away.
+pub fn shows_soon<'a>(seen: impl Iterator<Item = (&'a str, Duration)>, text: &str) -> bool {
+    let mut next = None;
+    let mut found = false;
+    for (word, age) in seen {
+        if word == text {
+            (found, next) = (true, None);
+        } else if next.is_none() {
+            next = Some(age);
+        }
+    }
+    found && next.is_none_or(|age| age < LATE)
+}
 
 #[derive(Default)]
 pub struct KeptLine {

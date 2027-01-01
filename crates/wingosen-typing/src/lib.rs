@@ -67,7 +67,7 @@ pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, Around, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_around, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolMatch, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, symbol_match, shown_late, keeps_no_text, with_capital};
-pub use kept_line::KeptLine;
+pub use kept_line::{KeptLine, shows_soon};
 pub use sent::{KeyFrom, KeyGoes, KeysInOrder, SentKeys};
 pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};

@@ -429,6 +429,8 @@ struct Inner {
     /// matches one of `own_seen`, the word's states of the last second.
     own: Option<String>,
     own_seen: std::collections::VecDeque<(String, std::time::Instant)>,
+    /// Whether the last read showed `own`, or may just be late (`shows_soon`).
+    own_shown: bool,
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
     /// For `as_keys`: what is known of the text before the caret, which the engine follows.
@@ -689,6 +691,7 @@ impl TextService {
                 as_keys: config::listed_as_keys(),
                 own: None,
                 own_seen: std::collections::VecDeque::new(),
+                own_shown: false,
                 own_prev: None,
                 own_clicks: 0,
                 own_line: Default::default(),
@@ -5626,7 +5629,8 @@ impl TextService_Impl {
         let inner = &mut *inner;
         inner.own_line.follow(&mut inner.word, &w);
         // As in `plan_word_end`. A click unseen could leave Backspace to take back another word.
-        let gives_back = inner.own_watch && !(c == ' ' && key_down(VK_SHIFT.0));
+        // Nor where the field turned letters away: the keys sent would erase the text before them.
+        let gives_back = inner.own_watch && inner.own_shown && !(c == ' ' && key_down(VK_SHIFT.0));
         inner.word.set_drop_tail(gives_back);
         inner.word.set_gives_back(gives_back);
         inner.word.set_guess_writes(gives_back);
@@ -5739,12 +5743,15 @@ impl TextService_Impl {
         let fresh = |t: &std::time::Instant| t.elapsed().as_millis() < 1000;
         match (&inner.own, text) {
             (Some(own), Some(text)) if inner.own_watch && (*own == text || inner.own_seen.iter().any(|(w, t)| *w == text && fresh(t))) => {
+                let seen = inner.own_seen.iter().map(|(w, t)| (w.as_str(), t.elapsed()));
+                inner.own_shown = *own == text || wingosen_typing::shows_soon(seen, &text);
                 if *own != text {
                     config::detail("as keys: text not caught up, word kept from the keys");
                 }
                 Some(own.clone())
             }
             (_, Some(text)) => {
+                inner.own_shown = true;
                 if inner.own.is_some() {
                     config::detail("as keys: text changed out of sight, word read again");
                 }
@@ -5755,10 +5762,12 @@ impl TextService_Impl {
             (Some(own), None) if inner.own_sent.is_some_and(|t| t.elapsed().as_millis() < 500) => {
                 // The caret may still be inside the word, where the keys
                 // just sent stepped over its end.
+                inner.own_shown = false;
                 config::detail("as keys: text not caught up, word kept from the keys");
                 Some(own.clone())
             }
             (_, None) => {
+                config::detail("as keys: the word cannot be read at the caret, key left to the app");
                 own_forget(inner);
                 None
             }
@@ -5806,7 +5815,9 @@ impl TextService_Impl {
         }
         for c in insert.chars() {
             step.push(c);
-            own_set(&mut inner, step.iter().collect::<String>() + &end);
+            // A word split in two: the field is read from the last Space.
+            let shown = step.rsplit(|c| *c == ' ').next().unwrap_or_default();
+            own_set(&mut inner, shown.iter().collect::<String>() + &end);
         }
         let ends = inner.word.is_word_end(ch);
         if let Some(ended) = new.strip_suffix(ch).filter(|_| ends) {
