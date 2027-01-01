@@ -252,7 +252,8 @@ def _zalo_prep():
     # Its Close button shows only while the search box is open and has the
     # keys; the query must not reach a chat restored at start.
     _check_header('zalo-search-open', (392, 50, 436, 76), what='search box')
-    type_('cloud')
+    # "cloud" finds zCloud first, which is not that chat.
+    type_('my doc')
     time.sleep(3)
     click(0.156, 0.222)
     time.sleep(3)

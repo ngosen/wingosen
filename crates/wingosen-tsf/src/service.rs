@@ -5671,13 +5671,7 @@ impl TextService_Impl {
         // Only the letters that change are retyped: the caret steps over the
         // unchanged end of the word and back. Each deletion and letter is
         // redrawn on its own, so "người" costs one of each, not two.
-        let (old, cur): (Vec<char>, Vec<char>) = (before.chars().collect(), new.chars().collect());
-        let head = old.iter().zip(&cur).take_while(|(a, b)| a == b).count();
-        let tail = old[head..].iter().rev().zip(cur[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-        let gone = &old[head..old.len() - tail];
-        let insert: String = cur[head..cur.len() - tail].iter().collect();
-        let skip: usize = old[old.len() - tail..].iter().map(|c| c.len_utf16()).sum();
-        let delete: usize = gone.iter().map(|c| c.len_utf16()).sum();
+        let wingosen_typing::KeySteps { skip, delete, insert, seen } = wingosen_typing::key_steps(&before, &new);
         let start = std::time::Instant::now();
         imm::send_arrows(hwnd, false, skip);
         imm::send_backspaces(hwnd, delete);
@@ -5688,17 +5682,10 @@ impl TextService_Impl {
             insert.encode_utf16().count(),
             start.elapsed().as_micros()
         ));
-        // The app may report the text between those keys too.
+        // The app may report the text between those keys too, the caret inside the word.
         let mut inner = self.inner.borrow_mut();
-        let end: String = old[old.len() - tail..].iter().collect();
-        let mut step: Vec<char> = old[..old.len() - tail].to_vec();
-        for _ in gone {
-            step.pop();
-            own_set(&mut inner, step.iter().collect::<String>() + &end);
-        }
-        for c in insert.chars() {
-            step.push(c);
-            own_set(&mut inner, step.iter().collect::<String>() + &end);
+        for word in seen {
+            own_set(&mut inner, word);
         }
         let ends = inner.word.is_word_end(ch);
         if let Some(ended) = new.strip_suffix(ch).filter(|_| ends) {
