@@ -880,6 +880,36 @@ pub fn from_us() -> bool {
     matches!(unsafe { GetMessageExtraInfo() }.0 as usize, OURS | REWRITE)
 }
 
+/// Marks a key of the user's that `send_again` put behind keys of ours.
+const AGAIN: usize = OURS + 2;
+
+/// Whether the key being handled is one `send_again` sent.
+pub fn sent_again() -> bool {
+    unsafe { GetMessageExtraInfo() }.0 as usize == AGAIN
+}
+
+/// Queues a key the user typed once more, behind those already queued, with Shift as it was for it.
+pub fn send_again(vk: usize, lparam: LPARAM) -> bool {
+    let extended = if lparam.0 >> 24 & 1 == 1 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    let press = |vk: VIRTUAL_KEY, scan: u16, flags| {
+        let mut input = key(vk, scan, flags);
+        input.Anonymous.ki.dwExtraInfo = AGAIN;
+        input
+    };
+    let scan = (lparam.0 >> 16 & 0xFF) as u16;
+    let vk = VIRTUAL_KEY(vk as u16);
+    let mut inputs = vec![press(vk, scan, extended), press(vk, scan, extended | KEYEVENTF_KEYUP)];
+    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+    let held = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
+    if shift != held {
+        let (before, after) = if shift { (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP) } else { (KEYEVENTF_KEYUP, KEYBD_EVENT_FLAGS(0)) };
+        inputs.insert(0, press(VK_SHIFT, 0, before));
+        inputs.push(press(VK_SHIFT, 0, after));
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
+
 /// Queues Backspaces, then `text`; how many key presses went. Space, Enter
 /// and Backspace go as keys: an app may act on the key rather than on the
 /// character (AutoCAD's command line).

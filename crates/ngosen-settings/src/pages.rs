@@ -866,6 +866,13 @@ fn quick(s: &State) -> Vec<Block> {
     all
 }
 
+/// Whether `exe` is an editor with a terminal inside, by its name: the rule holds no folder, which
+/// tells Ngó Sen of the other editors built from VS Code.
+fn has_terminal(exe: &str) -> bool {
+    wingosen_typing::is_code_editor(std::path::Path::new(exe), false)
+        || ["kiro.exe", "trae.exe"].iter().any(|e| e.eq_ignore_ascii_case(exe))
+}
+
 fn by_app(s: &State) -> Vec<Block> {
     let mut all = vec![
         note("App không có ở đây gõ như chung. Đổi là có tác dụng ngay, không cần mở lại app."),
@@ -889,7 +896,7 @@ fn by_app(s: &State) -> Vec<Block> {
         let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
         let typos = if console {
             "Như chung ở đây là tắt. Khi bật, dấu cách sửa chữ gõ lộn hai phím hoặc thừa một phím, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở dòng lệnh cũng có thể bị sửa nếu có dấu cách."
-        } else if !rule.off && wingosen_typing::is_code_editor(std::path::Path::new(&rule.exe), false) {
+        } else if !rule.off && has_terminal(&rule.exe) {
             "Bật ở đây thì terminal bên trong cũng được sửa, chỉ khi rất chắc; Backspace ngay sau đó trả lại. Mật khẩu gõ ở đó cũng có thể bị sửa nếu có dấu cách. Như chung thì terminal để nguyên."
         } else {
             ""
