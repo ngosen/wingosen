@@ -547,7 +547,7 @@ fn typing(s: &State) -> Vec<Block> {
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa lỗi trượt phím",
-            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Zalo và vài app khác. Terminal bật riêng ở trang Theo từng app.",
+            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Excel, LibreOffice, Telegram và vài app khác. Terminal bật riêng ở trang Theo từng app.",
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
         ),
@@ -656,7 +656,7 @@ fn advanced(s: &State) -> Vec<Block> {
             ),
             row(
                 "Đoán dấu",
-                "Thêm dấu cho chữ gõ không dấu. Đổi cả chữ bạn cố ý gõ không dấu, như mac: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+                "Thêm dấu cho chữ gõ không dấu. Đổi cả chữ bạn cố ý gõ không dấu, như mac: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Excel, LibreOffice, Telegram, Terminal và vài app khác.",
                 "toi di hoc → toi đi học",
                 Side::Toggle("GuessDiacritics"),
             ),
