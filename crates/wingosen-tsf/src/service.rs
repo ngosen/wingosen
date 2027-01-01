@@ -16,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_BACK, VK_CAPITAL, VK_PACKET,
     VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, KillTimer, SetTimer};
 use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::{
@@ -36,7 +36,7 @@ use windows::Win32::UI::TextServices::{
     TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TF_TMAE_SECUREMODE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, HeldKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
+use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, HeldKey, KeyFrom, KeyGoes, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun,
     ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Overwrite, OverwriteKey, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -123,6 +123,8 @@ enum Plan {
     /// Backspace in a console that brings something back (`Word::console_takes_back`): the word a
     /// stray key broke, or the keys of one Space fixed on the command line.
     CommandBack,
+    /// The same in a code editor's terminal, which reads keys: see `take_back_in_terminal`.
+    TerminalBack,
     /// `sent_keys`: a key the app would type before a rewrite still on its
     /// way. Queued behind it as this character.
     Behind(char),
@@ -523,6 +525,11 @@ struct Inner {
     /// caret and the caret itself: Backspace brings the keys back only there,
     /// with the caret where the Space left it.
     back_at: Option<(usize, String, ITfRange)>,
+    /// In a code editor's terminal, the context whose last Space fixed a word and the word it
+    /// left, with `console_clicks` then: the terminal cannot be read, so no caret is kept.
+    terminal_back: Option<(usize, String, (u32, u32))>,
+    /// The keys `take_back_in_terminal` sent and the user's behind them.
+    terminal_keys: wingosen_typing::KeysInOrder,
     /// The context and caret the lock key last left a word at in place: a
     /// further tap swaps that word only with the caret still there.
     lock_at: Option<(usize, ITfRange)>,
@@ -726,6 +733,8 @@ impl TextService {
                 dropped_at: None,
                 swallow: None,
                 back_at: None,
+                terminal_back: None,
+                terminal_keys: wingosen_typing::KeysInOrder::default(),
                 lock_at: None,
                 caret_gate: CaretGate::default(),
                 retone_plan: None,
@@ -1204,7 +1213,9 @@ impl TextService_Impl {
         self.read_forced_address(ctx);
         let mut inner = self.inner.borrow_mut();
         // Apps typed into with keys (Telegram) hold messages, not commands.
-        let commands = console && inner.fixes_commands && !inner.sent_keys && !private && !keyboard_disabled(ctx);
+        let commands = terminal && inner.fixes_commands && !inner.sent_keys && !private && !keyboard_disabled(ctx);
+        // Without the click watch Backspace could not give the keys back in a code editor.
+        let commands = commands && (console || clickwatch::start());
         let commands = if commands { wingosen_typing::store() } else { None };
         if commands.is_some() != inner.word.on_command_line() {
             config::detail(if commands.is_some() { "command line: typos fixed" } else { "command line: typos kept" });
@@ -1468,12 +1479,13 @@ impl TextService_Impl {
         if cap {
             config::detail(if plan == Plan::Pass { "capital: left to the app" } else { "capital: typed" });
         }
-        if !matches!(plan, Plan::TakeBack | Plan::WindowTakeBack(..) | Plan::Back | Plan::CommandBack) {
+        if !matches!(plan, Plan::TakeBack | Plan::WindowTakeBack(..) | Plan::Back | Plan::CommandBack | Plan::TerminalBack) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores. One in
             // a composition may bring back the word a stray key broke.
             let mut inner = self.inner.borrow_mut();
             inner.word.expire_take_back();
+            inner.terminal_back = None;
             inner.back_at = None;
             inner.window_back_at = None;
         }
@@ -2972,8 +2984,10 @@ impl TextService_Impl {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
                         self.inner.borrow_mut().word.set_gives_back(gives_back);
-                        // A guess only where Backspace can take it back.
-                        self.inner.borrow_mut().word.set_guess_writes(gives_back);
+                        // A guess only where Backspace can take it back, and what a
+                        // command line fixes, which a terminal takes back in its own way.
+                        let fixes = c == ' ' && self.fixes_in_terminal();
+                        self.inner.borrow_mut().word.set_guess_writes(gives_back || fixes);
                         Plan::CommitWith(c)
                     }
                     None => Plan::EndComposition,
@@ -2998,7 +3012,13 @@ impl TextService_Impl {
                         inner.terminal.typed(c);
                     }
                     let back = vk == VK_BACK.0 as usize;
-                    let plan = if back && self.inner.borrow().back_at.is_some() { self.plan_take_back(ctx) } else { Plan::Pass };
+                    let plan = if back && self.plan_terminal_back(ctx) {
+                        Plan::TerminalBack
+                    } else if back && self.inner.borrow().back_at.is_some() {
+                        self.plan_take_back(ctx)
+                    } else {
+                        Plan::Pass
+                    };
                     if back && plan == Plan::Pass {
                         self.inner.borrow_mut().terminal.back();
                     }
@@ -6257,6 +6277,7 @@ impl TextService_Impl {
             None
         };
         let can_write = kept.is_some();
+        let in_terminal = c == ' ' && self.fixes_in_terminal();
         let wrote = Rc::new(Cell::new(false));
         let wrote2 = wrote.clone();
         let ran = self.edit(ctx, true, move |ec| {
@@ -6319,7 +6340,7 @@ impl TextService_Impl {
                 let whole = inner.word.type_key(c, &shown).to_owned();
                 if inner.word.take_reach() > 0 {
                     moved = Some((inner.word.take_replaced(), whole));
-                } else if !drops {
+                } else if !drops && !in_terminal {
                     // A guess written stays for Backspace to take back.
                     inner.word.forget_dropped();
                 }
@@ -6381,7 +6402,17 @@ impl TextService_Impl {
                     }
                 }
             }
-            this.arm_take_back(&ctx2, ec, &text);
+            if in_terminal {
+                let mut inner = this.inner.borrow_mut();
+                if inner.word.can_take_back() {
+                    let left = format!("{}{text}", inner.back_prefix);
+                    inner.terminal_back = Some((ctx_id(&ctx2), left, console_clicks()));
+                    // Only one used from here on keeps Backspace from giving the word back.
+                    imm::shortcut_or_click();
+                }
+            } else {
+                this.arm_take_back(&ctx2, ec, &text);
+            }
             Ok(())
         });
         // Nothing written: no restore is due, which could take a copy the
@@ -6476,6 +6507,87 @@ impl TextService_Impl {
     /// was given (`TerminalCheck`). Only composition fields reach here.
     fn web_terminal_here(&self) -> bool {
         config::code_editor() && !self.inner.borrow().terminal.normal()
+    }
+
+    /// Whether Space fixes typos in this code editor's terminal, see `config::fixes_commands`.
+    fn fixes_in_terminal(&self) -> bool {
+        self.web_terminal_here() && self.inner.borrow().word.on_command_line() && clickwatch::start()
+    }
+
+    /// Whether this Backspace is right after a Space that fixed a word there.
+    fn plan_terminal_back(&self, ctx: &ITfContext) -> bool {
+        if !self.fixes_in_terminal() || self.has_queue(ctx) {
+            return false;
+        }
+        let inner = self.inner.borrow();
+        // The wheel may move the caret of a program that takes it, such as Vim.
+        let here = inner.terminal_back.as_ref().is_some_and(|(id, _, clicks)| *id == ctx_id(ctx) && *clicks == console_clicks());
+        here && inner.word.can_take_back()
+    }
+
+    /// Brings back the keys of the word the last Space fixed in a code editor's terminal. What was
+    /// committed is the shell's by now, so it is erased and typed with keys. The word then stays
+    /// as typed. False leaves the Backspace to the app.
+    fn take_back_in_terminal(&self) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let Some((_, left, _)) = inner.terminal_back.take() else { return false };
+        let back = inner.word.take_back(&left);
+        inner.word.moved();
+        drop(inner);
+        // As at Enter (`Plan::TerminalLine`): Backspace right behind the commit would cut it short.
+        let place = || (unsafe { GetForegroundWindow() }, imm::focus(), console_clicks());
+        let before = place();
+        std::thread::sleep(TERMINAL_ENTER_WAIT);
+        // The keys go wherever the focus is once they arrive, and with Ctrl held they would be
+        // shortcuts.
+        if place() != before || imm::shortcut_or_click() {
+            config::detail("terminal: not brought back, another place or a shortcut");
+            return false;
+        }
+        let done = back.is_some_and(|(delete, insert)| {
+            let sent = imm::send_in_order(delete, &insert).is_some();
+            if sent {
+                // Only the Backspaces come back as keys: Chromium types the letters itself.
+                self.inner.borrow_mut().terminal_keys.sent(delete, now_ms());
+            }
+            sent
+        });
+        config::detail(&format!("terminal: brought back: {}", yes_no(done)));
+        done
+    }
+
+    /// Keeps keys in order around `take_back_in_terminal`. The keys it sent are the terminal's
+    /// (false). One the user typed before they all arrived is claimed (true) and sent again behind
+    /// them, then handled as if typed there (None).
+    fn key_behind_terminal(&self, vk: usize, lparam: LPARAM, asks: bool) -> Option<bool> {
+        if !config::code_editor() || is_toggle_or_shift(vk) {
+            return None;
+        }
+        let mut inner = self.inner.borrow_mut();
+        let from = if imm::from_us() {
+            KeyFrom::Us
+        } else if imm::sent_again() {
+            KeyFrom::SentAgain
+        } else {
+            KeyFrom::User
+        };
+        inner.asks_first |= asks;
+        let counts = asks || !inner.asks_first;
+        match inner.terminal_keys.key(from, counts, now_ms()) {
+            KeyGoes::ToApp => Some(false),
+            KeyGoes::Here => None,
+            KeyGoes::Behind if asks => Some(true),
+            KeyGoes::Behind => {
+                if !imm::send_again(vk, lparam) {
+                    return None;
+                }
+                inner.terminal_keys.sent_again(now_ms());
+                drop(inner);
+                // Ctrl+Shift with this key is no switch, though the key is handled later.
+                self.tap_down(vk);
+                Some(true)
+            }
+        }
     }
 
     /// Brings back the keys the last Space dropped by composing over what it
@@ -7465,6 +7577,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) || self.sent_key_back(wparam.0, lparam, true) {
                 return Ok(false.into());
             }
+            if let Some(eaten) = self.key_behind_terminal(wparam.0, lparam, true) {
+                return Ok(eaten.into());
+            }
             if let Some(eaten) = self.key_in_paste(wparam.0, lparam, false) {
                 return Ok(eaten.into());
             }
@@ -7513,6 +7628,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnKeyDown", || {
             if imm::is_ours(wparam.0) || self.sent_key_back(wparam.0, lparam, false) {
                 return Ok(false.into());
+            }
+            if let Some(eaten) = self.key_behind_terminal(wparam.0, lparam, false) {
+                return Ok(eaten.into());
             }
             if let Some(eaten) = self.key_in_paste(wparam.0, lparam, true) {
                 return Ok(eaten.into());
@@ -7599,6 +7717,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::Command(ch) => self.type_command(ch),
+                Plan::TerminalBack => self.take_back_in_terminal(),
                 Plan::CommandBack => {
                     // Sent again it comes back with nothing to take back, and is counted then.
                     let done = self.take_back_command(ctx)

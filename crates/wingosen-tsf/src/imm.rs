@@ -8,7 +8,8 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_CAPITAL, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MBUTTON, VK_MENU, VK_PACKET, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_SPACE,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::core::{BOOL, PCWSTR, w};
@@ -878,6 +879,47 @@ fn send_rewrite(mut inputs: Vec<INPUT>) -> bool {
 /// Whether the key being handled is one this input method sent.
 pub fn from_us() -> bool {
     matches!(unsafe { GetMessageExtraInfo() }.0 as usize, OURS | REWRITE)
+}
+
+/// Marks a key of the user's that `send_again` put behind keys of ours.
+const AGAIN: usize = OURS + 2;
+
+/// Whether the key being handled is one `send_again` sent.
+pub fn sent_again() -> bool {
+    unsafe { GetMessageExtraInfo() }.0 as usize == AGAIN
+}
+
+/// Whether Ctrl, Alt, the Windows key or a mouse button is held or was pressed since this was last
+/// asked. One still waiting to be handled counts too, such as the one about to open the Start menu.
+pub fn shortcut_or_click() -> bool {
+    // Every key is asked about: that is what starts the count anew.
+    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().fold(false, |used, k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0 || used)
+}
+
+/// Queues a key the user typed once more, behind those already queued, with Shift, Ctrl and Alt as
+/// they were for it.
+pub fn send_again(vk: usize, lparam: LPARAM) -> bool {
+    let extended = if lparam.0 >> 24 & 1 == 1 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    let press = |vk: VIRTUAL_KEY, scan: u16, flags| {
+        let mut input = key(vk, scan, flags);
+        input.Anonymous.ki.dwExtraInfo = AGAIN;
+        input
+    };
+    let scan = (lparam.0 >> 16 & 0xFF) as u16;
+    let vk = VIRTUAL_KEY(vk as u16);
+    let mut inputs = vec![press(vk, scan, extended), press(vk, scan, extended | KEYEVENTF_KEYUP)];
+    for held in [VK_SHIFT, VK_CONTROL, VK_MENU] {
+        let then = unsafe { GetKeyState(held.0 as i32) } < 0;
+        let now = unsafe { GetAsyncKeyState(held.0 as i32) } < 0;
+        if then != now {
+            let (down, up) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP);
+            let (before, after) = if then { (down, up) } else { (up, down) };
+            inputs.insert(0, press(held, 0, before));
+            inputs.push(press(held, 0, after));
+        }
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
 }
 
 /// Queues Backspaces, then `text`; how many key presses went. Space, Enter

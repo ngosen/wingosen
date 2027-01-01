@@ -105,7 +105,8 @@ Linux; `ui/` places, draws and answers for it.
   A row opens in place, in a frame with what it opens to, one at a time, to four boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ, Bảng mã and Sửa lỗi trượt phím (Như chung, Bật, Tắt), each with
   "Như chung" first, which follows the other pages. A pick is saved at once, with Undo, as on every page. Luôn tắt
   leaves keys as typed and locks the other three, which keep their values; consoles lock Bảng mã, as they always type
-  Unicode. In a console Như chung leaves typos alone, as the line under the box says. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng", in red.
+  Unicode. In a console Như chung leaves typos alone, and so it does in the terminal inside a code editor, as the line
+  under the box says for both. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng", in red.
   "Thêm app…" lists the apps with a window open ("Notepad (notepad.exe)", as two programs may share a name), then
   "Chọn tệp…"; one that is there already opens its row. An app added stays on the page until it is left, but is saved
   only once something is picked for it. The rules are AppRules, a REG_MULTI_SZ in the main key
