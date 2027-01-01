@@ -152,6 +152,15 @@ pub fn convert_in_place() -> bool {
     listed(&w!("ConvertInPlaceProcs"), CONVERT_IN_PLACE_PROCS)
 }
 
+/// Apps listed in RewriteCommittedProcs (default winword.exe powerpnt.exe)
+/// keep a direct edit to text already committed, with each letter's style:
+/// a word end is taken back and a key moved across a Space that way.
+const REWRITE_COMMITTED_PROCS: &str = "winword.exe powerpnt.exe";
+
+pub fn rewrites_committed() -> bool {
+    listed(&w!("RewriteCommittedProcs"), REWRITE_COMMITTED_PROCS)
+}
+
 /// Apps listed in RepostKeyProcs (default winword.exe) lose some keys that
 /// end a composition when they are claimed and handed back: the first arrow
 /// after a word did not move the caret.

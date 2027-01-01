@@ -431,6 +431,8 @@ struct Inner {
     own_seen: std::collections::VecDeque<(String, std::time::Instant)>,
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
+    /// For `as_keys`: what is known of the text before the caret, which the engine follows.
+    own_line: wingosen_typing::KeptLine,
     own_watch: bool,
     /// Clicks seen when the kept word was last checked.
     own_clicks: u32,
@@ -689,6 +691,7 @@ impl TextService {
                 own_seen: std::collections::VecDeque::new(),
                 own_prev: None,
                 own_clicks: 0,
+                own_line: Default::default(),
                 own_watch: false,
                 own_sent: None,
                 expect: None,
@@ -1184,7 +1187,8 @@ impl TextService_Impl {
     /// it and Backspace right after can take the change back: in place, in
     /// compositions and through Scintilla's window. Each route says at its
     /// word ends whether a guess may be written there
-    /// (`Word::set_guess_writes`). Not as keys (Zalo), in a console or in a
+    /// (`Word::set_guess_writes`). As keys (Zalo) too, where the word and its
+    /// sentence are kept from the keys. Not in a console or in a
     /// composition Backspace cannot take a guess back from (IMM32 apps):
     /// the store also changes the word while it is typed. Decided once per
     /// key: removing the store, even for a moment, ends the sentence it
@@ -1196,7 +1200,7 @@ impl TextService_Impl {
         self.inner.borrow_mut().word.set_private(private);
         let here = {
             let inner = self.inner.borrow();
-            inner.guess.any() && !inner.as_keys && !(inner.console_del && inner.console)
+            inner.guess.any() && (!inner.as_keys || clickwatch::start()) && !(inner.console_del && inner.console)
         } && !keyboard_disabled(ctx)
             && !private
             && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
@@ -2364,6 +2368,7 @@ impl TextService_Impl {
         imm::send_chars(hwnd, &to);
         config::detail("as keys: symbol macro sent");
         self.symbol_written(edit.end);
+        self.inner.borrow_mut().own_line.reset();
         // The app may report the text between those keys too.
         let mut inner = self.inner.borrow_mut();
         let word = |shown: &str| trailing_word(shown).unwrap_or("").to_owned();
@@ -3180,9 +3185,6 @@ impl TextService_Impl {
         {
             let mut inner = self.inner.borrow_mut();
             // Only routes that can bring the keys back set `back_at`.
-            if inner.as_keys {
-                return Plan::Pass;
-            }
             let here = inner.back_at.as_ref().is_some_and(|(id, ..)| *id == ctx_id(ctx));
             if !here || !check_clicks(&mut inner) || !inner.word.can_take_back() {
                 return Plan::Pass;
@@ -5588,23 +5590,27 @@ impl TextService_Impl {
         config::detail(&format!("as keys: word read in {} us", start.elapsed().as_micros()));
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
-        if w.is_empty() {
-            inner.word.reset();
-        } else {
-            inner.word.sync(&w);
-        }
+        inner.own_line.follow(&mut inner.word, &w);
         if inner.word.would_change(ch) {
             config::detail("as keys: letter changes the word");
             Plan::Letter(ch)
         } else {
             own_set(inner, format!("{w}{ch}"));
+            inner.own_line.typed(ch);
             Plan::Pass
         }
     }
 
     /// `as_keys`: Space or punctuation is sent with the word when ending the
-    /// word changes it, else left to the app (`own_key` follows it).
+    /// word changes it, else left to the app (`own_key` follows it). Backspace
+    /// right after a change takes it back.
     fn plan_as_keys_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        if vk == VK_BACK.0 as usize && !modifier_down() && !read_only(ctx) && self.inner.borrow().word.can_take_back() {
+            let shown = self.own_word(ctx);
+            let inner = self.inner.borrow();
+            let here = inner.own_watch && shown.as_deref() == Some(inner.own_line.word());
+            return if here && inner.word.can_take_back() { Plan::TakeBack } else { Plan::Pass };
+        }
         let Some(c) = word_end_char(vk) else { return Plan::Pass };
         if read_only(ctx) {
             return Plan::Pass;
@@ -5620,7 +5626,13 @@ impl TextService_Impl {
         if !check_clicks(&mut inner) {
             return Plan::Pass;
         }
-        inner.word.sync(&w);
+        let inner = &mut *inner;
+        inner.own_line.follow(&mut inner.word, &w);
+        // As in `plan_word_end`. A click unseen could leave Backspace to take back another word.
+        let gives_back = inner.own_watch && !(c == ' ' && key_down(VK_SHIFT.0));
+        inner.word.set_drop_tail(gives_back);
+        inner.word.set_gives_back(gives_back);
+        inner.word.set_guess_writes(gives_back);
         if inner.word.end_changes(c) {
             config::detail("as keys: word end changes the word");
             Plan::Letter(c)
@@ -5756,6 +5768,10 @@ impl TextService_Impl {
         ));
         // The app may report the text between those keys too.
         let mut inner = self.inner.borrow_mut();
+        {
+            let inner = &mut *inner;
+            inner.own_line.wrote(&before, &new);
+        }
         let end: String = old[old.len() - tail..].iter().collect();
         let mut step: Vec<char> = old[..old.len() - tail].to_vec();
         for _ in gone {
@@ -5779,6 +5795,31 @@ impl TextService_Impl {
         true
     }
 
+    /// Brings back what the key right before this Backspace changed, sent straight to the window as
+    /// in `type_as_keys`. False leaves the Backspace to the app.
+    fn take_back_as_keys(&self) -> bool {
+        let Some(hwnd) = imm::focus() else { return false };
+        let back = {
+            let mut inner = self.inner.borrow_mut();
+            let inner = &mut *inner;
+            inner.own_line.take_back(&mut inner.word)
+        };
+        let Some((delete, insert)) = back else { return false };
+        // Nothing borrowed here: the window may call back while it handles them.
+        imm::send_backspaces(hwnd, delete);
+        imm::send_chars(hwnd, &insert);
+        config::detail(&format!("as keys: brought back, delete {delete}, insert {}", insert.chars().count()));
+        // The app may report the text between those keys too.
+        let mut inner = self.inner.borrow_mut();
+        let word = inner.own_line.word().to_owned();
+        let units = word.chars().count();
+        for n in units.saturating_sub(insert.chars().count())..=units {
+            own_set(&mut inner, word.chars().take(n).collect());
+        }
+        inner.own_sent = Some(std::time::Instant::now());
+        true
+    }
+
     /// A key other than a letter, left to the app.
     fn own_key(&self, vk: usize) {
         if is_toggle_or_shift(vk) {
@@ -5796,6 +5837,7 @@ impl TextService_Impl {
             return;
         }
         if vk == VK_BACK.0 as usize {
+            inner.own_line.back();
             match inner.own.clone() {
                 Some(w) if !w.is_empty() => {
                     let mut w = w;
@@ -5813,6 +5855,7 @@ impl TextService_Impl {
         match typed_char(vk) {
             Some(c) if is_printable(vk) && !is_word_char(c) => {
                 let prev = inner.own.take();
+                inner.own_line.app_ended(&mut inner.word, prev.as_deref(), c);
                 own_set(inner, String::new());
                 inner.own_prev = prev.filter(|w| !w.is_empty());
             }
@@ -6451,11 +6494,11 @@ impl TextService_Impl {
     }
 
     /// Whether this app keeps an edit to committed text written through TSF
-    /// with each letter's style (`in_place::rewrite_before`): Word, as for
-    /// the conversion key (ConvertInPlaceProcs). A composition reopened over
-    /// the text would give it the style at the caret.
+    /// with each letter's style (`in_place::rewrite_before`): Word and
+    /// PowerPoint (RewriteCommittedProcs). A composition reopened over the
+    /// text would give it the style at the caret.
     fn rewrites_committed(&self, ctx: &ITfContext) -> bool {
-        config::convert_in_place() && !is_transitory(ctx) && !is_imm_emulated(ctx) && !read_only(ctx)
+        config::rewrites_committed() && !is_transitory(ctx) && !is_imm_emulated(ctx) && !read_only(ctx)
     }
 
 
@@ -6478,11 +6521,11 @@ impl TextService_Impl {
         // A terminal is left as a console is: what Backspace could take back
         // (dropped keys, chat abbreviations, guesses) changes commands.
         !self.web_terminal_here()
-            // As-keys apps take nothing back (`plan_take_back`).
+            // As-keys apps take back in their own way (`take_back_as_keys`).
             && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             // Chromium and Firefox compose over the text before the caret;
-            // Word keeps a direct edit there (`rewrites_committed`).
+            // Word and PowerPoint keep a direct edit there (`rewrites_committed`).
             && (is_transitory(ctx) || self.firefox_composes() || self.rewrites_committed(ctx))
             && !is_imm_emulated(ctx)
             // Without the click watch Backspace cannot tell the caret stayed:
@@ -7219,6 +7262,7 @@ fn own_set(inner: &mut Inner, w: String) {
 fn own_forget(inner: &mut Inner) {
     // The caret may be on another word now: its keys are not these.
     inner.word.reset();
+    inner.own_line.reset();
     inner.own = None;
     inner.own_prev = None;
     inner.own_seen.clear();
@@ -7825,6 +7869,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         // The app deletes the word end: the sentence no
                         // longer ends there.
                         self.inner.borrow_mut().word.moved();
+                    }
+                    done
+                }
+                Plan::TakeBack if self.inner.borrow().as_keys => {
+                    let done = self.take_back_as_keys();
+                    if !done {
+                        self.own_key(VK_BACK.0 as usize);
                     }
                     done
                 }
